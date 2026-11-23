@@ -1,5 +1,6 @@
 package com.unimatelk.domain;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 
 import java.time.Instant;
@@ -38,6 +39,7 @@ public class AppUser {
     private Instant lastActiveAt;
 
     // ✅ NEW: local auth support
+    @JsonIgnore
     @Column(name = "password_hash", length = 255)
     private String passwordHash; // null for Google-only accounts
 
@@ -45,9 +47,11 @@ public class AppUser {
     private String authProvider = "GOOGLE"; // GOOGLE or LOCAL
 
     // ✅ NEW: forgot/reset password support
+    @JsonIgnore
     @Column(name = "reset_token", length = 120)
     private String resetToken;
 
+    @JsonIgnore
     @Column(name = "reset_token_expires_at")
     private Instant resetTokenExpiresAt;
 
