@@ -4,8 +4,7 @@ import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.MatchRequest;
 import com.unimatelk.service.CurrentUserService;
 import com.unimatelk.service.MatchRequestService;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -24,50 +23,50 @@ public class MatchRequestController {
 
     @PostMapping("/{toUserId}")
     public MatchRequestDtos.RequestCard create(
-            @AuthenticationPrincipal OAuth2User oauth,
+            Authentication auth,
             @PathVariable Long toUserId
     ) {
-        AppUser me = current.requireUser(oauth);
+        AppUser me = current.requireUser(auth);
         MatchRequest r = reqService.create(me, toUserId);
         return toCard(r);
     }
 
     @GetMapping("/incoming")
-    public List<MatchRequestDtos.RequestCard> incoming(@AuthenticationPrincipal OAuth2User oauth) {
-        AppUser me = current.requireUser(oauth);
+    public List<MatchRequestDtos.RequestCard> incoming(Authentication auth) {
+        AppUser me = current.requireUser(auth);
         return reqService.incoming(me).stream().map(this::toCard).toList();
     }
 
     @GetMapping("/outgoing")
-    public List<MatchRequestDtos.RequestCard> outgoing(@AuthenticationPrincipal OAuth2User oauth) {
-        AppUser me = current.requireUser(oauth);
+    public List<MatchRequestDtos.RequestCard> outgoing(Authentication auth) {
+        AppUser me = current.requireUser(auth);
         return reqService.outgoing(me).stream().map(this::toCard).toList();
     }
 
     @PostMapping("/{requestId}/accept")
     public MatchRequestDtos.RequestCard accept(
-            @AuthenticationPrincipal OAuth2User oauth,
+            Authentication auth,
             @PathVariable Long requestId
     ) {
-        AppUser me = current.requireUser(oauth);
+        AppUser me = current.requireUser(auth);
         return toCard(reqService.accept(me, requestId));
     }
 
     @PostMapping("/{requestId}/reject")
     public MatchRequestDtos.RequestCard reject(
-            @AuthenticationPrincipal OAuth2User oauth,
+            Authentication auth,
             @PathVariable Long requestId
     ) {
-        AppUser me = current.requireUser(oauth);
+        AppUser me = current.requireUser(auth);
         return toCard(reqService.reject(me, requestId));
     }
 
     @DeleteMapping("/{requestId}")
     public MatchRequestDtos.RequestCard cancel(
-            @AuthenticationPrincipal OAuth2User oauth,
+            Authentication auth,
             @PathVariable Long requestId
     ) {
-        AppUser me = current.requireUser(oauth);
+        AppUser me = current.requireUser(auth);
         return toCard(reqService.cancel(me, requestId));
     }
 

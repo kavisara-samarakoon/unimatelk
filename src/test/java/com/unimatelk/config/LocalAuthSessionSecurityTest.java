@@ -192,7 +192,8 @@ class LocalAuthSessionSecurityTest {
                 .andExpect(status().isConflict()).andExpect(cookie().doesNotExist(COOKIE_NAME));
         mvc.perform(auth("signup", SIGNUP_BODY, session, token))
                 .andExpect(status().isConflict()).andExpect(cookie().doesNotExist(COOKIE_NAME));
-        mvc.perform(auth("login", LOGIN_BODY.replace(EMAIL, principal.getName()), session, token))
+        String principalEmail = principal.getPrincipal().getAttribute("email");
+        mvc.perform(auth("login", LOGIN_BODY.replace(EMAIL, principalEmail), session, token))
                 .andExpect(status().isConflict()).andExpect(cookie().doesNotExist(COOKIE_NAME));
 
         assertEquals(id, session.getId());
@@ -284,6 +285,7 @@ class LocalAuthSessionSecurityTest {
     private static AppUser user(String email, String status) {
         var user = new AppUser();
         user.setEmail(email);
+        user.setAuthProvider("LOCAL");
         user.setName("Synthetic student");
         user.setRole("STUDENT");
         user.setStatus(status);

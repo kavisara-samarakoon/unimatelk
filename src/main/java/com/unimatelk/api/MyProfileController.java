@@ -7,7 +7,6 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -30,17 +29,6 @@ public class MyProfileController {
     public MyProfileController(CurrentUserService currentUserService, StorageService storage) {
         this.currentUserService = currentUserService;
         this.storage = storage;
-    }
-
-    private AppUser requireMe(Authentication auth) {
-        if (auth == null || !auth.isAuthenticated()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not logged in");
-        }
-        Object principal = auth.getPrincipal();
-        if (!(principal instanceof OAuth2User oauth2User)) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not an OAuth session");
-        }
-        return currentUserService.requireUser(oauth2User);
     }
 
     /**
@@ -181,7 +169,7 @@ public class MyProfileController {
     @GetMapping
     @Transactional
     public ProfileDtos.MyProfile getMyProfile(Authentication auth) {
-        AppUser me = requireMe(auth);
+        AppUser me = currentUserService.requireUser(auth);
         Long userId = me.getId();
 
         ensureProfileRow(userId);
@@ -232,7 +220,7 @@ public class MyProfileController {
     @Transactional
     public ProfileDtos.MyProfile updateMyProfile(Authentication auth,
                                                  @RequestBody ProfileDtos.UpsertProfileRequest req) {
-        AppUser me = requireMe(auth);
+        AppUser me = currentUserService.requireUser(auth);
         Long userId = me.getId();
 
         ensureProfileRow(userId);
@@ -300,10 +288,7 @@ public class MyProfileController {
                                                   @RequestParam(value = "file", required = false) MultipartFile file,
                                                   @RequestParam(value = "image", required = false) MultipartFile image,
                                                   @RequestParam(value = "photo", required = false) MultipartFile photo) {
-        if (auth == null || !auth.isAuthenticated() || !(auth.getPrincipal() instanceof OAuth2User principal)) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not logged in");
-        }
-        AppUser me = currentUserService.requireExistingActiveUser(principal);
+        AppUser me = currentUserService.requireUser(auth);
         Long userId = me.getId();
         MultipartFile selected = file != null ? file : (image != null ? image : photo);
         String urlPath = storage.storeLegacyProfileImage(userId, selected);

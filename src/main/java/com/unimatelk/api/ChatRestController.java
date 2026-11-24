@@ -7,8 +7,7 @@ import com.unimatelk.service.CurrentUserService;
 import com.unimatelk.service.ChatImageUploadService;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.security.core.Authentication;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -33,20 +32,20 @@ public class ChatRestController {
 
     /** Day 9: Inbox */
     @GetMapping("/rooms")
-    public List<ChatDtos.RoomCard> rooms(@AuthenticationPrincipal OAuth2User oauth) {
-        AppUser me = current.requireUser(oauth);
+    public List<ChatDtos.RoomCard> rooms(Authentication auth) {
+        AppUser me = current.requireUser(auth);
         return chatService.listRooms(me);
     }
 
     /** Day 9: History */
     @GetMapping("/rooms/{roomId}/messages")
     public ChatDtos.MessagePage messages(
-            @AuthenticationPrincipal OAuth2User oauth,
+            Authentication auth,
             @PathVariable Long roomId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "30") int size
     ) {
-        AppUser me = current.requireUser(oauth);
+        AppUser me = current.requireUser(auth);
         if (page < 0) page = 0;
         if (size <= 0 || size > 100) size = 30;
 
@@ -58,12 +57,12 @@ public class ChatRestController {
     /** Day 10: Upload image + broadcast as IMAGE message */
     @PostMapping("/rooms/{roomId}/image")
     public ChatDtos.MessageDto uploadImage(
-            @AuthenticationPrincipal OAuth2User oauth,
+            Authentication auth,
             @PathVariable Long roomId,
             @RequestParam("file") MultipartFile file
     ) {
         // The service completes its transaction before returning; broadcast errors must retain the image.
-        ChatDtos.MessageDto dto = uploads.upload(oauth, roomId, file);
+        ChatDtos.MessageDto dto = uploads.upload(auth, roomId, file);
         messaging.convertAndSend("/topic/rooms/" + roomId, dto);
         return dto;
     }

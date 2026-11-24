@@ -161,7 +161,7 @@ public class LocalAuthController {
         AppUser u = userRepo.findByEmail(email)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password"));
 
-        if (u.getPasswordHash() == null || u.getPasswordHash().isBlank()) {
+        if (!"LOCAL".equals(u.getAuthProvider()) || u.getPasswordHash() == null || u.getPasswordHash().isBlank()) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
                     "This account uses Google login. Use Google or Reset Password to set a password.");
         }
@@ -175,6 +175,10 @@ public class LocalAuthController {
         }
         if ("TEMP_BLOCKED".equalsIgnoreCase(u.getStatus())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Your account is temporarily blocked.");
+        }
+
+        if (!"ACTIVE".equals(u.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is not active.");
         }
 
         u.setLastActiveAt(Instant.now());

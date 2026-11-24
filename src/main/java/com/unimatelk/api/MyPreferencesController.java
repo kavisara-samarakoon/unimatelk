@@ -5,8 +5,7 @@ import com.unimatelk.service.CurrentUserService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -71,9 +70,8 @@ public class MyPreferencesController {
 
     @GetMapping
     @Transactional
-    public PrefsDto get(@AuthenticationPrincipal OAuth2User oauth) {
-        if (oauth == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not logged in");
-        AppUser me = current.requireUser(oauth);
+    public PrefsDto get(Authentication auth) {
+        AppUser me = current.requireUser(auth);
 
         ensureRow(me.getId());
 
@@ -98,9 +96,8 @@ public class MyPreferencesController {
 
     @PutMapping
     @Transactional
-    public PrefsDto save(@AuthenticationPrincipal OAuth2User oauth, @RequestBody PrefsReq req) {
-        if (oauth == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not logged in");
-        AppUser me = current.requireUser(oauth);
+    public PrefsDto save(Authentication auth, @RequestBody PrefsReq req) {
+        AppUser me = current.requireUser(auth);
 
         ensureRow(me.getId());
 
@@ -147,6 +144,6 @@ public class MyPreferencesController {
                     .executeUpdate();
         }
 
-        return get(oauth);
+        return get(auth);
     }
 }

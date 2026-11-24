@@ -7,8 +7,6 @@ import com.unimatelk.service.AdminAuthorization;
 import com.unimatelk.service.CurrentUserService;
 import com.unimatelk.service.MatchRequestService;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -36,18 +34,17 @@ public class PublicProfileController {
      */
     @GetMapping("/{userId}")
     public ProfileDtos.PublicProfile get(
-            @AuthenticationPrincipal OAuth2User oauth,
             Authentication auth,
             @PathVariable Long userId
     ) {
-        AppUser me = current.requireUser(oauth);
+        AppUser me = current.requireUser(auth);
         Profile p = profileRepo.findByUserId(userId)
                 .orElseThrow(() -> new IllegalArgumentException("Profile not found"));
 
         boolean isMe = me.getId().equals(userId);
         boolean matched = matchRequestService.isMatched(me, p.getUser());
 
-        boolean showContact = isMe || matched || authorization.findApprovedAdmin(auth).isPresent();
+        boolean showContact = isMe || matched || authorization.isApprovedAdmin(auth, me);
 
         return new ProfileDtos.PublicProfile(
                 p.getUser().getId(),

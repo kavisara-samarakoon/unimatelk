@@ -185,8 +185,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         return;
     }
 
-    const role = (me?.role || "").toUpperCase();
-    if (role !== "ADMIN") {
+    if (me?.approvedAdmin !== true) {
         window.location.href = "/home.html";
         return;
     }

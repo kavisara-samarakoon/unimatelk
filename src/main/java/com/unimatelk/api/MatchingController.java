@@ -5,8 +5,7 @@ import com.unimatelk.domain.Profile;
 import com.unimatelk.repo.ProfileRepository;
 import com.unimatelk.service.CurrentUserService;
 import com.unimatelk.service.MatchingService;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -28,7 +27,7 @@ public class MatchingController {
      */
     @GetMapping("/feed")
     public MatchDtos.FeedResponse feed(
-            @AuthenticationPrincipal OAuth2User oauth,
+            Authentication auth,
             @RequestParam(required = false) String campus,
             @RequestParam(required = false) String degree,
             @RequestParam(required = false) Integer year,
@@ -37,17 +36,17 @@ public class MatchingController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size
     ) {
-        AppUser me = current.requireUser(oauth);
+        AppUser me = current.requireUser(auth);
         return matching.getFeed(me, campus, degree, year, genderPref, keyword, page, size);
     }
 
     /** Day 6: "Why matched" explanation for a specific user. */
     @GetMapping("/explain/{userId}")
     public MatchDtos.ExplainResponse explain(
-            @AuthenticationPrincipal OAuth2User oauth,
+            Authentication auth,
             @PathVariable Long userId
     ) {
-        AppUser me = current.requireUser(oauth);
+        AppUser me = current.requireUser(auth);
         Profile other = profileRepo.findByUserId(userId)
                 .orElseThrow(() -> new IllegalArgumentException("Profile not found"));
         return matching.explain(me, other);

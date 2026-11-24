@@ -85,8 +85,18 @@ public class ChatOutboundAuthorization implements ExecutorChannelInterceptor, We
                     // This gate is inside Spring's transport write buffer, checking again at the final write.
                     var guarded = new WebSocketSessionDecorator(session) {
                         @Override public void sendMessage(WebSocketMessage<?> message) throws IOException {
-                            if (sessions.get(session.getId()) == session && session.isOpen()
-                                    && binding.active(getPrincipal())) super.sendMessage(message);
+                            if (!attached()) return;
+                            try {
+                                current.requireExistingActiveSessionUser(getPrincipal());
+                            } catch (RuntimeException denied) {
+                                return;
+                            }
+                            if (attached()) super.sendMessage(message);
+                        }
+
+                        private boolean attached() {
+                            return sessions.get(session.getId()) == session && session.isOpen()
+                                    && binding.active(getPrincipal());
                         }
                     };
                     super.afterConnectionEstablished(guarded);

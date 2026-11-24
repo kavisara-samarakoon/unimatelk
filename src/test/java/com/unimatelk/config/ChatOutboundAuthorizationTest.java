@@ -46,9 +46,17 @@ class ChatOutboundAuthorizationTest {
         transport.afterConnectionEstablished(session);
         user = new AppUser();
         user.setId(11L);
+        user.setEmail("synthetic-chat@example.invalid");
+        user.setAuthProvider("LOCAL");
         user.setStatus("ACTIVE");
-        when(users.findByEmail("synthetic-chat@example.invalid")).thenReturn(Optional.of(user));
+        when(users.findById(11L)).thenReturn(Optional.of(user));
         when(chat.isMember(1L, 11L)).thenReturn(true);
+        var google = new AppUser();
+        google.setId(13L);
+        google.setEmail("synthetic-google@example.invalid");
+        google.setStatus("ACTIVE");
+        when(users.findByEmail(google.getEmail())).thenReturn(Optional.of(google));
+        when(chat.isMember(1L, 13L)).thenReturn(true);
     }
 
     private WebSocketSession session(String id, Principal principal) {
@@ -93,7 +101,7 @@ class ChatOutboundAuthorizationTest {
         assertSame(message, authorize(message));
         user.setStatus(status);
         assertNull(authorize(message));
-        verify(users, times(2)).findByEmail("synthetic-chat@example.invalid");
+        verify(users, times(2)).findById(11L);
         verify(users, never()).save(any());
     }
 
@@ -103,20 +111,23 @@ class ChatOutboundAuthorizationTest {
         transport.afterConnectionEstablished(another);
         for (String id : new String[]{"recipient", "another"}) assertNotNull(authorize(message(id, "/topic/rooms/1")));
         when(chat.isMember(1L, 11L)).thenReturn(false);
+        when(chat.isMember(1L, 13L)).thenReturn(false);
         for (String id : new String[]{"recipient", "another"}) assertNull(authorize(message(id, "/topic/rooms/1")));
-        verify(users, times(4)).findByEmail("synthetic-chat@example.invalid");
-        verify(chat, times(4)).isMember(1L, 11L);
+        verify(users, times(2)).findById(11L);
+        verify(users, times(2)).findByEmail("synthetic-google@example.invalid");
+        verify(chat, times(2)).isMember(1L, 11L);
+        verify(chat, times(2)).isMember(1L, 13L);
     }
 
     @Test
     void accountDeletionAndRepositoryErrorsFailClosedWithoutThrowingOrCachingDenials() {
         var message = message("recipient", "/topic/rooms/1");
-        when(users.findByEmail("synthetic-chat@example.invalid")).thenReturn(Optional.empty());
+        when(users.findById(11L)).thenReturn(Optional.empty());
         assertNull(authorize(message));
         doThrow(new IllegalStateException("Synthetic private account detail"))
-                .when(users).findByEmail("synthetic-chat@example.invalid");
+                .when(users).findById(11L);
         assertNull(assertDoesNotThrow(() -> authorize(message)));
-        doReturn(Optional.of(user)).when(users).findByEmail("synthetic-chat@example.invalid");
+        doReturn(Optional.of(user)).when(users).findById(11L);
         when(chat.isMember(1L, 11L)).thenThrow(new IllegalStateException("Synthetic private membership detail"));
         assertNull(assertDoesNotThrow(() -> authorize(message)));
         doReturn(true).when(chat).isMember(1L, 11L);

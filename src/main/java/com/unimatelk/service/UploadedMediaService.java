@@ -7,7 +7,7 @@ import com.unimatelk.repo.ChatMemberRepository;
 import com.unimatelk.repo.MessageRepository;
 import com.unimatelk.repo.ProfileRepository;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -45,8 +45,8 @@ public class UploadedMediaService {
         this.storage = storage;
     }
 
-    public PrivateImageStorage.Image chat(OAuth2User principal, String roomId, String filename) {
-        AppUser viewer = current.requireExistingActiveUser(principal);
+    public PrivateImageStorage.Image chat(Authentication principal, String roomId, String filename) {
+        AppUser viewer = current.requireUser(principal);
         long room = positiveId(roomId);
         requireName(CHAT_NAME, filename);
         if (!members.existsByRoomIdAndUserId(room, viewer.getId())) {
@@ -61,8 +61,8 @@ public class UploadedMediaService {
         return storage.read(relative);
     }
 
-    public PrivateImageStorage.Image profile(OAuth2User principal, String userId, String filename) {
-        current.requireExistingActiveUser(principal);
+    public PrivateImageStorage.Image profile(Authentication principal, String userId, String filename) {
+        current.requireUser(principal);
         long owner = positiveId(userId);
         requireName(PROFILE_NAME, filename);
         String relative = "profiles/" + userId + "/" + filename;
@@ -70,8 +70,8 @@ public class UploadedMediaService {
         return storage.read(relative);
     }
 
-    public PrivateImageStorage.Image legacyProfile(OAuth2User principal, String filename) {
-        current.requireExistingActiveUser(principal);
+    public PrivateImageStorage.Image legacyProfile(Authentication principal, String filename) {
+        current.requireUser(principal);
         Matcher matcher = LEGACY_PROFILE.matcher(filename);
         if (!matcher.matches()) {
             matcher = UUID_PROFILE.matcher(filename);

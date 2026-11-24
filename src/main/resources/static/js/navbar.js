@@ -269,7 +269,6 @@ export async function mountNavbar() {
         return;
     }
 
-    const role = String(me.role || "").toUpperCase();
     const safeName = escapeHtml(me.name || "User");
 
     navLinks.innerHTML = `
@@ -280,7 +279,7 @@ export async function mountNavbar() {
       <a href="/requests.html">Requests</a>
       <a href="/chat.html">Chat</a>
       <a href="/friends.html">Friends</a>
-      ${role === "ADMIN" ? `<a href="/admin.html">Admin</a>` : ``}
+      ${me.approvedAdmin === true ? `<a href="/admin.html">Admin</a>` : ``}
     `;
 
     navActions.innerHTML = `

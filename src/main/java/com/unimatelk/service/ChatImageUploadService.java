@@ -1,7 +1,7 @@
 package com.unimatelk.service;
 
 import com.unimatelk.api.ChatDtos;
-import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -28,9 +28,9 @@ public class ChatImageUploadService {
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
-    public ChatDtos.MessageDto upload(OAuth2User principal, Long roomId, MultipartFile file) {
+    public ChatDtos.MessageDto upload(Authentication principal, Long roomId, MultipartFile file) {
         CommittedMessage result = transaction.execute(status -> {
-            var user = current.requireExistingActiveUser(principal);
+            var user = current.requireUser(principal);
             if (roomId == null || roomId <= 0) throw new IllegalArgumentException("Invalid room");
             var room = chat.getRoomOrThrow(roomId);
             chat.requireCanSend(user, room);

@@ -5,8 +5,7 @@ import com.unimatelk.domain.Preference;
 import com.unimatelk.service.PreferenceService;
 import com.unimatelk.service.CurrentUserService;
 import jakarta.validation.Valid;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -20,15 +19,15 @@ public class PreferenceController {
     }
 
     @GetMapping("/api/preferences/me")
-    public Preference me(@AuthenticationPrincipal OAuth2User oauth) {
-        return prefService.getOrCreate(current.requireUser(oauth));
+    public Preference me(Authentication auth) {
+        return prefService.getOrCreate(current.requireUser(auth));
     }
 
     @PutMapping("/api/preferences/me")
-    public Preference update(@AuthenticationPrincipal OAuth2User oauth,
+    public Preference update(Authentication auth,
                              @Valid @RequestBody PreferenceDtos.PreferenceUpdate req) {
 
-        Preference p = prefService.getOrCreate(current.requireUser(oauth));
+        Preference p = prefService.getOrCreate(current.requireUser(auth));
 
         // (You can later add more preference fields; matching service will use these values.)
 

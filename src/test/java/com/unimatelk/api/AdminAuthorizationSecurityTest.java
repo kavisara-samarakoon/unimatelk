@@ -8,6 +8,7 @@ import com.unimatelk.domain.Profile;
 import com.unimatelk.domain.Report;
 import com.unimatelk.domain.ReportStatus;
 import com.unimatelk.repo.AppUserRepository;
+import com.unimatelk.support.TestAccountSessions;
 import com.unimatelk.repo.ProfileRepository;
 import com.unimatelk.repo.ReportRepository;
 import com.unimatelk.service.AdminService;
@@ -111,14 +112,15 @@ class AdminAuthorizationSecurityTest {
         var saved = ArgumentCaptor.forClass(AppUser.class);
         verify(users).save(saved.capture());
         assertEquals("STUDENT", saved.getValue().getRole());
-        when(users.findByEmail(EMAIL)).thenReturn(Optional.of(saved.getValue()));
-        assertEquals("STUDENT", current.requireUser(providerPrincipal()).getRole());
+        when(users.findById(41L)).thenReturn(Optional.of(saved.getValue()));
+        assertEquals("STUDENT", current.requireUser(TestAccountSessions.local(41L, EMAIL)).getRole());
     }
 
     @Test
-    void currentUserProvisioningDefaultsToStudent() {
-        when(users.save(any(AppUser.class))).thenAnswer(call -> call.getArgument(0));
-        assertEquals("STUDENT", current.requireUser(providerPrincipal()).getRole());
+    void currentUserResolutionDoesNotProvisionMissingAccounts() {
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> current.requireUser(TestAccountSessions.google(EMAIL, true)));
+        verify(users, never()).save(any());
     }
 
     @Test
@@ -196,7 +198,7 @@ class AdminAuthorizationSecurityTest {
         }
         when(reports.findByStatusFetched(eq(ReportStatus.OPEN), any())).thenReturn(Page.empty());
         clearInvocations(users, reports);
-        deniedAcrossBothFamilies(session);
+        deniedAcrossBothFamilies(session, value.equals("missing") ? 401 : 403);
         verify(users, never()).findAll();
         verify(users, never()).findById(42L);
         verify(users, never()).save(any());
@@ -217,11 +219,11 @@ class AdminAuthorizationSecurityTest {
                 new DefaultOAuth2User(ADMIN_AUTHORITY, Map.of("name", "Synthetic"), "name"), ADMIN_AUTHORITY, "local");
         for (var auth : List.of(unsupported, google, providerUsingLocalName, malformed)) {
             var requestAuth = authentication(auth);
-            mvc.perform(get("/api/admin/users").with(requestAuth)).andExpect(status().isForbidden());
-            mvc.perform(get("/api/admin/reports").with(requestAuth)).andExpect(status().isForbidden());
-            mvc.perform(roleUpdate("ADMIN").with(requestAuth)).andExpect(status().isForbidden());
+            mvc.perform(get("/api/admin/users").with(requestAuth)).andExpect(status().isUnauthorized());
+            mvc.perform(get("/api/admin/reports").with(requestAuth)).andExpect(status().isUnauthorized());
+            mvc.perform(roleUpdate("ADMIN").with(requestAuth)).andExpect(status().isUnauthorized());
             mvc.perform(post("/api/admin/reports/7/resolve").with(requestAuth).with(csrf()))
-                    .andExpect(status().isForbidden());
+                    .andExpect(status().isUnauthorized());
         }
         verifyNoInteractions(users, reports);
     }
@@ -238,15 +240,15 @@ class AdminAuthorizationSecurityTest {
                 .andExpect(jsonPath("$.phone").doesNotExist());
     }
 
-    private void deniedAcrossBothFamilies(MockHttpSession session) throws Exception {
-        mvc.perform(get("/api/admin/users").session(session)).andExpect(status().isForbidden());
-        mvc.perform(get("/api/admin/reports").session(session)).andExpect(status().isForbidden());
-        mvc.perform(roleUpdate("ADMIN").session(session)).andExpect(status().isForbidden());
+    private void deniedAcrossBothFamilies(MockHttpSession session, int expectedStatus) throws Exception {
+        mvc.perform(get("/api/admin/users").session(session)).andExpect(status().is(expectedStatus));
+        mvc.perform(get("/api/admin/reports").session(session)).andExpect(status().is(expectedStatus));
+        mvc.perform(roleUpdate("ADMIN").session(session)).andExpect(status().is(expectedStatus));
         mvc.perform(patch("/api/admin/users/42/status").session(session).with(csrf())
                         .contentType(APPLICATION_JSON).content("{\"status\":\"BANNED\"}"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().is(expectedStatus));
         mvc.perform(post("/api/admin/reports/7/resolve").session(session).with(csrf()))
-                .andExpect(status().isForbidden());
+                .andExpect(status().is(expectedStatus));
     }
 
     private MockHttpSession login(AppUser user) throws Exception {

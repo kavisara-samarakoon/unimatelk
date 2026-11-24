@@ -4,6 +4,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.unimatelk.config.AppProps;
 import com.unimatelk.config.SecurityConfig;
 import com.unimatelk.domain.*;
+import com.unimatelk.support.TestAccountSessions;
 import com.unimatelk.repo.*;
 import com.unimatelk.service.*;
 import com.unimatelk.support.UploadTestSupport;
@@ -38,8 +39,8 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oauth2Login;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -91,10 +92,11 @@ class ImageUploadSecurityTest {
         when(props.getUploadsDir()).thenReturn(root.toString());
         viewer = new AppUser();
         viewer.setId(11L);
+        viewer.setAuthProvider("LOCAL");
         viewer.setEmail(EMAIL);
         viewer.setName("Synthetic uploader");
         viewer.setStatus("ACTIVE");
-        when(users.findByEmail(EMAIL)).thenReturn(Optional.of(viewer));
+        when(users.findById(11L)).thenReturn(Optional.of(viewer));
         room = new ChatRoom();
         ReflectionTestUtils.setField(room, "id", 1L);
         when(rooms.findById(1L)).thenReturn(Optional.of(room));
@@ -124,7 +126,7 @@ class ImageUploadSecurityTest {
     }
 
     private RequestPostProcessor viewer() {
-        return oauth2Login().attributes(attributes -> attributes.put("email", EMAIL));
+        return authentication(TestAccountSessions.local(11L, EMAIL));
     }
 
     private MockMultipartFile image(String format) throws IOException {
@@ -197,7 +199,7 @@ class ImageUploadSecurityTest {
 
     @Test
     void missingUserIsRejectedWithoutProvisioningAnAccount() throws Exception {
-        when(users.findByEmail(EMAIL)).thenReturn(Optional.empty());
+        when(users.findById(11L)).thenReturn(Optional.empty());
         mvc.perform(multipart(CHAT_POST).file(image("png")).with(viewer()).with(csrf())).andExpect(status().isUnauthorized());
         verify(users, never()).save(any());
         assertNoFilesOrBroadcast();

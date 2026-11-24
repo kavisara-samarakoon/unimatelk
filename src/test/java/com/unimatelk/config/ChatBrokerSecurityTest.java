@@ -28,9 +28,7 @@ import org.springframework.messaging.support.AbstractSubscribableChannel;
 import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
-import org.springframework.security.oauth2.core.user.DefaultOAuth2User;
+import com.unimatelk.support.TestAccountSessions;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
@@ -134,9 +132,18 @@ class ChatBrokerSecurityTest {
         messages = context.getBean(MessageRepository.class);
         sender = new AppUser();
         sender.setId(11L);
+        sender.setEmail("synthetic-chat@example.invalid");
+        sender.setAuthProvider("LOCAL");
         sender.setStatus("ACTIVE");
         sender.setName("Synthetic sender");
         when(users.findByEmail("synthetic-chat@example.invalid")).thenReturn(Optional.of(sender));
+        when(users.findById(11L)).thenReturn(Optional.of(sender));
+        var google = new AppUser();
+        google.setId(13L);
+        google.setEmail("synthetic-google@example.invalid");
+        google.setStatus("ACTIVE");
+        when(users.findByEmail(google.getEmail())).thenReturn(Optional.of(google));
+        when(members.existsByRoomIdAndUserId(1L, 13L)).thenReturn(true);
         room = new ChatRoom();
         ReflectionTestUtils.setField(room, "id", 1L);
         when(context.getBean(ChatRoomRepository.class).findById(1L)).thenReturn(Optional.of(room));
@@ -351,12 +358,10 @@ class ChatBrokerSecurityTest {
     }
 
     private void subscribeOtherMember() {
-        var authorities = List.of(new SimpleGrantedAuthority("ROLE_STUDENT"));
-        var oauth = new DefaultOAuth2User(authorities,
-                Map.of("email", "synthetic-recipient@example.invalid"), "email");
-        var principal = new OAuth2AuthenticationToken(oauth, authorities, "google");
+        var principal = TestAccountSessions.google("synthetic-recipient@example.invalid", true);
         var other = new AppUser();
         other.setId(12L);
+        other.setEmail("synthetic-recipient@example.invalid");
         other.setStatus("ACTIVE");
         when(users.findByEmail("synthetic-recipient@example.invalid")).thenReturn(Optional.of(other));
         when(members.existsByRoomIdAndUserId(1L, 12L)).thenReturn(true);
@@ -439,12 +444,12 @@ class ChatBrokerSecurityTest {
         connect("revoked", principal);
         inbound.send(subscribe("revoked", principal, "/topic/rooms/1"));
         subscribeOtherMember();
-        when(users.findByEmail("synthetic-chat@example.invalid")).thenReturn(Optional.empty());
+        when(users.findById(11L)).thenReturn(Optional.empty());
         broadcast("TEXT");
         doThrow(new IllegalStateException("Synthetic private repository detail"))
-                .when(users).findByEmail("synthetic-chat@example.invalid");
+                .when(users).findById(11L);
         broadcast("IMAGE");
-        doReturn(Optional.of(sender)).when(users).findByEmail("synthetic-chat@example.invalid");
+        doReturn(Optional.of(sender)).when(users).findById(11L);
         when(members.existsByRoomIdAndUserId(1L, 11L))
                 .thenThrow(new IllegalStateException("Synthetic private membership detail"));
         broadcast("TEXT");
@@ -467,7 +472,7 @@ class ChatBrokerSecurityTest {
         connect("other-room-session", google);
         inbound.send(subscribe("local-session", local, "/topic/rooms/1"));
         inbound.send(subscribe("google-session", google, "/topic/rooms/1"));
-        when(members.existsByRoomIdAndUserId(2L, 11L)).thenReturn(true);
+        when(members.existsByRoomIdAndUserId(2L, 13L)).thenReturn(true);
         inbound.send(subscribe("other-room-session", google, "/topic/rooms/2"));
         inbound.send(send("local-session", local, "/app/chat.send/1"));
 
@@ -529,7 +534,7 @@ class ChatBrokerSecurityTest {
         sender.setStatus("BANNED");
         rejected(send("session", principal, "/app/chat.send/1"));
         rejected(wire("CONNECT", "inactive", principal, "accept-version:1.2", ""));
-        when(users.findByEmail("synthetic-chat@example.invalid")).thenReturn(Optional.empty());
+        when(users.findById(11L)).thenReturn(Optional.empty());
         rejected(subscribe("session", principal, "/topic/rooms/1"));
         verify(messages, never()).save(any());
     }

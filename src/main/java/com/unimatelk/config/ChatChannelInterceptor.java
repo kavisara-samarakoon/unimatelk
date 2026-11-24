@@ -77,11 +77,14 @@ public class ChatChannelInterceptor implements ExecutorChannelInterceptor {
             StompCommand command = StompHeaderAccessor.getCommand(message.getHeaders());
             if (command == StompCommand.CONNECT || command == StompCommand.STOMP
                     || command == StompCommand.SEND || command == StompCommand.SUBSCRIBE) {
-                requireSession(SimpMessageHeaderAccessor.wrap(message));
+                var accessor = SimpMessageHeaderAccessor.wrap(message);
+                requireSession(accessor);
+                current.requireExistingActiveSessionUser(accessor.getUser());
+                requireSession(accessor);
             }
             return message;
         } catch (RuntimeException revoked) {
-            return null; // Do not handle protected operations queued before logout.
+            return null; // Do not handle protected operations queued before session or account revocation.
         }
     }
 

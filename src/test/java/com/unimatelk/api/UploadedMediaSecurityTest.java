@@ -5,6 +5,7 @@ import com.unimatelk.config.SecurityConfig;
 import com.unimatelk.config.StaticResourceConfig;
 import com.unimatelk.config.WebConfig;
 import com.unimatelk.domain.AppUser;
+import com.unimatelk.support.TestAccountSessions;
 import com.unimatelk.domain.Message;
 import com.unimatelk.domain.Profile;
 import com.unimatelk.repo.AppUserRepository;
@@ -47,6 +48,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oauth2Login;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -76,12 +78,13 @@ class UploadedMediaSecurityTest {
         when(props.getUploadsDir()).thenReturn(storage.toString());
         viewer = new AppUser();
         viewer.setId(11L);
+        viewer.setAuthProvider("LOCAL");
         viewer.setEmail(EMAIL);
         viewer.setName("Synthetic viewer");
         viewer.setStatus("ACTIVE");
         viewer.setRole("STUDENT");
         viewer.setLastActiveAt(Instant.EPOCH);
-        when(users.findByEmail(EMAIL)).thenReturn(Optional.of(viewer));
+        when(users.findById(11L)).thenReturn(Optional.of(viewer));
         when(members.existsByRoomIdAndUserId(1L, 11L)).thenReturn(true);
         Message message = new Message();
         message.setType("IMAGE");
@@ -105,8 +108,7 @@ class UploadedMediaSecurityTest {
     }
 
     private RequestPostProcessor viewer() {
-        // Both local login and Google login expose an OAuth2User principal.
-        return oauth2Login().attributes(attributes -> attributes.put("email", EMAIL));
+        return authentication(TestAccountSessions.local(11L, EMAIL));
     }
 
     private void write(String url, byte[] bytes) throws Exception {
@@ -142,8 +144,10 @@ class UploadedMediaSecurityTest {
     @Test
     void anotherRoomMemberCanReadWithoutOwningTheImage() throws Exception {
         viewer.setId(12L);
+        when(users.findById(12L)).thenReturn(Optional.of(viewer));
         when(members.existsByRoomIdAndUserId(1L, 12L)).thenReturn(true);
-        mvc.perform(get(CHAT_URL).with(viewer())).andExpect(status().isOk());
+        mvc.perform(get(CHAT_URL).with(authentication(TestAccountSessions.local(12L, EMAIL))))
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -166,10 +170,20 @@ class UploadedMediaSecurityTest {
 
     @Test
     void missingAndMalformedIdentityNeverProvisionUsers() throws Exception {
-        when(users.findByEmail(EMAIL)).thenReturn(Optional.empty());
+        when(users.findById(11L)).thenReturn(Optional.empty());
         mvc.perform(get(CHAT_URL).with(viewer())).andExpect(status().isUnauthorized());
         mvc.perform(get(CHAT_URL).with(oauth2Login())).andExpect(status().isUnauthorized());
         mvc.perform(get(CHAT_URL).with(user("wrong-principal"))).andExpect(status().isUnauthorized());
+        verifyNoInteractions(members, messages);
+    }
+
+    @Test
+    void deletedLocalSessionCannotUseReplacementAccountsMediaPermissions() throws Exception {
+        viewer.setId(12L);
+        when(users.findById(11L)).thenReturn(Optional.empty());
+        when(users.findByEmail(EMAIL)).thenReturn(Optional.of(viewer));
+        mvc.perform(get(CHAT_URL).with(viewer())).andExpect(status().isUnauthorized());
+        verify(users, never()).findByEmail(EMAIL);
         verifyNoInteractions(members, messages);
     }
 

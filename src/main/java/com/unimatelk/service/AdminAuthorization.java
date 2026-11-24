@@ -1,7 +1,6 @@
 package com.unimatelk.service;
 
 import com.unimatelk.domain.AppUser;
-import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.LocalAccountPrincipal;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
@@ -10,43 +9,38 @@ import org.springframework.security.oauth2.client.authentication.OAuth2Authentic
 import org.springframework.stereotype.Service;
 
 import java.util.HashSet;
-import java.util.Optional;
 import java.util.Set;
 
 @Service
 public class AdminAuthorization {
-    private final AppUserRepository users;
+    private final CurrentUserService current;
     private final Set<Long> approvedAccountIds;
 
-    public AdminAuthorization(AppUserRepository users, @Value("${app.approved-admin-account-ids:}") String accountIds) {
-        this.users = users;
+    public AdminAuthorization(CurrentUserService current, @Value("${app.approved-admin-account-ids:}") String accountIds) {
+        this.current = current;
         this.approvedAccountIds = parseApprovedIds(accountIds);
     }
 
     public AppUser requireAdmin(Authentication authentication) {
-        return findApprovedAdmin(authentication).orElseThrow(() -> new AccessDeniedException("Admin only"));
+        AppUser user = current.requireUser(authentication);
+        if (!isApprovedAdmin(authentication, user)) throw new AccessDeniedException("Admin only");
+        return user;
     }
 
-    public Optional<AppUser> findApprovedAdmin(Authentication authentication) {
-        if (!(authentication instanceof OAuth2AuthenticationToken token) || !token.isAuthenticated()
-                || !"local".equals(token.getAuthorizedClientRegistrationId())
-                || !(token.getPrincipal() instanceof LocalAccountPrincipal principal)
-                || !(principal.getAttributes().get("email") instanceof String email) || email.isBlank()) {
-            return Optional.empty();
-        }
-
-        Long id = principal.accountId();
-        if (id == null || !approvedAccountIds.contains(id)) {
-            return Optional.empty();
-        }
-
-        return users.findById(id).filter(user -> id.equals(user.getId()) && email.equals(user.getEmail())
+    /** The account must come from the current-user resolver for this authentication. */
+    public boolean isApprovedAdmin(Authentication authentication, AppUser user) {
+        return authentication instanceof OAuth2AuthenticationToken token && token.isAuthenticated()
+                && "local".equals(token.getAuthorizedClientRegistrationId())
+                && token.getPrincipal() instanceof LocalAccountPrincipal principal
+                && principal.accountId() != null && principal.accountId().equals(user.getId())
+                && principal.getAttributes().get("email") instanceof String email && !email.isBlank()
+                && email.equals(user.getEmail()) && approvedAccountIds.contains(user.getId())
                 && "LOCAL".equals(user.getAuthProvider()) && "ACTIVE".equals(user.getStatus())
-                && "ADMIN".equals(user.getRole()));
+                && "ADMIN".equals(user.getRole());
     }
 
     private static Set<Long> parseApprovedIds(String accountIds) {
-        if (accountIds.isBlank()) return Set.of();
+        if (accountIds == null || accountIds.isBlank()) return Set.of();
         Set<Long> ids = new HashSet<>();
         for (String entry : accountIds.split(",", -1)) {
             try {

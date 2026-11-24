@@ -21,6 +21,7 @@ import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
+import com.unimatelk.support.TestAccountSessions;
 import org.springframework.security.oauth2.core.user.DefaultOAuth2User;
 
 import java.security.Principal;
@@ -36,6 +37,7 @@ class ChatChannelInterceptorTest {
     private ChatService chat;
     private ChatChannelInterceptor interceptor;
     private AppUser user;
+    private AppUser google;
     private static final String EMAIL = "synthetic-chat@example.invalid";
 
     @BeforeEach
@@ -45,15 +47,23 @@ class ChatChannelInterceptorTest {
         interceptor = new ChatChannelInterceptor(chat, new CurrentUserService(users));
         user = new AppUser();
         user.setId(11L);
+        user.setEmail(EMAIL);
+        user.setAuthProvider("LOCAL");
         user.setStatus("ACTIVE");
-        when(users.findByEmail(EMAIL)).thenReturn(Optional.of(user));
+        when(users.findById(11L)).thenReturn(Optional.of(user));
+        google = new AppUser();
+        google.setId(13L);
+        google.setEmail("synthetic-google@example.invalid");
+        google.setStatus("ACTIVE");
+        when(users.findByEmail(google.getEmail())).thenReturn(Optional.of(google));
+        when(chat.isMember(1L, 13L)).thenReturn(true);
         when(chat.isMember(1L, 11L)).thenReturn(true);
     }
 
     static OAuth2AuthenticationToken session(String registration) {
-        var authorities = List.of(new SimpleGrantedAuthority("ROLE_STUDENT"));
-        var principal = new DefaultOAuth2User(authorities, Map.of("email", EMAIL, "name", "Synthetic sender"), "email");
-        return new OAuth2AuthenticationToken(principal, authorities, registration);
+        return "local".equals(registration)
+                ? TestAccountSessions.local(11L, EMAIL)
+                : TestAccountSessions.google("synthetic-google@example.invalid", true);
     }
 
     static Message<byte[]> frame(StompCommand command, String destination, Principal principal) {
@@ -102,6 +112,7 @@ class ChatChannelInterceptorTest {
     @ValueSource(strings = {"BANNED", "TEMP_BLOCKED", "PENDING", "DELETED"})
     void inactiveAccountsCannotConnectSubscribeOrSend(String status) {
         user.setStatus(status);
+        google.setStatus(status);
         denied(frame(StompCommand.CONNECT, null, session("local")));
         denied(frame(StompCommand.SUBSCRIBE, "/topic/rooms/1", session("google")));
         denied(frame(StompCommand.SEND, "/app/chat.send/1", session("local")));
@@ -109,7 +120,7 @@ class ChatChannelInterceptorTest {
 
     @Test
     void missingAccountCannotProvisionOrSubscribe() {
-        when(users.findByEmail(EMAIL)).thenReturn(Optional.empty());
+        when(users.findById(11L)).thenReturn(Optional.empty());
         denied(frame(StompCommand.SUBSCRIBE, "/topic/rooms/1", session("local")));
         verify(users, never()).save(any());
         verifyNoInteractions(chat);
@@ -141,7 +152,7 @@ class ChatChannelInterceptorTest {
 
     @Test
     void largestLongIdCanBeAuthorized() {
-        when(chat.isMember(Long.MAX_VALUE, 11L)).thenReturn(true);
+        when(chat.isMember(Long.MAX_VALUE, 13L)).thenReturn(true);
         var message = frame(StompCommand.SUBSCRIBE, "/topic/rooms/" + Long.MAX_VALUE, session("google"));
         assertSame(message, interceptor.preSend(message, null));
     }
@@ -183,9 +194,9 @@ class ChatChannelInterceptorTest {
 
     @Test
     void repositoryFailuresDoNotLeakDetailsOrAllowMessages() {
-        when(users.findByEmail(EMAIL)).thenThrow(new IllegalStateException("synthetic private account detail"));
+        when(users.findById(11L)).thenThrow(new IllegalStateException("synthetic private account detail"));
         denied(frame(StompCommand.SUBSCRIBE, "/topic/rooms/1", session("local")));
-        doReturn(Optional.of(user)).when(users).findByEmail(EMAIL);
+        doReturn(Optional.of(user)).when(users).findById(11L);
         when(chat.isMember(1L, 11L)).thenThrow(new IllegalStateException("synthetic private room detail"));
         denied(frame(StompCommand.SEND, "/app/chat.send/1", session("local")));
     }

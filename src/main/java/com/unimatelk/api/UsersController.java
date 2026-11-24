@@ -5,8 +5,7 @@ import com.unimatelk.service.CurrentUserService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -40,9 +39,8 @@ public class UsersController {
     private static Integer i(Object o) { return o == null ? null : ((Number) o).intValue(); }
 
     @GetMapping("/{id}")
-    public UserPublicDto getUser(@AuthenticationPrincipal OAuth2User oauth, @PathVariable Long id) {
-        if (oauth == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not logged in");
-        current.requireUser(oauth);
+    public UserPublicDto getUser(Authentication auth, @PathVariable Long id) {
+        current.requireUser(auth);
 
         List<?> urows = em.createNativeQuery("""
                 SELECT id, name, picture_url

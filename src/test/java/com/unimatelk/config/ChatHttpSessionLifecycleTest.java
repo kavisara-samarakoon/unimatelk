@@ -4,6 +4,7 @@ import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.service.ChatService;
 import com.unimatelk.service.CurrentUserService;
+import com.unimatelk.support.TestAccountSessions;
 import jakarta.servlet.http.HttpSessionBindingEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -77,8 +78,10 @@ class ChatHttpSessionLifecycleTest {
         gated = captured.get();
         var user = new AppUser();
         user.setId(11L);
+        user.setEmail("synthetic-chat@example.invalid");
+        user.setAuthProvider("LOCAL");
         user.setStatus("ACTIVE");
-        when(users.findByEmail("synthetic-chat@example.invalid")).thenReturn(Optional.of(user));
+        when(users.findById(11L)).thenReturn(Optional.of(user));
         when(chat.isMember(1L, 11L)).thenReturn(true);
     }
 
@@ -170,6 +173,42 @@ class ChatHttpSessionLifecycleTest {
         clearInvocations(raw);
         gated.sendMessage(new TextMessage("Synthetic post-clear content"));
         verify(raw, never()).sendMessage(any());
+    }
+
+    @Test
+    void deletingAccountAfterBrokerAuthorizationBlocksFinalWriteDespiteSameEmailReplacement() throws Exception {
+        var headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        headers.setSessionId(raw.getId());
+        headers.setDestination("/topic/rooms/1");
+        var delivery = MessageBuilder.createMessage("Synthetic private content", headers.getMessageHeaders());
+        assertNotNull(guard.beforeHandle(delivery, null, null));
+        var subscribe = StompHeaderAccessor.create(StompCommand.SUBSCRIBE);
+        subscribe.setDestination("/topic/rooms/1");
+        subscribe.setUser(principal);
+        subscribe.setSessionAttributes(raw.getAttributes());
+        var inbound = new ChatChannelInterceptor(chat, new CurrentUserService(users));
+        var queued = inbound.preSend(MessageBuilder.createMessage(new byte[0], subscribe.getMessageHeaders()), null);
+        assertNotNull(queued);
+
+        var replacement = new AppUser();
+        replacement.setId(12L);
+        replacement.setEmail("synthetic-chat@example.invalid");
+        replacement.setAuthProvider("LOCAL");
+        replacement.setStatus("ACTIVE");
+        when(users.findById(11L)).thenReturn(Optional.empty());
+        when(users.findByEmail(replacement.getEmail())).thenReturn(Optional.of(replacement));
+        assertNull(inbound.beforeHandle(queued, null, null));
+        gated.sendMessage(new TextMessage("Synthetic private content"));
+
+        verify(raw, never()).sendMessage(any());
+        verify(users, never()).findByEmail(replacement.getEmail());
+    }
+
+    @Test
+    void authenticationReplacementWithSameEmailRevokesExistingSocketBinding() {
+        var security = (SecurityContext) http.getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+        security.setAuthentication(TestAccountSessions.local(12L, "synthetic-chat@example.invalid"));
+        assertFalse(binding.active(principal));
     }
 
     @Test

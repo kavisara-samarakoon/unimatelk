@@ -6,8 +6,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -24,19 +23,19 @@ public class UploadedMediaController {
     }
 
     @RequestMapping(value = "/chat/{roomId}/{filename}", method = {GET, HEAD})
-    public ResponseEntity<byte[]> chat(@AuthenticationPrincipal OAuth2User principal,
+    public ResponseEntity<byte[]> chat(Authentication principal,
             @PathVariable String roomId, @PathVariable String filename, HttpServletRequest request) {
         return image(media.chat(principal, roomId, filename), request);
     }
 
     @RequestMapping(value = "/profiles/{userId}/{filename}", method = {GET, HEAD})
-    public ResponseEntity<byte[]> profile(@AuthenticationPrincipal OAuth2User principal,
+    public ResponseEntity<byte[]> profile(Authentication principal,
             @PathVariable String userId, @PathVariable String filename, HttpServletRequest request) {
         return image(media.profile(principal, userId, filename), request);
     }
 
     @RequestMapping(value = "/{filename}", method = {GET, HEAD})
-    public ResponseEntity<byte[]> legacyProfile(@AuthenticationPrincipal OAuth2User principal,
+    public ResponseEntity<byte[]> legacyProfile(Authentication principal,
             @PathVariable String filename, HttpServletRequest request) {
         return image(media.legacyProfile(principal, filename), request);
     }

@@ -34,20 +34,22 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
             throw new OAuth2AuthenticationException("Google did not return an email.");
         }
 
-        // ✅ load/create DB user
-        AppUser u = userRepo.findByEmail(email).orElseGet(() -> {
-            AppUser nu = new AppUser();
-            nu.setEmail(email);
-            nu.setCreatedAt(Instant.now());
-            nu.setRole("STUDENT");
-            nu.setStatus("ACTIVE");
-            return nu;
-        });
-
-        u.setName(name != null ? name : "");
-        u.setPictureUrl(picture);
-        u.setLastActiveAt(Instant.now());
-        userRepo.save(u);
+        var existing = userRepo.findByEmail(email);
+        if (existing.isPresent()) {
+            if (!"GOOGLE".equals(existing.get().getAuthProvider())) {
+                throw new OAuth2AuthenticationException("Unsupported account provider");
+            }
+        } else {
+            var user = new AppUser();
+            user.setEmail(email);
+            user.setName(name != null ? name : "");
+            user.setPictureUrl(picture);
+            user.setCreatedAt(Instant.now());
+            user.setLastActiveAt(user.getCreatedAt());
+            user.setRole("STUDENT");
+            user.setStatus("ACTIVE");
+            userRepo.save(user);
+        }
 
         Set<GrantedAuthority> authorities = new HashSet<>(oauth.getAuthorities());
         authorities.removeIf(authority -> "ROLE_ADMIN".equals(authority.getAuthority()));

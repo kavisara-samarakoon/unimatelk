@@ -53,7 +53,7 @@ final class ChatHttpSessionBinding implements HttpSessionBindingListener {
             return !revoked && authentication != null && authentication.isAuthenticated()
                     && !(authentication instanceof AnonymousAuthenticationToken)
                     && !(socket instanceof AnonymousAuthenticationToken)
-                    && authentication.getName().equals(socket.getName());
+                    && authentication == socket;
         } catch (RuntimeException invalidated) {
             return false;
         }
