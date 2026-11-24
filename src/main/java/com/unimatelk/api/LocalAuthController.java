@@ -3,11 +3,14 @@ package com.unimatelk.api;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.AuthenticationTrustResolver;
+import org.springframework.security.authentication.AuthenticationTrustResolverImpl;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
@@ -17,8 +20,11 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.oauth2.core.user.DefaultOAuth2User;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfAuthenticationStrategy;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.util.WebUtils;
 
 import java.security.SecureRandom;
 import java.time.Instant;
@@ -32,6 +38,11 @@ public class LocalAuthController {
     private final AppUserRepository userRepo;
     private final PasswordEncoder encoder = new BCryptPasswordEncoder();
     private final SecureRandom random = new SecureRandom();
+    private final AuthenticationTrustResolver trustResolver = new AuthenticationTrustResolverImpl();
+    private final HttpSessionSecurityContextRepository securityContexts = new HttpSessionSecurityContextRepository();
+    // Match SecurityConfig's cookie repository and default XOR request handler.
+    private final CsrfAuthenticationStrategy csrfAuthentication =
+            new CsrfAuthenticationStrategy(CookieCsrfTokenRepository.withHttpOnlyFalse());
 
     public LocalAuthController(AppUserRepository userRepo) {
         this.userRepo = userRepo;
@@ -63,7 +74,13 @@ public class LocalAuthController {
         return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
     }
 
-    private void loginSession(HttpServletRequest request, AppUser u) {
+    private void requireSignedOut(SecurityContext context) {
+        if (trustResolver.isAuthenticated(context.getAuthentication())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Sign out before signing in or creating another account.");
+        }
+    }
+
+    private void saveUserAndAuthenticate(HttpServletRequest request, HttpServletResponse response, AppUser u) {
         // Build a principal that looks like an OAuth2User so your existing controllers keep working
         List<GrantedAuthority> auths = List.of(new SimpleGrantedAuthority("ROLE_" + (u.getRole() == null ? "STUDENT" : u.getRole())));
 
@@ -75,11 +92,24 @@ public class LocalAuthController {
         DefaultOAuth2User principal = new DefaultOAuth2User(auths, attrs, "email");
         OAuth2AuthenticationToken authentication = new OAuth2AuthenticationToken(principal, auths, "local");
 
-        SecurityContext ctx = SecurityContextHolder.createEmptyContext();
-        ctx.setAuthentication(authentication);
-        SecurityContextHolder.setContext(ctx);
+        var existingSession = request.getSession(false);
+        var session = existingSession != null ? existingSession : request.getSession();
+        synchronized (WebUtils.getSessionMutex(session)) {
+            // Re-read the session so overlapping local requests cannot replace the first login.
+            requireSignedOut(securityContexts.loadDeferredContext(request).get());
+            userRepo.save(u);
 
-        request.getSession(true).setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, ctx);
+            // Use the same servlet operation as Spring Security's default fixation strategy.
+            if (existingSession != null) {
+                request.changeSessionId();
+            }
+            csrfAuthentication.onAuthentication(authentication, request, response);
+
+            SecurityContext ctx = SecurityContextHolder.createEmptyContext();
+            ctx.setAuthentication(authentication);
+            securityContexts.saveContext(ctx, request, response);
+            SecurityContextHolder.setContext(ctx);
+        }
     }
 
     private String makeToken() {
@@ -91,7 +121,9 @@ public class LocalAuthController {
     // -------- Endpoints --------
 
     @PostMapping("/signup")
-    public Map<String, Object> signup(@Valid @RequestBody SignupReq req, HttpServletRequest request) {
+    public Map<String, Object> signup(@Valid @RequestBody SignupReq req,
+                                      HttpServletRequest request, HttpServletResponse response) {
+        requireSignedOut(SecurityContextHolder.getContext());
         String email = normEmail(req.email());
 
         Optional<AppUser> existing = userRepo.findByEmail(email);
@@ -114,16 +146,16 @@ public class LocalAuthController {
         u.setAuthProvider("LOCAL");
         u.setPasswordHash(encoder.encode(req.password()));
 
-        userRepo.save(u);
-
         // ✅ auto-login after signup
-        loginSession(request, u);
+        saveUserAndAuthenticate(request, response, u);
 
         return Map.of("ok", true);
     }
 
     @PostMapping("/login")
-    public Map<String, Object> login(@Valid @RequestBody LoginReq req, HttpServletRequest request) {
+    public Map<String, Object> login(@Valid @RequestBody LoginReq req,
+                                     HttpServletRequest request, HttpServletResponse response) {
+        requireSignedOut(SecurityContextHolder.getContext());
         String email = normEmail(req.email());
 
         AppUser u = userRepo.findByEmail(email)
@@ -146,9 +178,7 @@ public class LocalAuthController {
         }
 
         u.setLastActiveAt(Instant.now());
-        userRepo.save(u);
-
-        loginSession(request, u);
+        saveUserAndAuthenticate(request, response, u);
 
         return Map.of("ok", true);
     }
