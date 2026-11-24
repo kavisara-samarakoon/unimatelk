@@ -169,22 +169,31 @@ class CurrentUserSecurityTest {
 
     @Test
     void verifiedGoogleSessionCannotResolveLocalAccountOrRecreateDeletedAccount() throws Exception {
-        var google = TestAccountSessions.google(EMAIL, true);
+        var google = TestAccountSessions.google(41L, EMAIL);
         denyReadsAndWrite(google, 401);
-        when(users.findByEmail(EMAIL)).thenReturn(Optional.empty());
+        when(users.findById(41L)).thenReturn(Optional.empty());
         denyReadsAndWrite(google, 401);
-        verify(users, never()).findById(anyLong());
+        verify(users, never()).findByEmail(anyString());
     }
 
     @Test
-    void existingGoogleAccountsRequireVerifiedOidcAndHaveNoAdminAccess() throws Exception {
-        account.setAuthProvider("GOOGLE");
+    void existingBoundGoogleAccountsHaveNoAdminAccessAndOldSessionsAreRejected() throws Exception {
+        TestAccountSessions.bindGoogle(account);
         account.setRole("ADMIN");
-        mvc.perform(get("/api/me").with(authentication(TestAccountSessions.google(EMAIL, true))))
+        mvc.perform(get("/api/me").with(authentication(TestAccountSessions.google(41L, EMAIL))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Saved profile name"))
                 .andExpect(jsonPath("$.approvedAdmin").value(false));
-        denyReadsAndWrite(TestAccountSessions.google(EMAIL, false), 401);
-        verify(users, times(1)).findByEmail(EMAIL);
+        denyReadsAndWrite(TestAccountSessions.legacyGoogle(EMAIL, true), 401);
+        verify(users, never()).findByEmail(EMAIL);
+    }
+
+    @Test
+    void googleSessionRejectsReboundAccountEvenIfApplicationIdAndEmailMatch() throws Exception {
+        TestAccountSessions.bindGoogle(account);
+        var session = TestAccountSessions.google(41L, EMAIL);
+        account.setGoogleSubject("synthetic-replacement-subject");
+        denyReadsAndWrite(session, 401);
+        verify(users, never()).findByEmail(anyString());
     }
 
     private void denyReadsAndWrite(OAuth2AuthenticationToken token, int status) throws Exception {

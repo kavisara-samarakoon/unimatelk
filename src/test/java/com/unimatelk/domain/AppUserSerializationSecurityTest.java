@@ -48,6 +48,23 @@ class AppUserSerializationSecurityTest {
     static class JsonConfiguration {}
 
     @Test
+    void googleBindingDoesNotSerializeOrAcceptJsonInput() {
+        AppUser user = populatedUser();
+        user.setGoogleIssuer("https://synthetic-issuer.example.invalid");
+        user.setGoogleSubject("SYNTHETIC_SUBJECT_SENTINEL");
+        String json = mapper.writeValueAsString(user);
+        assertFalse(json.contains("googleIssuer"));
+        assertFalse(json.contains("googleSubject"));
+        assertFalse(json.contains(user.getGoogleIssuer()));
+        assertFalse(json.contains(user.getGoogleSubject()));
+        AppUser fromJson = mapper.readValue("""
+                {"googleIssuer":"https://other.example.invalid","googleSubject":"other-subject"}
+                """, AppUser.class);
+        assertNull(fromJson.getGoogleIssuer());
+        assertNull(fromJson.getGoogleSubject());
+    }
+
+    @Test
     void directSerializationExcludesSecretNamesAndValues() {
         String json = mapper.writeValueAsString(populatedUser());
 

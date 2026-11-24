@@ -151,6 +151,18 @@ class UploadedMediaSecurityTest {
     }
 
     @Test
+    void boundGoogleViewerNeedsTheSameBindingOnEveryMediaRead() throws Exception {
+        TestAccountSessions.bindGoogle(viewer);
+        var google = authentication(TestAccountSessions.google(11L, EMAIL));
+        mvc.perform(get(CHAT_URL).with(google)).andExpect(status().isOk());
+
+        viewer.setGoogleSubject("synthetic-replacement-subject");
+        clearInvocations(members, messages);
+        mvc.perform(get(CHAT_URL).with(google)).andExpect(status().isUnauthorized());
+        verifyNoInteractions(members, messages);
+    }
+
+    @Test
     void authorizedHeadHasGetMetadataWithoutBody() throws Exception {
         mvc.perform(head(CHAT_URL).with(viewer())).andExpect(status().isOk())
                 .andExpect(header().longValue(HttpHeaders.CONTENT_LENGTH, png.length))

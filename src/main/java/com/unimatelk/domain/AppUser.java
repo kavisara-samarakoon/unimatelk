@@ -46,6 +46,14 @@ public class AppUser {
     @Column(name = "auth_provider", nullable = false, length = 20)
     private String authProvider = "GOOGLE"; // GOOGLE or LOCAL
 
+    @JsonIgnore
+    @Column(name = "google_issuer", length = 64)
+    private String googleIssuer;
+
+    @JsonIgnore
+    @Column(name = "google_subject", length = 255)
+    private String googleSubject;
+
     // ✅ NEW: forgot/reset password support
     @JsonIgnore
     @Column(name = "reset_token", length = 120)
@@ -88,6 +96,10 @@ public class AppUser {
     public String getAuthProvider() { return authProvider; }
     public void setAuthProvider(String authProvider) { this.authProvider = authProvider; }
 
+    public String getGoogleIssuer() { return googleIssuer; }
+    public void setGoogleIssuer(String googleIssuer) { this.googleIssuer = googleIssuer; }
+    public String getGoogleSubject() { return googleSubject; }
+    public void setGoogleSubject(String googleSubject) { this.googleSubject = googleSubject; }
     public String getResetToken() { return resetToken; }
     public void setResetToken(String resetToken) { this.resetToken = resetToken; }
 

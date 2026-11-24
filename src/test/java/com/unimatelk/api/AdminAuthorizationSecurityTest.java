@@ -1,7 +1,6 @@
 package com.unimatelk.api;
 
 import com.unimatelk.config.AppProps;
-import com.unimatelk.config.CustomOAuth2UserService;
 import com.unimatelk.config.SecurityConfig;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.Profile;
@@ -31,18 +30,12 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
-import org.springframework.security.oauth2.client.registration.ClientRegistration;
-import org.springframework.security.oauth2.client.userinfo.OAuth2UserRequest;
-import org.springframework.security.oauth2.core.AuthorizationGrantType;
-import org.springframework.security.oauth2.core.OAuth2AccessToken;
 import org.springframework.security.oauth2.core.user.DefaultOAuth2User;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
-import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.web.client.RestTemplate;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
@@ -55,8 +48,6 @@ import static org.mockito.Mockito.*;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup;
@@ -76,7 +67,7 @@ class AdminAuthorizationSecurityTest {
     @EnableWebMvc
     @EnableWebSecurity
     @Import({SecurityConfig.class, LocalAuthController.class, AdminController.class, AdminReportController.class,
-            PublicProfileController.class, CurrentUserService.class, CustomOAuth2UserService.class,
+            PublicProfileController.class, CurrentUserService.class,
             GlobalExceptionHandler.class, AdminService.class, AppProps.class})
     @ComponentScan(basePackageClasses = CurrentUserService.class, useDefaultFilters = false,
             includeFilters = @ComponentScan.Filter(type = FilterType.REGEX,
@@ -85,7 +76,6 @@ class AdminAuthorizationSecurityTest {
 
     @Autowired WebApplicationContext context;
     @Autowired CurrentUserService current;
-    @Autowired CustomOAuth2UserService oauthService;
     @MockitoBean AppUserRepository users;
     @MockitoBean ReportRepository reports;
     @MockitoBean ProfileRepository profiles;
@@ -119,33 +109,8 @@ class AdminAuthorizationSecurityTest {
     @Test
     void currentUserResolutionDoesNotProvisionMissingAccounts() {
         assertThrows(org.springframework.web.server.ResponseStatusException.class,
-                () -> current.requireUser(TestAccountSessions.google(EMAIL, true)));
+                () -> current.requireUser(TestAccountSessions.legacyGoogle(EMAIL, true)));
         verify(users, never()).save(any());
-    }
-
-    @Test
-    void oauthProvisioningIgnoresAllowlistAndUnverifiedAttributes() {
-        when(users.save(any(AppUser.class))).thenAnswer(call -> call.getArgument(0));
-        String userInfoUri = "https://provider.example.invalid/userinfo";
-        var registration = ClientRegistration.withRegistrationId("google")
-                .clientId("synthetic-client").authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
-                .redirectUri("{baseUrl}/login/oauth2/code/{registrationId}")
-                .authorizationUri("https://provider.example.invalid/authorize")
-                .tokenUri("https://provider.example.invalid/token").userInfoUri(userInfoUri)
-                .userNameAttributeName("email").build();
-        var rest = new RestTemplate();
-        var server = MockRestServiceServer.bindTo(rest).build();
-        oauthService.setRestOperations(rest);
-        server.expect(requestTo(userInfoUri)).andRespond(withSuccess("""
-                {"email":"synthetic-admin@example.invalid","email_verified":false,"role":"ADMIN"}
-                """, APPLICATION_JSON));
-
-        var principal = oauthService.loadUser(new OAuth2UserRequest(registration,
-                new OAuth2AccessToken(OAuth2AccessToken.TokenType.BEARER, "synthetic-token", null, null)));
-
-        verify(users).save(argThat(user -> "STUDENT".equals(user.getRole())));
-        assertFalse(principal.getAuthorities().containsAll(ADMIN_AUTHORITY));
-        server.verify();
     }
 
     @Test

@@ -55,7 +55,8 @@ class ChatChannelInterceptorTest {
         google.setId(13L);
         google.setEmail("synthetic-google@example.invalid");
         google.setStatus("ACTIVE");
-        when(users.findByEmail(google.getEmail())).thenReturn(Optional.of(google));
+        TestAccountSessions.bindGoogle(google);
+        when(users.findById(13L)).thenReturn(Optional.of(google));
         when(chat.isMember(1L, 13L)).thenReturn(true);
         when(chat.isMember(1L, 11L)).thenReturn(true);
     }
@@ -63,7 +64,7 @@ class ChatChannelInterceptorTest {
     static OAuth2AuthenticationToken session(String registration) {
         return "local".equals(registration)
                 ? TestAccountSessions.local(11L, EMAIL)
-                : TestAccountSessions.google("synthetic-google@example.invalid", true);
+                : TestAccountSessions.google(13L, "synthetic-google@example.invalid");
     }
 
     static Message<byte[]> frame(StompCommand command, String destination, Principal principal) {

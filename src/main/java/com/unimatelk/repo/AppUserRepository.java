@@ -11,6 +11,10 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
 
     Optional<AppUser> findByEmailIgnoreCase(String email);
 
+    boolean existsByEmailIgnoreCase(String email);
+
+    Optional<AppUser> findByGoogleIssuerAndGoogleSubject(String issuer, String subject);
+
     // ✅ FIX: needed for forgot-password / reset-password
     Optional<AppUser> findByResetToken(String resetToken);
 }

@@ -142,7 +142,8 @@ class ChatBrokerSecurityTest {
         google.setId(13L);
         google.setEmail("synthetic-google@example.invalid");
         google.setStatus("ACTIVE");
-        when(users.findByEmail(google.getEmail())).thenReturn(Optional.of(google));
+        TestAccountSessions.bindGoogle(google);
+        when(users.findById(13L)).thenReturn(Optional.of(google));
         when(members.existsByRoomIdAndUserId(1L, 13L)).thenReturn(true);
         room = new ChatRoom();
         ReflectionTestUtils.setField(room, "id", 1L);
@@ -358,12 +359,13 @@ class ChatBrokerSecurityTest {
     }
 
     private void subscribeOtherMember() {
-        var principal = TestAccountSessions.google("synthetic-recipient@example.invalid", true);
+        var principal = TestAccountSessions.google(12L, "synthetic-recipient@example.invalid");
         var other = new AppUser();
         other.setId(12L);
         other.setEmail("synthetic-recipient@example.invalid");
         other.setStatus("ACTIVE");
-        when(users.findByEmail("synthetic-recipient@example.invalid")).thenReturn(Optional.of(other));
+        TestAccountSessions.bindGoogle(other);
+        when(users.findById(12L)).thenReturn(Optional.of(other));
         when(members.existsByRoomIdAndUserId(1L, 12L)).thenReturn(true);
         connect("other-member", principal);
         inbound.send(subscribe("other-member", principal, "/topic/rooms/1"));

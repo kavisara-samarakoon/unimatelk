@@ -6,7 +6,7 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.config.Customizer;
+import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
@@ -18,7 +18,8 @@ import org.springframework.security.web.util.matcher.RequestMatcher;
 public class SecurityConfig {
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http, ObjectProvider<ClientRegistrationRepository> registrations) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, ObjectProvider<ClientRegistrationRepository> registrations,
+                                                    ObjectProvider<GoogleOidcUserService> googleUsers) throws Exception {
 
         http.authorizeHttpRequests(auth -> auth
                 // Public pages + assets
@@ -74,7 +75,11 @@ public class SecurityConfig {
 
         // ✅ Always redirect to home after Google login
         if (registrations.getIfAvailable() != null) {
+            http.addFilterBefore(new OidcSignedOutFilter(), OAuth2AuthorizationRequestRedirectFilter.class);
             http.oauth2Login(oauth -> oauth
+                    .userInfoEndpoint(userInfo -> userInfo
+                            .oidcUserService(googleUsers.getObject())
+                            .userService(new CustomOAuth2UserService()))
                     .defaultSuccessUrl("/home.html", true)
             );
         }

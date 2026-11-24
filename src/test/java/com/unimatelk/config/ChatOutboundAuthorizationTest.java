@@ -1,6 +1,7 @@
 package com.unimatelk.config;
 
 import com.unimatelk.domain.AppUser;
+import com.unimatelk.support.TestAccountSessions;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.service.ChatService;
 import com.unimatelk.service.CurrentUserService;
@@ -55,7 +56,8 @@ class ChatOutboundAuthorizationTest {
         google.setId(13L);
         google.setEmail("synthetic-google@example.invalid");
         google.setStatus("ACTIVE");
-        when(users.findByEmail(google.getEmail())).thenReturn(Optional.of(google));
+        TestAccountSessions.bindGoogle(google);
+        when(users.findById(13L)).thenReturn(Optional.of(google));
         when(chat.isMember(1L, 13L)).thenReturn(true);
     }
 
@@ -114,7 +116,7 @@ class ChatOutboundAuthorizationTest {
         when(chat.isMember(1L, 13L)).thenReturn(false);
         for (String id : new String[]{"recipient", "another"}) assertNull(authorize(message(id, "/topic/rooms/1")));
         verify(users, times(2)).findById(11L);
-        verify(users, times(2)).findByEmail("synthetic-google@example.invalid");
+        verify(users, times(2)).findById(13L);
         verify(chat, times(2)).isMember(1L, 11L);
         verify(chat, times(2)).isMember(1L, 13L);
     }
