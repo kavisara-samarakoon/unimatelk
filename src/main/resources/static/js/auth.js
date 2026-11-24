@@ -52,6 +52,10 @@ async function postJson(url, data){
         if (res.status === 404){
             throw new Error("This feature is not enabled. Please use Google login.");
         }
+        if (res.status === 409 && url === "/api/auth/login") {
+            document.getElementById("clearSigninBtn").hidden = false;
+            throw new Error("Sign out of the previous session, then try again.");
+        }
         if (res.status === 401 || res.status === 403){
             throw new Error("Invalid credentials or not allowed.");
         }
@@ -118,9 +122,33 @@ signupForm?.addEventListener("submit", async (e) => {
     }
 });
 
-// ✅ Forgot password (UI safe)
-document.getElementById("forgotBtn")?.addEventListener("click", () => {
-    showToast("ℹ️ Password reset not available yet. Please use Google login.");
+document.getElementById("clearSigninBtn")?.addEventListener("click", async () => {
+    try {
+        await postJson("/logout", {});
+        window.location.replace("/index.html");
+    } catch (_) {
+        showToast("Could not sign out. Try again.");
+    }
+});
+
+document.getElementById("forgotBtn")?.addEventListener("click", async (event) => {
+    const emailInput = document.getElementById("signinEmail");
+    const email = emailInput?.value.trim();
+    if (!email || !emailInput.checkValidity()) {
+        showToast("Enter your registered email address first.");
+        emailInput?.focus();
+        return;
+    }
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+        const result = await postJson("/api/auth/forgot", { email });
+        showToast(result.message);
+    } catch (_) {
+        showToast("Password recovery is currently unavailable.");
+    } finally {
+        button.disabled = false;
+    }
 });
 
 // Swipe support

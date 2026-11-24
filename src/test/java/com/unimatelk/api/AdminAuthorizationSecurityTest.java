@@ -138,6 +138,17 @@ class AdminAuthorizationSecurityTest {
         mvc.perform(get("/api/admin/reports").session(targetSession)).andExpect(status().isForbidden());
     }
 
+    @Test
+    void staleLocalCredentialVersionCannotAuthorizeAdminOperations() throws Exception {
+        var admin = account(41L, "ADMIN");
+        var session = login(admin);
+        admin.replacePassword("synthetic-replacement-hash", java.time.Instant.EPOCH);
+        clearInvocations(users, reports);
+        deniedAcrossBothFamilies(session, 401);
+        verify(users, never()).findAll();
+        verifyNoInteractions(reports);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"", "ROLE_ADMIN", "SUPERADMIN", "admin", "ADMIN STUDENT"})
     void rejectsInvalidRoleMutation(String role) throws Exception {

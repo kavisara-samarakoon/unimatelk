@@ -1,14 +1,19 @@
 package com.unimatelk.config;
 
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.core.env.Environment;
 import org.springframework.context.annotation.Bean;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
+import org.springframework.security.web.header.writers.StaticHeadersWriter;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfFilter;
@@ -19,14 +24,16 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, ObjectProvider<ClientRegistrationRepository> registrations,
-                                                    ObjectProvider<GoogleOidcUserService> googleUsers) throws Exception {
+                                                    ObjectProvider<GoogleOidcUserService> googleUsers,
+                                                    Environment environment) throws Exception {
 
+        boolean recoveryEnabled = environment.getProperty("app.recovery.enabled", Boolean.class, false);
         http.authorizeHttpRequests(auth -> auth
                 // Public pages + assets
                 .requestMatchers(
                         "/", "/index.html",
                         "/home.html", "/profile.html", "/preferences.html",
-                        "/matches.html", "/requests.html", "/chat.html", "/admin.html", "/friends.html",
+                        "/matches.html", "/requests.html", "/chat.html", "/admin.html", "/friends.html", "/reset.html",
                         "/css/**", "/js/**", "/images/**", "/favicon.ico",
                         "/login**", "/oauth2/**",
                         "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**",
@@ -36,8 +43,8 @@ public class SecurityConfig {
                 // APIs require login
                 .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/csrf").permitAll()
-                // Disable insecure password recovery until repaired.
-                .requestMatchers(HttpMethod.POST, "/api/auth/forgot", "/api/auth/reset").denyAll()
+                .requestMatchers(HttpMethod.POST, "/api/auth/forgot", "/api/auth/reset")
+                .access((authentication, request) -> new AuthorizationDecision(recoveryEnabled))
                 .requestMatchers("/api/**").authenticated()
 
                 // Only controller-backed media routes may read uploaded files.
@@ -69,6 +76,10 @@ public class SecurityConfig {
                 .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
                 .ignoringRequestMatchers("/ws/**")
         );
+
+        var resetPage = PathPatternRequestMatcher.withDefaults().matcher("/reset.html");
+        http.headers(headers -> headers.addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(resetPage,
+                new StaticHeadersWriter("Referrer-Policy", "no-referrer"))));
 
         // Force CSRF cookie generation (optional)
         http.addFilterAfter(new CsrfCookieFilter(), CsrfFilter.class);

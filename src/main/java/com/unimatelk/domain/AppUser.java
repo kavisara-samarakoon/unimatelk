@@ -56,12 +56,36 @@ public class AppUser {
 
     // ✅ NEW: forgot/reset password support
     @JsonIgnore
-    @Column(name = "reset_token", length = 120)
-    private String resetToken;
+    @Column(name = "reset_token_digest", length = 64)
+    private String resetTokenDigest;
 
     @JsonIgnore
-    @Column(name = "reset_token_expires_at")
+    @Column(name = "reset_digest_expires_at")
     private Instant resetTokenExpiresAt;
+
+    @JsonIgnore
+    @Column(name = "credential_version", nullable = false)
+    private long credentialVersion;
+
+    @JsonIgnore
+    @Column(name = "credentials_changed_at")
+    private Instant credentialsChangedAt;
+
+    @Version
+    @JsonIgnore
+    @Column(name = "account_row_version", nullable = false)
+    private Long accountRowVersion;
+
+    public long getCredentialVersion() { return credentialVersion; }
+    public Instant getCredentialsChangedAt() { return credentialsChangedAt; }
+
+    public void replacePassword(String passwordHash, Instant changedAt) {
+        this.passwordHash = passwordHash;
+        this.credentialVersion = Math.incrementExact(this.credentialVersion);
+        this.credentialsChangedAt = changedAt;
+        this.resetTokenDigest = null;
+        this.resetTokenExpiresAt = null;
+    }
 
     public AppUser() {}
 
@@ -100,8 +124,8 @@ public class AppUser {
     public void setGoogleIssuer(String googleIssuer) { this.googleIssuer = googleIssuer; }
     public String getGoogleSubject() { return googleSubject; }
     public void setGoogleSubject(String googleSubject) { this.googleSubject = googleSubject; }
-    public String getResetToken() { return resetToken; }
-    public void setResetToken(String resetToken) { this.resetToken = resetToken; }
+    public String getResetTokenDigest() { return resetTokenDigest; }
+    public void setResetTokenDigest(String digest) { this.resetTokenDigest = digest; }
 
     public Instant getResetTokenExpiresAt() { return resetTokenExpiresAt; }
     public void setResetTokenExpiresAt(Instant resetTokenExpiresAt) { this.resetTokenExpiresAt = resetTokenExpiresAt; }

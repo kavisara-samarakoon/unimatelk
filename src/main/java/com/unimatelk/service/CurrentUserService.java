@@ -34,7 +34,8 @@ public class CurrentUserService {
                 && local.getAttributes().get("email") instanceof String email && !email.isBlank()) {
             user = users.findById(local.accountId())
                     .filter(account -> local.accountId().equals(account.getId())
-                            && email.equals(account.getEmail()) && "LOCAL".equals(account.getAuthProvider()))
+                            && email.equals(account.getEmail()) && "LOCAL".equals(account.getAuthProvider())
+                            && local.matchesCredentialVersion(account.getCredentialVersion()))
                     .orElseThrow(CurrentUserService::unauthorized);
         } else if (GoogleAccountPrincipal.REGISTRATION_ID.equals(token.getAuthorizedClientRegistrationId())
                 && token.getPrincipal() instanceof GoogleAccountPrincipal google && google.accountId() > 0) {

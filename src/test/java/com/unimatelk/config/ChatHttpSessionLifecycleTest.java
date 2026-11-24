@@ -205,6 +205,20 @@ class ChatHttpSessionLifecycleTest {
     }
 
     @Test
+    void passwordResetAfterAuthorizationBlocksFinalSocketWrite() throws Exception {
+        var account = users.findById(11L).orElseThrow();
+        var headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        headers.setSessionId(raw.getId());
+        headers.setDestination("/topic/rooms/1");
+        var delivery = MessageBuilder.createMessage("Synthetic private content", headers.getMessageHeaders());
+        assertNotNull(guard.beforeHandle(delivery, null, null));
+        account.replacePassword("synthetic-replacement-hash", java.time.Instant.EPOCH);
+        gated.sendMessage(new TextMessage("Synthetic private content"));
+        verify(raw, never()).sendMessage(any());
+        assertTrue(binding.active(principal));
+    }
+
+    @Test
     void authenticationReplacementWithSameEmailRevokesExistingSocketBinding() {
         var security = (SecurityContext) http.getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
         security.setAuthentication(TestAccountSessions.local(12L, "synthetic-chat@example.invalid"));

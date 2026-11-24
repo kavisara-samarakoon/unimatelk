@@ -151,6 +151,17 @@ class UploadedMediaSecurityTest {
     }
 
     @Test
+    void passwordResetRevokesPrivateMediaAccessForOldLocalSession() throws Exception {
+        mvc.perform(get(CHAT_URL).with(viewer())).andExpect(status().isOk());
+        viewer.replacePassword("synthetic-replacement-hash", Instant.EPOCH);
+        clearInvocations(members, messages);
+        mvc.perform(get(CHAT_URL).with(viewer())).andExpect(status().isUnauthorized());
+        verifyNoInteractions(members, messages);
+        mvc.perform(get(CHAT_URL).with(authentication(TestAccountSessions.local(11L, EMAIL, 1))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void boundGoogleViewerNeedsTheSameBindingOnEveryMediaRead() throws Exception {
         TestAccountSessions.bindGoogle(viewer);
         var google = authentication(TestAccountSessions.google(11L, EMAIL));

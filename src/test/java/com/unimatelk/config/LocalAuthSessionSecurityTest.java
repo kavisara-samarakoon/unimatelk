@@ -1,12 +1,18 @@
 package com.unimatelk.config;
 
+import com.unimatelk.api.AuthBodyExceptionHandler;
 import com.unimatelk.api.CsrfController;
+import com.unimatelk.api.GlobalExceptionHandler;
 import com.unimatelk.api.LocalAuthController;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,6 +53,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringJUnitWebConfig(LocalAuthSessionSecurityTest.Fixture.class)
+@ExtendWith(OutputCaptureExtension.class)
 class LocalAuthSessionSecurityTest {
     private static final String EMAIL = "synthetic-local@example.invalid";
     private static final String PASSWORD = "Synthetic-password-123";
@@ -63,7 +70,7 @@ class LocalAuthSessionSecurityTest {
     @Configuration(proxyBeanMethods = false)
     @EnableWebMvc
     @EnableWebSecurity
-    @Import({SecurityConfig.class, LocalAuthController.class, CsrfController.class, SessionProbe.class})
+    @Import({SecurityConfig.class, LocalAuthController.class, CsrfController.class, GlobalExceptionHandler.class, AuthBodyExceptionHandler.class, SessionProbe.class})
     static class Fixture {}
 
     @RestController
@@ -163,6 +170,35 @@ class LocalAuthSessionSecurityTest {
     void invalidSignupDoesNotChangeSession() throws Exception {
         assertRejected("signup", SIGNUP_BODY.replace(PASSWORD, "short"), 400);
         verifyNoInteractions(users);
+    }
+
+    @Test
+    void validationRejectsOverlongUtf8AndDoesNotExposeCredentials(CapturedOutput output) throws Exception {
+        String sentinel = "SYNTHETIC_CREDENTIAL_SENTINEL";
+        var session = new MockHttpSession();
+        var token = csrf(session);
+        var invalid = mvc.perform(auth("signup", SIGNUP_BODY.replace(PASSWORD, sentinel + "é".repeat(37)), session, token))
+                .andExpect(status().isBadRequest()).andReturn();
+        assertFalse(invalid.getResponse().getContentAsString().contains(sentinel));
+
+        var bean = mvc.perform(auth("signup", SIGNUP_BODY.replace(EMAIL, "invalid-email"), session, token))
+                .andExpect(status().isBadRequest()).andReturn();
+        assertFalse(bean.getResponse().getContentAsString().contains(PASSWORD));
+
+        var malformed = mvc.perform(auth("login", LOGIN_BODY.replace("\"" + PASSWORD + "\"", sentinel), session, token))
+                .andExpect(status().isBadRequest()).andReturn();
+        assertFalse(malformed.getResponse().getContentAsString().contains(sentinel));
+        assertFalse(output.getAll().contains(sentinel));
+        assertFalse(output.getAll().contains(PASSWORD));
+        verifyNoInteractions(users);
+    }
+
+    @Test
+    void oldPasswordLoginCannotAuthenticateWhenResetWonTheOptimisticLock() throws Exception {
+        var account = user(EMAIL, "ACTIVE");
+        when(users.findByEmail(EMAIL)).thenReturn(Optional.of(account));
+        doThrow(new OptimisticLockingFailureException("Synthetic reset won")).when(users).save(account);
+        assertRejected("login", LOGIN_BODY, 401);
     }
 
     @Test

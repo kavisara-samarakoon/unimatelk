@@ -18,8 +18,12 @@ public final class TestAccountSessions {
     private TestAccountSessions() {}
 
     public static OAuth2AuthenticationToken local(Long id, String email) {
+        return local(id, email, 0);
+    }
+
+    public static OAuth2AuthenticationToken local(Long id, String email, long version) {
         return new OAuth2AuthenticationToken(new LocalAccountPrincipal(STUDENT,
-                Map.of("email", email, "name", "Stale name", "picture", "/stale-picture.png"), id), STUDENT, "local");
+                Map.of("email", email, "name", "Stale name", "picture", "/stale-picture.png"), id, version), STUDENT, "local");
     }
 
     public static OAuth2AuthenticationToken google(long accountId, String email) {

@@ -34,7 +34,7 @@ class AppUserSerializationSecurityTest {
               "createdAt": "2026-01-02T03:04:05Z",
               "lastActiveAt": "2026-02-03T04:05:06Z",
               "passwordHash": "SYNTHETIC_SUBMITTED_PASSWORD_HASH",
-              "resetToken": "SYNTHETIC_SUBMITTED_RESET_TOKEN",
+              "resetTokenDigest": "SYNTHETIC_SUBMITTED_RESET_TOKEN",
               "resetTokenExpiresAt": "2098-07-06T05:04:03Z"
             }
             """;
@@ -157,7 +157,7 @@ class AppUserSerializationSecurityTest {
         AppUser existing = populatedUser();
         existing.setName("Original synthetic name");
         String json = submitNulls ? """
-                {"name":"Synthetic student","passwordHash":null,"resetToken":null,"resetTokenExpiresAt":null}
+                {"name":"Synthetic student","passwordHash":null,"resetTokenDigest":null,"resetTokenExpiresAt":null}
                 """ : SUBMITTED_USER_JSON;
 
         AppUser updated = mapper.readerForUpdating(existing).readValue(json);
@@ -176,11 +176,11 @@ class AppUserSerializationSecurityTest {
 
         assertInternalSecrets(user);
         user.setPasswordHash(null);
-        user.setResetToken(null);
+        user.setResetTokenDigest(null);
         user.setResetTokenExpiresAt(null);
         assertSecretsUnset(user);
         user.setPasswordHash(PASSWORD_HASH);
-        user.setResetToken(RESET_TOKEN);
+        user.setResetTokenDigest(RESET_TOKEN);
         user.setResetTokenExpiresAt(RESET_EXPIRES_AT);
         assertInternalSecrets(user);
     }
@@ -189,10 +189,10 @@ class AppUserSerializationSecurityTest {
         assertAll(
                 () -> assertTrue(user.isObject(), "The user object must remain available"),
                 () -> assertFalse(user.has("passwordHash")),
-                () -> assertFalse(user.has("resetToken")),
+                () -> assertFalse(user.has("resetTokenDigest")),
                 () -> assertFalse(user.has("resetTokenExpiresAt")),
                 () -> assertFalse(json.contains("passwordHash")),
-                () -> assertFalse(json.contains("resetToken")),
+                () -> assertFalse(json.contains("resetTokenDigest")),
                 () -> assertFalse(json.contains("resetTokenExpiresAt")),
                 () -> assertFalse(json.contains(PASSWORD_HASH)),
                 () -> assertFalse(json.contains(RESET_TOKEN)),
@@ -228,7 +228,7 @@ class AppUserSerializationSecurityTest {
         assertNotNull(user);
         assertAll(
                 () -> assertNull(user.getPasswordHash()),
-                () -> assertNull(user.getResetToken()),
+                () -> assertNull(user.getResetTokenDigest()),
                 () -> assertNull(user.getResetTokenExpiresAt())
         );
     }
@@ -236,7 +236,7 @@ class AppUserSerializationSecurityTest {
     private static void assertInternalSecrets(AppUser user) {
         assertAll(
                 () -> assertEquals(PASSWORD_HASH, user.getPasswordHash()),
-                () -> assertEquals(RESET_TOKEN, user.getResetToken()),
+                () -> assertEquals(RESET_TOKEN, user.getResetTokenDigest()),
                 () -> assertEquals(RESET_EXPIRES_AT, user.getResetTokenExpiresAt())
         );
     }
@@ -253,7 +253,7 @@ class AppUserSerializationSecurityTest {
         user.setCreatedAt(CREATED_AT);
         user.setLastActiveAt(LAST_ACTIVE_AT);
         user.setPasswordHash(PASSWORD_HASH);
-        user.setResetToken(RESET_TOKEN);
+        user.setResetTokenDigest(RESET_TOKEN);
         user.setResetTokenExpiresAt(RESET_EXPIRES_AT);
         return user;
     }

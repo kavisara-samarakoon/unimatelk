@@ -34,9 +34,14 @@ public class AdminAuthorization {
                 && token.getPrincipal() instanceof LocalAccountPrincipal principal
                 && principal.accountId() != null && principal.accountId().equals(user.getId())
                 && principal.getAttributes().get("email") instanceof String email && !email.isBlank()
+                && principal.matchesCredentialVersion(user.getCredentialVersion())
                 && email.equals(user.getEmail()) && approvedAccountIds.contains(user.getId())
                 && "LOCAL".equals(user.getAuthProvider()) && "ACTIVE".equals(user.getStatus())
                 && "ADMIN".equals(user.getRole());
+    }
+
+    public boolean isApprovedAccountId(Long id) {
+        return id != null && approvedAccountIds.contains(id);
     }
 
     private static Set<Long> parseApprovedIds(String accountIds) {

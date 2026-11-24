@@ -3,12 +3,13 @@ package com.unimatelk.api;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.LocalAccountPrincipal;
+import com.unimatelk.security.LocalPasswordPolicy;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Size;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationTrustResolver;
 import org.springframework.security.authentication.AuthenticationTrustResolverImpl;
@@ -26,9 +27,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.WebUtils;
 
-import java.security.SecureRandom;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 @RestController
@@ -37,7 +36,6 @@ public class LocalAuthController {
 
     private final AppUserRepository userRepo;
     private final PasswordEncoder encoder = new BCryptPasswordEncoder();
-    private final SecureRandom random = new SecureRandom();
     private final AuthenticationTrustResolver trustResolver = new AuthenticationTrustResolverImpl();
     private final HttpSessionSecurityContextRepository securityContexts = new HttpSessionSecurityContextRepository();
     // Match SecurityConfig's cookie repository and default XOR request handler.
@@ -52,22 +50,17 @@ public class LocalAuthController {
     public record SignupReq(
             @NotBlank String name,
             @NotBlank @Email String email,
-            @NotBlank @Size(min = 8, max = 72) String password
-    ) {}
+            @NotBlank String password
+    ) {
+        @Override public String toString() { return "Local signup request"; }
+    }
 
     public record LoginReq(
             @NotBlank @Email String email,
             @NotBlank String password
-    ) {}
-
-    public record ForgotReq(
-            @NotBlank @Email String email
-    ) {}
-
-    public record ResetReq(
-            @NotBlank String token,
-            @NotBlank @Size(min = 8, max = 72) String newPassword
-    ) {}
+    ) {
+        @Override public String toString() { return "Local login request"; }
+    }
 
     // -------- Helpers --------
     private static String normEmail(String email) {
@@ -80,13 +73,18 @@ public class LocalAuthController {
         }
     }
 
-    private void saveUserAndAuthenticate(HttpServletRequest request, HttpServletResponse response, AppUser u) {
+    private void saveUserAndAuthenticate(HttpServletRequest request, HttpServletResponse response, AppUser u, long authenticatedVersion) {
         var existingSession = request.getSession(false);
         var session = existingSession != null ? existingSession : request.getSession();
         synchronized (WebUtils.getSessionMutex(session)) {
             // Re-read the session so overlapping local requests cannot replace the first login.
             requireSignedOut(securityContexts.loadDeferredContext(request).get());
-            userRepo.save(u);
+            try {
+                // Optimistic locking prevents a detached pre-reset account from writing stale credentials.
+                userRepo.save(u);
+            } catch (OptimisticLockingFailureException stale) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password");
+            }
 
             // Use the same servlet operation as Spring Security's default fixation strategy.
             if (existingSession != null) {
@@ -100,7 +98,7 @@ public class LocalAuthController {
             attrs.put("name", u.getName());
             attrs.put("picture", u.getPictureUrl());
 
-            LocalAccountPrincipal principal = new LocalAccountPrincipal(auths, attrs, u.getId());
+            LocalAccountPrincipal principal = new LocalAccountPrincipal(auths, attrs, u.getId(), authenticatedVersion);
             OAuth2AuthenticationToken authentication = new OAuth2AuthenticationToken(principal, auths, "local");
 
             csrfAuthentication.onAuthentication(authentication, request, response);
@@ -112,18 +110,13 @@ public class LocalAuthController {
         }
     }
 
-    private String makeToken() {
-        byte[] b = new byte[32];
-        random.nextBytes(b);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(b);
-    }
-
     // -------- Endpoints --------
 
     @PostMapping("/signup")
     public Map<String, Object> signup(@Valid @RequestBody SignupReq req,
                                       HttpServletRequest request, HttpServletResponse response) {
         requireSignedOut(SecurityContextHolder.getContext());
+        LocalPasswordPolicy.requireNewPassword(req.password());
         String email = normEmail(req.email());
 
         Optional<AppUser> existing = userRepo.findByEmail(email);
@@ -147,7 +140,7 @@ public class LocalAuthController {
         u.setPasswordHash(encoder.encode(req.password()));
 
         // ✅ auto-login after signup
-        saveUserAndAuthenticate(request, response, u);
+        saveUserAndAuthenticate(request, response, u, u.getCredentialVersion());
 
         return Map.of("ok", true);
     }
@@ -166,7 +159,8 @@ public class LocalAuthController {
                     "This account uses Google login. Use Google or Reset Password to set a password.");
         }
 
-        if (!encoder.matches(req.password(), u.getPasswordHash())) {
+        long verifiedVersion = u.getCredentialVersion();
+        if (!LocalPasswordPolicy.fitsBcrypt(req.password()) || !encoder.matches(req.password(), u.getPasswordHash())) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password");
         }
 
@@ -182,50 +176,7 @@ public class LocalAuthController {
         }
 
         u.setLastActiveAt(Instant.now());
-        saveUserAndAuthenticate(request, response, u);
-
-        return Map.of("ok", true);
-    }
-
-    @PostMapping("/forgot")
-    public Map<String, Object> forgot(@Valid @RequestBody ForgotReq req) {
-        String email = normEmail(req.email());
-
-        AppUser u = userRepo.findByEmail(email)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No account found for that email"));
-
-        String token = makeToken();
-        u.setResetToken(token);
-        u.setResetTokenExpiresAt(Instant.now().plus(20, ChronoUnit.MINUTES));
-        userRepo.save(u);
-
-        // ✅ For student project: return reset link (no email sending required)
-        String resetUrl = "/reset.html?token=" + token;
-
-        return Map.of(
-                "ok", true,
-                "message", "Reset link generated",
-                "resetUrl", resetUrl
-        );
-    }
-
-    @PostMapping("/reset")
-    public Map<String, Object> reset(@Valid @RequestBody ResetReq req) {
-        String token = req.token().trim();
-
-        AppUser u = userRepo.findByResetToken(token)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid reset token"));
-
-        if (u.getResetTokenExpiresAt() == null || u.getResetTokenExpiresAt().isBefore(Instant.now())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Reset token expired. Try again.");
-        }
-
-        u.setPasswordHash(encoder.encode(req.newPassword()));
-        u.setAuthProvider("LOCAL"); // now user can login locally too
-        u.setResetToken(null);
-        u.setResetTokenExpiresAt(null);
-        u.setLastActiveAt(Instant.now());
-        userRepo.save(u);
+        saveUserAndAuthenticate(request, response, u, verifiedVersion);
 
         return Map.of("ok", true);
     }

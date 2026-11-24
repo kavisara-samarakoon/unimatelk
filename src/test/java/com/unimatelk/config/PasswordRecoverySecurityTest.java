@@ -12,7 +12,9 @@ import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(
@@ -27,6 +29,13 @@ class PasswordRecoverySecurityTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Test
+    void resetPageIsPublicAndCannotBeStoredOrSendReferrers() throws Exception {
+        mockMvc.perform(get("/reset.html")).andExpect(status().isOk())
+                .andExpect(header().string("Referrer-Policy", "no-referrer"))
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")));
+    }
 
     @Test
     @WithMockUser(username = "test-student", roles = "USER")
