@@ -66,7 +66,7 @@ class ChatHttpSessionLifecycleTest {
         binding = ChatHttpSessionBinding.bind(http);
         users = mock(AppUserRepository.class);
         chat = mock(ChatService.class);
-        guard = new ChatOutboundAuthorization(new CurrentUserService(users, new AppProps()), chat);
+        guard = new ChatOutboundAuthorization(new CurrentUserService(users), chat);
         delegate = mock(WebSocketHandler.class);
         transport = guard.decorate(delegate);
         var captured = new AtomicReference<WebSocketSession>();
@@ -184,7 +184,7 @@ class ChatHttpSessionLifecycleTest {
         headers.setDestination("/topic/rooms/1");
         headers.setNativeHeader("httpSessionId", http.getId());
         headers.setNativeHeader(ChatHttpSessionBinding.ATTRIBUTE, http.getId());
-        var inbound = new ChatChannelInterceptor(chat, new CurrentUserService(users, new AppProps()));
+        var inbound = new ChatChannelInterceptor(chat, new CurrentUserService(users));
         assertThrows(AccessDeniedException.class, () -> inbound.preSend(
                 MessageBuilder.createMessage(new byte[0], headers.getMessageHeaders()), null));
     }
@@ -205,7 +205,7 @@ class ChatHttpSessionLifecycleTest {
         headers.setDestination("/app/chat.send/1");
         headers.setUser(principal);
         headers.setSessionAttributes(raw.getAttributes());
-        var inbound = new ChatChannelInterceptor(chat, new CurrentUserService(users, new AppProps()));
+        var inbound = new ChatChannelInterceptor(chat, new CurrentUserService(users));
         assertThrows(AccessDeniedException.class, () -> inbound.preSend(
                 MessageBuilder.createMessage(new byte[0], headers.getMessageHeaders()), null));
     }

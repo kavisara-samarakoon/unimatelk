@@ -5,7 +5,8 @@ import com.unimatelk.repo.AppUserRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.security.oauth2.core.user.OAuth2User;
+import com.unimatelk.service.AdminAuthorization;
+import org.springframework.security.core.Authentication;
 
 import java.util.List;
 import java.util.Map;
@@ -16,29 +17,18 @@ public class AdminController {
 
     private final AppUserRepository userRepo;
 
-    public AdminController(AppUserRepository userRepo) {
+    private final AdminAuthorization authorization;
+
+    public AdminController(AppUserRepository userRepo, AdminAuthorization authorization) {
         this.userRepo = userRepo;
-    }
-
-    // ✅ This checks ADMIN from DB for EVERY admin API call
-    private AppUser requireAdmin(OAuth2User oauth) {
-        String email = oauth.getAttribute("email");
-        if (email == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "No email in session");
-
-        AppUser me = userRepo.findByEmail(email)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found in DB"));
-
-        if (!"ADMIN".equalsIgnoreCase(me.getRole())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Admin only");
-        }
-        return me;
+        this.authorization = authorization;
     }
 
     // ---------------- USERS ----------------
     @GetMapping("/users")
-    public Map<String, Object> users(@org.springframework.security.core.annotation.AuthenticationPrincipal OAuth2User oauth,
+    public Map<String, Object> users(Authentication auth,
                                      @RequestParam(defaultValue = "") String query) {
-        requireAdmin(oauth);
+        authorization.requireAdmin(auth);
 
         String q = query.trim().toLowerCase();
         List<AppUser> all = userRepo.findAll();
@@ -60,12 +50,15 @@ public class AdminController {
     }
 
     @PatchMapping("/users/{id}/role")
-    public Map<String, Object> setRole(@org.springframework.security.core.annotation.AuthenticationPrincipal OAuth2User oauth,
+    public Map<String, Object> setRole(Authentication auth,
                                        @PathVariable Long id,
                                        @RequestBody Map<String, String> body) {
-        requireAdmin(oauth);
+        authorization.requireAdmin(auth);
 
         String role = body.get("role");
+        if (!"STUDENT".equals(role) && !"ADMIN".equals(role)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported role");
+        }
         AppUser u = userRepo.findById(id).orElseThrow();
         u.setRole(role);
         userRepo.save(u);
@@ -74,10 +67,10 @@ public class AdminController {
     }
 
     @PatchMapping("/users/{id}/status")
-    public Map<String, Object> setStatus(@org.springframework.security.core.annotation.AuthenticationPrincipal OAuth2User oauth,
+    public Map<String, Object> setStatus(Authentication auth,
                                          @PathVariable Long id,
                                          @RequestBody Map<String, String> body) {
-        requireAdmin(oauth);
+        authorization.requireAdmin(auth);
 
         String status = body.get("status");
         AppUser u = userRepo.findById(id).orElseThrow();

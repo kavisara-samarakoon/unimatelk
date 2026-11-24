@@ -2,6 +2,7 @@ package com.unimatelk.api;
 
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
+import com.unimatelk.security.LocalAccountPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -18,7 +19,6 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
-import org.springframework.security.oauth2.core.user.DefaultOAuth2User;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfAuthenticationStrategy;
@@ -81,17 +81,6 @@ public class LocalAuthController {
     }
 
     private void saveUserAndAuthenticate(HttpServletRequest request, HttpServletResponse response, AppUser u) {
-        // Build a principal that looks like an OAuth2User so your existing controllers keep working
-        List<GrantedAuthority> auths = List.of(new SimpleGrantedAuthority("ROLE_" + (u.getRole() == null ? "STUDENT" : u.getRole())));
-
-        Map<String, Object> attrs = new HashMap<>();
-        attrs.put("email", u.getEmail());
-        attrs.put("name", u.getName());
-        attrs.put("picture", u.getPictureUrl());
-
-        DefaultOAuth2User principal = new DefaultOAuth2User(auths, attrs, "email");
-        OAuth2AuthenticationToken authentication = new OAuth2AuthenticationToken(principal, auths, "local");
-
         var existingSession = request.getSession(false);
         var session = existingSession != null ? existingSession : request.getSession();
         synchronized (WebUtils.getSessionMutex(session)) {
@@ -103,6 +92,17 @@ public class LocalAuthController {
             if (existingSession != null) {
                 request.changeSessionId();
             }
+            // Build a principal that looks like an OAuth2User so your existing controllers keep working
+            List<GrantedAuthority> auths = List.of(new SimpleGrantedAuthority("ROLE_" + (u.getRole() == null ? "STUDENT" : u.getRole())));
+
+            Map<String, Object> attrs = new HashMap<>();
+            attrs.put("email", u.getEmail());
+            attrs.put("name", u.getName());
+            attrs.put("picture", u.getPictureUrl());
+
+            LocalAccountPrincipal principal = new LocalAccountPrincipal(auths, attrs, u.getId());
+            OAuth2AuthenticationToken authentication = new OAuth2AuthenticationToken(principal, auths, "local");
+
             csrfAuthentication.onAuthentication(authentication, request, response);
 
             SecurityContext ctx = SecurityContextHolder.createEmptyContext();

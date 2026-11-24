@@ -42,7 +42,7 @@ class ChatChannelInterceptorTest {
     void setup() {
         users = mock(AppUserRepository.class);
         chat = mock(ChatService.class);
-        interceptor = new ChatChannelInterceptor(chat, new CurrentUserService(users, new AppProps()));
+        interceptor = new ChatChannelInterceptor(chat, new CurrentUserService(users));
         user = new AppUser();
         user.setId(11L);
         user.setStatus("ACTIVE");

@@ -1,6 +1,5 @@
 package com.unimatelk.service;
 
-import com.unimatelk.config.AppProps;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
@@ -18,22 +17,15 @@ import java.time.Instant;
 public class CurrentUserService {
 
     private final AppUserRepository userRepo;
-    private final AppProps props;
 
-    public CurrentUserService(AppUserRepository userRepo, AppProps props) {
+    public CurrentUserService(AppUserRepository userRepo) {
         this.userRepo = userRepo;
-        this.props = props;
     }
 
     public AppUser requireUserByEmail(String email) {
         if (email == null || email.isBlank()) throw new RuntimeException("Unauthorized");
         return userRepo.findByEmail(email)
                 .orElseThrow(() -> new RuntimeException("Unauthorized"));
-    }
-
-    private boolean isAdminEmail(String email) {
-        if (email == null) return false;
-        return props.getAdminEmails().stream().anyMatch(e -> e.equalsIgnoreCase(email.trim()));
     }
 
     /** Media reads must never provision users or update login/profile activity. */
@@ -81,17 +73,12 @@ public class CurrentUserService {
             u.setEmail(email);
             u.setName(name != null ? name : "");
             u.setPictureUrl(picture);
-            u.setRole(isAdminEmail(email) ? "ADMIN" : "STUDENT");
+            u.setRole("STUDENT");
             u.setStatus("ACTIVE");
             u.setCreatedAt(Instant.now());
             u.setLastActiveAt(Instant.now());
             return userRepo.save(u);
         });
-
-        // Update role on login too (if you add a new admin email later)
-        if (isAdminEmail(email) && !"ADMIN".equalsIgnoreCase(user.getRole())) {
-            user.setRole("ADMIN");
-        }
 
         user.setLastActiveAt(Instant.now());
         if (name != null) user.setName(name);

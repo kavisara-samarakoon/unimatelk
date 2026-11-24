@@ -4,13 +4,10 @@ import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.Report;
 import com.unimatelk.domain.ReportStatus;
 import com.unimatelk.repo.ReportRepository;
-import com.unimatelk.service.AdminService;
-import com.unimatelk.service.CurrentUserService;
+import com.unimatelk.service.AdminAuthorization;
 import org.springframework.data.domain.*;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.userdetails.UserDetails;
-import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -24,15 +21,12 @@ import static org.springframework.http.HttpStatus.*;
 @RequestMapping("/api/admin/reports")
 public class AdminReportController {
 
-    private final CurrentUserService currentUserService;
-    private final AdminService adminService;
+    private final AdminAuthorization authorization;
     private final ReportRepository reportRepo;
 
-    public AdminReportController(CurrentUserService currentUserService,
-                                 AdminService adminService,
+    public AdminReportController(AdminAuthorization authorization,
                                  ReportRepository reportRepo) {
-        this.currentUserService = currentUserService;
-        this.adminService = adminService;
+        this.authorization = authorization;
         this.reportRepo = reportRepo;
     }
 
@@ -76,43 +70,6 @@ public class AdminReportController {
         public String note;
     }
 
-    // ---------- Admin guard ----------
-    private AppUser requireAdmin(Authentication auth) {
-        if (auth == null || !auth.isAuthenticated()) {
-            throw new ResponseStatusException(UNAUTHORIZED, "Not logged in");
-        }
-
-        Object principal = auth.getPrincipal();
-
-        AppUser me;
-
-        // Case 1: OAuth2 login
-        if (principal instanceof OAuth2User oauth2User) {
-            me = currentUserService.requireUser(oauth2User);
-        }
-        // Case 2: local login (Spring Security UserDetails)
-        else if (principal instanceof UserDetails userDetails) {
-            // Your CurrentUserService likely has a way to get user by email/username.
-            // We will treat username as email (common in your project).
-            me = currentUserService.requireUserByEmail(userDetails.getUsername());
-        }
-        // Case 3: Sometimes principal is just a String (username)
-        else if (principal instanceof String username) {
-            me = currentUserService.requireUserByEmail(username);
-        }
-        else {
-            throw new ResponseStatusException(UNAUTHORIZED, "Unsupported login type");
-        }
-
-        try {
-            adminService.requireAdmin(me);
-        } catch (RuntimeException e) {
-            throw new ResponseStatusException(FORBIDDEN, "Admin only");
-        }
-
-        return me;
-    }
-
     // ---------- Endpoints ----------
     @GetMapping
     public ResponseEntity<PagedResponse<ReportItem>> list(
@@ -122,7 +79,7 @@ public class AdminReportController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        requireAdmin(auth);
+        authorization.requireAdmin(auth);
 
         ReportStatus st;
         try {
@@ -157,7 +114,7 @@ public class AdminReportController {
     @PostMapping("/{id}/resolve")
     public ResponseEntity<?> resolve(Authentication auth, @PathVariable Long id,
                                      @RequestBody(required = false) ResolveRequest body) {
-        AppUser admin = requireAdmin(auth);
+        AppUser admin = authorization.requireAdmin(auth);
 
         Report report = reportRepo.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Report not found"));

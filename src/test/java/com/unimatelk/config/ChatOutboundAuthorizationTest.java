@@ -39,7 +39,7 @@ class ChatOutboundAuthorizationTest {
     void setup() throws Exception {
         users = mock(AppUserRepository.class);
         chat = mock(ChatService.class);
-        guard = new ChatOutboundAuthorization(new CurrentUserService(users, new AppProps()), chat);
+        guard = new ChatOutboundAuthorization(new CurrentUserService(users), chat);
         delegate = mock(WebSocketHandler.class);
         transport = guard.decorate(delegate);
         session = session("recipient", ChatChannelInterceptorTest.session("local"));

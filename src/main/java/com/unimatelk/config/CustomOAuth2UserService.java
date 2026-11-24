@@ -2,7 +2,6 @@ package com.unimatelk.config;
 
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.client.userinfo.DefaultOAuth2UserService;
@@ -14,28 +13,13 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.*;
-import java.util.stream.Collectors;
 
 @Service
 public class CustomOAuth2UserService extends DefaultOAuth2UserService {
 
     private final AppUserRepository userRepo;
-    private final Set<String> adminEmails;
-
-    public CustomOAuth2UserService(
-            AppUserRepository userRepo,
-            @Value("${app.admin-emails:}") String adminEmailsCsv
-    ) {
+    public CustomOAuth2UserService(AppUserRepository userRepo) {
         this.userRepo = userRepo;
-        this.adminEmails = Arrays.stream(adminEmailsCsv.split(","))
-                .map(String::trim)
-                .filter(s -> !s.isBlank())
-                .map(String::toLowerCase)
-                .collect(Collectors.toSet());
-    }
-
-    private boolean isAdminEmail(String email) {
-        return email != null && adminEmails.contains(email.trim().toLowerCase());
     }
 
     @Override
@@ -55,25 +39,19 @@ public class CustomOAuth2UserService extends DefaultOAuth2UserService {
             AppUser nu = new AppUser();
             nu.setEmail(email);
             nu.setCreatedAt(Instant.now());
+            nu.setRole("STUDENT");
+            nu.setStatus("ACTIVE");
             return nu;
         });
 
         u.setName(name != null ? name : "");
         u.setPictureUrl(picture);
         u.setLastActiveAt(Instant.now());
-        if (u.getStatus() == null) u.setStatus("ACTIVE");
-
-        // ✅ ensure ADMIN role for your email (or keep DB role)
-        String role = u.getRole();
-        if (isAdminEmail(email)) role = "ADMIN";
-        if (role == null || role.isBlank()) role = "STUDENT";
-        u.setRole(role);
-
         userRepo.save(u);
 
-        // ✅ IMPORTANT: add ROLE_ authority so hasRole("ADMIN") works
         Set<GrantedAuthority> authorities = new HashSet<>(oauth.getAuthorities());
-        authorities.add(new SimpleGrantedAuthority("ROLE_" + role)); // ROLE_ADMIN or ROLE_STUDENT
+        authorities.removeIf(authority -> "ROLE_ADMIN".equals(authority.getAuthority()));
+        authorities.add(new SimpleGrantedAuthority("ROLE_STUDENT"));
 
         // provider key name to use for username
         return new DefaultOAuth2User(authorities, oauth.getAttributes(), "email");
