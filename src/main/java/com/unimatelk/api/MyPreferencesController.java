@@ -4,11 +4,12 @@ import com.unimatelk.domain.AppUser;
 import com.unimatelk.service.CurrentUserService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
-import org.springframework.http.HttpStatus;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -59,13 +60,13 @@ public class MyPreferencesController {
     ) {}
 
     public record PrefsReq(
-            Integer sleepSchedule,
-            Integer cleanliness,
-            Integer noiseTolerance,
-            Integer guests,
+            @Min(1) @Max(5) Integer sleepSchedule,
+            @Min(1) @Max(5) Integer cleanliness,
+            @Min(1) @Max(5) Integer noiseTolerance,
+            @Min(1) @Max(5) Integer guests,
             Boolean smokingOk,
             Boolean drinkingOk,
-            Integer introvert
+            @Min(1) @Max(5) Integer introvert
     ) {}
 
     @GetMapping
@@ -96,7 +97,7 @@ public class MyPreferencesController {
 
     @PutMapping
     @Transactional
-    public PrefsDto save(Authentication auth, @RequestBody PrefsReq req) {
+    public PrefsDto save(Authentication auth, @Valid @RequestBody PrefsReq req) {
         AppUser me = current.requireUser(auth);
 
         ensureRow(me.getId());

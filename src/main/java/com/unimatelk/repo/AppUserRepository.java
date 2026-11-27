@@ -20,6 +20,10 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
     Optional<AppUser> findByGoogleIssuerAndGoogleSubject(String issuer, String subject);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from AppUser u where u.id = :id")
+    Optional<AppUser> lockById(@Param("id") Long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from AppUser u where u.email = :email")
     Optional<AppUser> lockForRecoveryByEmail(@Param("email") String email);
 

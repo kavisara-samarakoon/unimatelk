@@ -1,8 +1,10 @@
 package com.unimatelk.domain;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.DynamicUpdate;
 
 @Entity
+@DynamicUpdate
 @Table(name = "profiles")
 public class Profile {
 

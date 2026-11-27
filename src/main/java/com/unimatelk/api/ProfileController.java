@@ -5,6 +5,7 @@ import com.unimatelk.domain.Profile;
 import com.unimatelk.service.ProfileService;
 import com.unimatelk.service.StorageService;
 import com.unimatelk.service.CurrentUserService;
+import jakarta.validation.Valid;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -30,20 +31,20 @@ public class ProfileController {
     }
 
     @PutMapping("/api/profile/me")
-    public Profile updateMe(Authentication auth, @RequestBody Profile incoming) {
+    public Profile updateMe(Authentication auth, @Valid @RequestBody ProfileDtos.UpsertProfileRequest incoming) {
         Profile p = profileService.getOrCreate(current.requireUser(auth));
 
-        p.setCampus(incoming.getCampus() == null ? "" : incoming.getCampus());
-        p.setDegree(incoming.getDegree() == null ? "" : incoming.getDegree());
-        p.setYearOfStudy(incoming.getYearOfStudy() == null ? 1 : incoming.getYearOfStudy());
-        p.setGender(incoming.getGender() == null ? "" : incoming.getGender());
-        p.setGenderPreference(incoming.getGenderPreference() == null ? "" : incoming.getGenderPreference());
+        p.setCampus(incoming.campus() == null ? "" : incoming.campus().trim());
+        p.setDegree(incoming.degree() == null ? "" : incoming.degree().trim());
+        p.setYearOfStudy(incoming.yearOfStudy() == null ? 1 : incoming.yearOfStudy());
+        p.setGender(incoming.gender() == null ? "" : incoming.gender().trim());
+        p.setGenderPreference(incoming.genderPreference() == null ? "" : incoming.genderPreference().trim());
 
-        p.setMoveInMonth(incoming.getMoveInMonth());
-        p.setBio(incoming.getBio());
-        p.setPhone(incoming.getPhone());
-        p.setFacebookUrl(incoming.getFacebookUrl());
-        p.setInstagramUrl(incoming.getInstagramUrl());
+        p.setMoveInMonth(incoming.moveInMonth() == null ? null : incoming.moveInMonth().trim());
+        p.setBio(incoming.bio() == null ? null : incoming.bio().trim());
+        p.setPhone(incoming.phone() == null ? null : incoming.phone().trim());
+        p.setFacebookUrl(incoming.facebookUrl() == null ? null : incoming.facebookUrl().trim());
+        p.setInstagramUrl(incoming.instagramUrl() == null ? null : incoming.instagramUrl().trim());
 
         return profileService.save(p);
     }

@@ -5,6 +5,7 @@ import com.unimatelk.service.CurrentUserService;
 import com.unimatelk.service.StorageService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
@@ -219,18 +220,19 @@ public class MyProfileController {
     @PutMapping
     @Transactional
     public ProfileDtos.MyProfile updateMyProfile(Authentication auth,
-                                                 @RequestBody ProfileDtos.UpsertProfileRequest req) {
+                                                 @Valid @RequestBody ProfileDtos.UpsertProfileRequest req) {
         AppUser me = currentUserService.requireUser(auth);
         Long userId = me.getId();
 
-        ensureProfileRow(userId);
-
+        // Keep lock acquisition order consistent (users -> profiles) when updating name.
         if (req.name() != null && !req.name().isBlank()) {
             em.createNativeQuery("UPDATE users SET name = ? WHERE id = ?")
                     .setParameter(1, req.name().trim())
                     .setParameter(2, userId)
                     .executeUpdate();
         }
+
+        ensureProfileRow(userId);
 
         if (req.campus() != null) {
             em.createNativeQuery("UPDATE profiles SET campus = ? WHERE user_id = ?")
@@ -265,6 +267,27 @@ public class MyProfileController {
                     .executeUpdate();
         }
 
+        if (req.gender() != null) {
+            em.createNativeQuery("UPDATE profiles SET gender = ? WHERE user_id = ?")
+                    .setParameter(1, req.gender().trim())
+                    .setParameter(2, userId)
+                    .executeUpdate();
+        }
+
+        if (req.genderPreference() != null) {
+            em.createNativeQuery("UPDATE profiles SET gender_preference = ? WHERE user_id = ?")
+                    .setParameter(1, req.genderPreference().trim())
+                    .setParameter(2, userId)
+                    .executeUpdate();
+        }
+
+        if (req.moveInMonth() != null) {
+            em.createNativeQuery("UPDATE profiles SET move_in_month = ? WHERE user_id = ?")
+                    .setParameter(1, req.moveInMonth().trim())
+                    .setParameter(2, userId)
+                    .executeUpdate();
+        }
+
         if (req.bio() != null) {
             em.createNativeQuery("UPDATE profiles SET bio = ? WHERE user_id = ?")
                     .setParameter(1, req.bio().trim())
@@ -277,6 +300,31 @@ public class MyProfileController {
                     .setParameter(1, req.phone().trim())
                     .setParameter(2, userId)
                     .executeUpdate();
+        }
+
+        if (req.facebookUrl() != null) {
+            em.createNativeQuery("UPDATE profiles SET facebook_url = ? WHERE user_id = ?")
+                    .setParameter(1, req.facebookUrl().trim())
+                    .setParameter(2, userId)
+                    .executeUpdate();
+        }
+
+        if (req.instagramUrl() != null) {
+            em.createNativeQuery("UPDATE profiles SET instagram_url = ? WHERE user_id = ?")
+                    .setParameter(1, req.instagramUrl().trim())
+                    .setParameter(2, userId)
+                    .executeUpdate();
+        }
+
+        if (req.contactVisible() != null) {
+            try {
+                em.createNativeQuery("UPDATE profiles SET contact_visible = ? WHERE user_id = ?")
+                        .setParameter(1, req.contactVisible() ? 1 : 0)
+                        .setParameter(2, userId)
+                        .executeUpdate();
+            } catch (Exception e) {
+                if (!isUnknownColumn(e)) throw e;
+            }
         }
 
         return getMyProfile(auth);
