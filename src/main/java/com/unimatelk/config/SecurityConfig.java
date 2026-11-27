@@ -28,6 +28,7 @@ public class SecurityConfig {
                                                     Environment environment) throws Exception {
 
         boolean recoveryEnabled = environment.getProperty("app.recovery.enabled", Boolean.class, false);
+        boolean docsEnabled = environment.getProperty("app.docs.enabled", Boolean.class, false);
         http.authorizeHttpRequests(auth -> auth
                 // Public pages + assets
                 .requestMatchers(
@@ -36,9 +37,11 @@ public class SecurityConfig {
                         "/matches.html", "/requests.html", "/chat.html", "/admin.html", "/friends.html", "/reset.html",
                         "/css/**", "/js/**", "/images/**", "/favicon.ico",
                         "/login**", "/oauth2/**",
-                        "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**",
-                        "/actuator/health", "/actuator/info", "/actuator/flyway"
+                        "/actuator/health"
                 ).permitAll()
+                .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**")
+                .access((authentication, request) -> new AuthorizationDecision(docsEnabled))
+                .requestMatchers("/actuator/**").denyAll()
 
                 // APIs require login
                 .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login").permitAll()
@@ -57,11 +60,15 @@ public class SecurityConfig {
                 .anyRequest().permitAll()
         );
 
-        // APIs and protected media return 401 instead of a login redirect.
+        // APIs, protected media, and non-health actuator routes return 401 instead of a login redirect.
         RequestMatcher apiMatcher = request -> {
             String uri = request.getRequestURI();
             String path = uri == null ? "" : uri.substring(request.getContextPath().length());
-            return path.startsWith("/api/") || path.equals("/uploads") || path.startsWith("/uploads/");
+            return path.startsWith("/api/") || path.equals("/uploads") || path.startsWith("/uploads/")
+                    || (path.startsWith("/actuator/") && !path.equals("/actuator/health"))
+                    || path.equals("/actuator")
+                    || (!docsEnabled && (path.equals("/swagger-ui.html") || path.startsWith("/swagger-ui/")
+                        || path.startsWith("/v3/api-docs")));
         };
 
         http.exceptionHandling(ex -> ex
