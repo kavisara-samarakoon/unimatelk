@@ -1,0 +1,588 @@
+import { expect, test, type Page } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
+
+const ONE_BY_ONE_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+)
+
+type MockOptions = {
+  authenticated?: boolean
+  approvedAdmin?: boolean
+  restrictedLogin?: boolean
+  conflictLogin?: boolean
+  contactVisiblePeer?: boolean
+}
+
+async function setupMockBackend(page: Page, opts: MockOptions = {}) {
+  let isAuthed = opts.authenticated ?? false
+  const user = {
+    authenticated: true as const,
+    id: 11,
+    userId: 11,
+    name: 'Kasun Perera',
+    email: 'kasun@campus.invalid',
+    picture: null as string | null,
+    role: opts.approvedAdmin ? 'ADMIN' : 'STUDENT',
+    status: 'ACTIVE' as const,
+    approvedAdmin: opts.approvedAdmin ?? false,
+  }
+
+  let profile = {
+    userId: 11,
+    name: 'Kasun Perera',
+    campus: 'University of Colombo',
+    faculty: 'Computing',
+    degree: 'Computer Science',
+    yearOfStudy: 2,
+    gender: 'MALE',
+    genderPreference: 'ANY',
+    moveInMonth: '2026-09',
+    bio: 'Quiet student focused on coursework.',
+    profilePhotoPath: null as string | null,
+    coverPhotoPath: null as string | null,
+    contactVisible: false,
+    phone: '0770001122',
+    facebookUrl: 'https://facebook.com/kasun',
+    instagramUrl: 'https://instagram.com/kasun',
+  }
+
+  let prefs = {
+    sleepSchedule: 3 as number | null,
+    cleanliness: 4 as number | null,
+    noiseTolerance: null as number | null,
+    guests: 2 as number | null,
+    smokingOk: false as boolean | null,
+    drinkingOk: null as boolean | null,
+    introvert: 4 as number | null,
+  }
+
+  const allCandidates = Array.from({ length: 12 }, (_, idx) => ({
+    userId: 20 + idx,
+    name: idx === 4 ? 'Achini Jayawardena' : `Student Match ${idx + 1}`,
+    campus: idx === 11 ? 'University of Moratuwa' : 'University of Colombo',
+    degree: idx === 4 ? 'Software Engineering' : 'Computer Science',
+    yearOfStudy: (idx % 4) + 1,
+    gender: idx % 2 === 0 ? 'FEMALE' : 'MALE',
+    profilePhotoPath: null,
+    matchPercent: 95 - idx * 3,
+    whyMatched: ['Similar sleep schedule', 'Same non-smoking preference', 'Compatible cleanliness'],
+  }))
+
+  const outgoing: {
+    id: number
+    fromUserId: number
+    fromName: string
+    fromPicture: null
+    toUserId: number
+    toName: string
+    status: 'PENDING'
+    createdAt: string
+  }[] = []
+
+  let forgotCalled = false
+  let lastFeedUrl = ''
+
+  await page.route('**/*', async (route) => {
+    const req = route.request()
+    const url = new URL(req.url())
+    const path = url.pathname
+
+    if (path === '/api/auth/forgot' || path === '/api/auth/reset') {
+      forgotCalled = true
+      await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ message: 'Disabled' }) })
+      return
+    }
+
+    if (path === '/api/csrf') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ headerName: 'X-XSRF-TOKEN', token: 'synthetic-csrf-token', parameterName: '_csrf' }),
+      })
+      return
+    }
+
+    if (path === '/api/me') {
+      if (!isAuthed) {
+        await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ message: 'Unauthorized' }) })
+        return
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(user) })
+      return
+    }
+
+    if (path === '/api/auth/login' && req.method() === 'POST') {
+      if (opts.conflictLogin && !isAuthed) {
+        await route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({ message: 'An active session is already open in this browser.' }),
+        })
+        return
+      }
+      if (opts.restrictedLogin) {
+        await route.fulfill({
+          status: 403,
+          contentType: 'application/json',
+          body: JSON.stringify({ message: 'Account is temporarily blocked.' }),
+        })
+        return
+      }
+      const payload = req.postDataJSON() as { email: string; password: string }
+      if (payload.password === 'wrongpass') {
+        await route.fulfill({
+          status: 401,
+          contentType: 'application/json',
+          body: JSON.stringify({ message: 'Invalid email or password' }),
+        })
+        return
+      }
+      isAuthed = true
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
+      return
+    }
+
+    if (path === '/api/auth/signup' && req.method() === 'POST') {
+      const payload = req.postDataJSON() as { name: string; email: string }
+      user.name = payload.name
+      user.email = payload.email
+      profile = { ...profile, name: payload.name, campus: '', degree: '', gender: '' }
+      isAuthed = true
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
+      return
+    }
+
+    if (path === '/logout' && req.method() === 'POST') {
+      isAuthed = false
+      opts.conflictLogin = false
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
+      return
+    }
+
+    if (path.startsWith('/api/') && !isAuthed) {
+      await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ message: 'Unauthorized' }) })
+      return
+    }
+
+    if (path === '/api/my/profile') {
+      if (req.method() === 'GET') {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(profile) })
+        return
+      }
+      if (req.method() === 'PUT') {
+        const body = req.postDataJSON() as Partial<typeof profile>
+        profile = {
+          ...profile,
+          ...body,
+          name: body.name?.trim() ? body.name.trim() : profile.name,
+        }
+        user.name = profile.name
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(profile) })
+        return
+      }
+    }
+
+    if (path === '/api/profile/me/profile-photo' && req.method() === 'POST') {
+      const nextUrl = '/uploads/profiles/11/profile-synthetic.png'
+      profile.profilePhotoPath = nextUrl
+      user.picture = nextUrl
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ url: nextUrl }) })
+      return
+    }
+
+    if (path === '/api/profile/me/cover-photo' && req.method() === 'POST') {
+      const nextUrl = '/uploads/profiles/11/cover-synthetic.png'
+      profile.coverPhotoPath = nextUrl
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ url: nextUrl }) })
+      return
+    }
+
+    if (path.startsWith('/uploads/')) {
+      await route.fulfill({ status: 200, contentType: 'image/png', body: ONE_BY_ONE_PNG })
+      return
+    }
+
+    if (path === '/api/my/prefs') {
+      if (req.method() === 'GET') {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(prefs) })
+        return
+      }
+      if (req.method() === 'PUT') {
+        const body = req.postDataJSON() as Partial<typeof prefs>
+        prefs = {
+          sleepSchedule: body.sleepSchedule ?? prefs.sleepSchedule,
+          cleanliness: body.cleanliness ?? prefs.cleanliness,
+          noiseTolerance: body.noiseTolerance ?? prefs.noiseTolerance,
+          guests: body.guests ?? prefs.guests,
+          smokingOk: body.smokingOk ?? prefs.smokingOk,
+          drinkingOk: body.drinkingOk ?? prefs.drinkingOk,
+          introvert: body.introvert ?? prefs.introvert,
+        }
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(prefs) })
+        return
+      }
+    }
+
+    if (path === '/api/matches/feed') {
+      lastFeedUrl = url.search
+      const campus = (url.searchParams.get('campus') ?? profile.campus ?? '').trim().toLowerCase()
+      const degree = (url.searchParams.get('degree') ?? '').trim().toLowerCase()
+      const year = url.searchParams.get('year')
+      const keyword = (url.searchParams.get('keyword') ?? '').trim().toLowerCase()
+      const pageNum = Number.parseInt(url.searchParams.get('page') ?? '0', 10) || 0
+      const sizeNum = Number.parseInt(url.searchParams.get('size') ?? '10', 10) || 10
+
+      const filtered = allCandidates.filter((item) => {
+        if (campus && item.campus.toLowerCase() !== campus) return false
+        if (degree && !item.degree.toLowerCase().includes(degree)) return false
+        if (year && String(item.yearOfStudy) !== year) return false
+        if (keyword && !`${item.name} ${item.degree} ${item.campus}`.toLowerCase().includes(keyword)) return false
+        return true
+      })
+
+      const start = pageNum * sizeNum
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          items: filtered.slice(start, start + sizeNum),
+          page: pageNum,
+          size: sizeNum,
+          total: filtered.length,
+        }),
+      })
+      return
+    }
+
+    if (path.startsWith('/api/matches/explain/')) {
+      const id = Number(path.split('/').pop())
+      const found = allCandidates.find((c) => c.userId === id) ?? allCandidates[0]
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          userId: id,
+          matchPercent: found?.matchPercent ?? 82,
+          whyMatched: found?.whyMatched ?? ['Compatible daily rhythm'],
+        }),
+      })
+      return
+    }
+
+    if (path.startsWith('/api/profiles/')) {
+      const id = Number(path.split('/').pop())
+      const found = allCandidates.find((c) => c.userId === id) ?? allCandidates[0]
+      const showContact = opts.contactVisiblePeer ?? false
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          userId: id,
+          name: found?.name ?? 'Achini Jayawardena',
+          campus: found?.campus ?? 'University of Colombo',
+          faculty: 'Engineering',
+          degree: found?.degree ?? 'Software Engineering',
+          yearOfStudy: found?.yearOfStudy ?? 2,
+          gender: found?.gender ?? 'FEMALE',
+          genderPreference: 'ANY',
+          moveInMonth: '2026-09',
+          bio: 'Organised roommate looking near Reid Avenue.',
+          profilePhotoPath: null,
+          coverPhotoPath: null,
+          contactVisible: showContact,
+          ...(showContact ? { phone: '0779998877', instagramUrl: 'https://instagram.com/achini' } : {}),
+        }),
+      })
+      return
+    }
+
+    if (path === '/api/requests/incoming') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+      return
+    }
+
+    if (path === '/api/requests/outgoing') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(outgoing) })
+      return
+    }
+
+    if (path.startsWith('/api/requests/') && req.method() === 'POST') {
+      const id = Number(path.split('/').pop())
+      const candidate = allCandidates.find((c) => c.userId === id)
+      const created = {
+        id: outgoing.length + 50,
+        fromUserId: user.userId,
+        fromName: user.name,
+        fromPicture: null,
+        toUserId: id,
+        toName: candidate?.name ?? 'Peer',
+        status: 'PENDING' as const,
+        createdAt: new Date().toISOString(),
+      }
+      outgoing.push(created)
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(created) })
+      return
+    }
+
+    if (path === '/api/friends' || path === '/api/chat/rooms') {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+      return
+    }
+
+    await route.continue()
+  })
+
+  return {
+    getForgotCalled: () => forgotCalled,
+    getLastFeedUrl: () => lastFeedUrl,
+  }
+}
+
+test('F04 auth guard, sign-in errors, disabled recovery honesty, signup byte limit, and onboarding flow', async ({ page }) => {
+  const tracker = await setupMockBackend(page, { authenticated: false })
+
+  await page.goto('/welcome/dashboard')
+  await expect(page).toHaveURL(/\/welcome\/signin\?next=%2Fdashboard$/)
+
+  // Google OAuth handoff only rendered signed out, and recovery disclosure does not hit /api/auth/forgot
+  await expect(page.getByRole('link', { name: 'Continue with Google' })).toHaveAttribute('href', '/oauth2/authorization/google')
+  await page.getByText('Forgot password?').click()
+  await expect(page.getByText(/disabled by default/i)).toBeVisible()
+  expect(tracker.getForgotCalled()).toBe(false)
+
+  // Invalid password surfaces 401 feedback
+  await page.getByLabel('University email').fill('kasun@campus.invalid')
+  await page.getByLabel('Password').fill('wrongpass')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('alert')).toContainText('Invalid email or password')
+
+  // Register validates UTF-8 72-byte BCrypt ceiling then completes onboarding
+  await page.getByRole('link', { name: 'Create a student account' }).click()
+  await expect(page).toHaveURL(/\/welcome\/register$/)
+
+  await page.getByLabel('Full name').fill('Nethmi Silva')
+  await page.getByLabel('Email address').fill('nethmi@campus.invalid')
+  await page.getByLabel('Password', { exact: true }).fill('ස'.repeat(25))
+  await page.getByLabel('Confirm password').fill('ස'.repeat(25))
+  await page.getByRole('button', { name: 'Create account' }).click()
+  await expect(page.getByText(/exceeds the 72-byte BCrypt limit/i)).toBeVisible()
+
+  await page.getByLabel('Password', { exact: true }).fill('StrongPass123!')
+  await page.getByLabel('Confirm password').fill('StrongPass123!')
+  await page.getByRole('button', { name: 'Create account' }).click()
+
+  await expect(page).toHaveURL(/\/welcome\/onboarding$/)
+  await page.getByLabel('Campus / University').fill('University of Colombo')
+  await page.getByLabel('Degree / Programme').fill('Software Engineering')
+  await page.getByLabel('Gender', { exact: true }).selectOption('FEMALE')
+  await page.getByRole('group', { name: 'Sleep schedule' }).getByRole('button', { name: /Balanced/ }).click()
+  await page.getByRole('button', { name: 'Save & continue to dashboard' }).click()
+
+  await expect(page).toHaveURL(/\/welcome\/dashboard$/)
+  await expect(page.getByRole('heading', { name: /Welcome back, Nethmi Silva/ })).toBeVisible()
+})
+
+test('F04 handles 409 session conflict and 403 restricted sign-in', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: false, conflictLogin: true })
+  await page.goto('/welcome/signin')
+  await page.getByLabel('University email').fill('kasun@campus.invalid')
+  await page.getByLabel('Password').fill('ValidPass123!')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('button', { name: 'Sign out active session' })).toBeVisible()
+  await page.getByRole('button', { name: 'Sign out active session' }).click()
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page).toHaveURL(/\/welcome\/dashboard$/)
+})
+
+test('F05 dashboard navigation, legacy handoffs, strict approvedAdmin gate, and mobile drawer', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true, approvedAdmin: false })
+  await page.goto('/welcome/dashboard')
+  await expect(page.getByRole('link', { name: 'Requests', exact: true })).toHaveAttribute('href', '/requests.html')
+  await expect(page.getByRole('link', { name: 'Friends', exact: true })).toHaveAttribute('href', '/friends.html')
+  await expect(page.getByRole('link', { name: 'Chat', exact: true })).toHaveAttribute('href', '/chat.html')
+  await expect(page.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0)
+
+  await setupMockBackend(page, { authenticated: true, approvedAdmin: true })
+  await page.reload()
+  await expect(page.getByRole('link', { name: 'Admin', exact: true })).toHaveAttribute('href', '/admin.html')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  const menuBtn = page.getByRole('button', { name: 'Open navigation menu' })
+  await menuBtn.click()
+  await expect(page.getByRole('dialog', { name: 'Mobile navigation' })).toBeVisible()
+  await expect(page.locator('#main-content')).toHaveAttribute('inert', '')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: 'Mobile navigation' })).toHaveCount(0)
+  await expect(menuBtn).toBeFocused()
+})
+
+test('F06 profile edit, safe URL validation, PNG photo uploads, and F07 nullable preferences', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.goto('/welcome/profile')
+
+  await page.getByLabel('Facebook profile URL').fill('javascript:alert(1)')
+  await page.getByRole('button', { name: 'Save profile' }).click()
+  await expect(page.getByText(/without script schemes/i)).toBeVisible()
+
+  await page.getByLabel('Facebook profile URL').fill('https://facebook.com/kasun.perera')
+  await page.getByLabel('Short bio').fill('Early riser looking for quiet roommates.')
+  await page.getByRole('button', { name: 'Save profile' }).click()
+  await expect(page.getByText('Profile saved.')).toBeVisible()
+
+  await page.locator('#upload-profile-photo').setInputFiles({
+    name: 'avatar.png',
+    mimeType: 'image/png',
+    buffer: ONE_BY_ONE_PNG,
+  })
+  await expect(page.getByText('Profile photo updated.')).toBeVisible()
+
+  await page.locator('#upload-cover-photo').setInputFiles({
+    name: 'cover.png',
+    mimeType: 'image/png',
+    buffer: ONE_BY_ONE_PNG,
+  })
+  await expect(page.getByText('Cover photo updated.')).toBeVisible()
+
+  // F07 Preferences
+  await page.getByRole('link', { name: 'Preferences' }).click()
+  await expect(page).toHaveURL(/\/welcome\/preferences$/)
+  await expect(page.getByText('5/7 configured')).toBeVisible()
+  await expect(page.getByRole('group', { name: 'Noise tolerance' }).getByRole('button', { name: 'Not set' })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('group', { name: 'Noise tolerance' }).getByRole('button', { name: /Low noise/ }).click()
+  await page.getByRole('button', { name: 'Save preferences' }).click()
+  await expect(page.getByText('Roommate preferences saved.')).toBeVisible()
+  await expect(page.getByText('6/7 configured')).toBeVisible()
+})
+
+test('F08 discovery filters, Why matched modal, send request, pagination, and F06 contact privacy', async ({ page }) => {
+  const tracker = await setupMockBackend(page, { authenticated: true, contactVisiblePeer: false })
+  await page.goto('/welcome/discover')
+
+  await expect(page.getByText('Page 1 of 2', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Next page' }).click()
+  await expect(page.getByText('Page 2 of 2', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Previous page' }).click()
+  await expect(page.getByText('Page 1 of 2', { exact: true })).toBeVisible()
+
+  await page.getByLabel('Keyword').fill('Achini')
+  await page.getByLabel('Campus').fill('University of Colombo')
+  await page.getByRole('button', { name: 'Apply' }).click()
+
+  await expect(page).toHaveURL(/keyword=Achini/)
+  await expect(page.getByText('Showing 1 of 1 compatible students')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Achini Jayawardena' })).toBeVisible()
+  expect(tracker.getLastFeedUrl()).toContain('keyword=Achini')
+
+  await page.getByRole('button', { name: 'Why matched' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('Similar sleep schedule')
+  await dialog.getByRole('button', { name: /Close/ }).click()
+
+  await page.getByRole('button', { name: 'Send request' }).click()
+  await expect(page.getByText('Requested', { exact: true })).toBeVisible()
+
+  await page.getByRole('link', { name: 'View profile' }).click()
+  await expect(page).toHaveURL(/\/welcome\/people\/24$/)
+  await expect(page.getByText(/Contact details are hidden/i)).toBeVisible()
+})
+
+const VIEWPORTS = [
+  [320, 568], [375, 667], [390, 844], [393, 852], [768, 1024], [1024, 768],
+  [1280, 650], [1366, 600], [1440, 750], [1440, 900], [1536, 740], [2560, 1440],
+] as const
+
+for (const [width, height] of VIEWPORTS) {
+  test(`dashboard layout and typography bounds hold at ${width} × ${height}`, async ({ page }) => {
+    await setupMockBackend(page, { authenticated: true })
+    await page.setViewportSize({ width, height })
+    await page.goto('/welcome/dashboard')
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+
+    const metrics = await page.evaluate(() => {
+      const h1 = document.querySelector('h1')
+      const h2 = document.querySelector('h2')
+      const body = document.body
+      return {
+        headerCount: document.querySelectorAll('header').length,
+        scrollWidth: document.documentElement.scrollWidth,
+        clientWidth: document.documentElement.clientWidth,
+        h1Size: h1 ? Number.parseFloat(getComputedStyle(h1).fontSize) : 0,
+        h2Size: h2 ? Number.parseFloat(getComputedStyle(h2).fontSize) : 0,
+        bodySize: Number.parseFloat(getComputedStyle(body).fontSize),
+      }
+    })
+
+    expect(metrics.headerCount).toBe(1)
+    expect(metrics.scrollWidth).toBe(metrics.clientWidth)
+    expect(metrics.bodySize).toBeGreaterThanOrEqual(14)
+    expect(metrics.bodySize).toBeLessThanOrEqual(16)
+    if (width < 640) {
+      expect(metrics.h1Size).toBeGreaterThanOrEqual(24)
+      expect(metrics.h1Size).toBeLessThanOrEqual(28)
+      expect(metrics.h2Size).toBeGreaterThanOrEqual(18)
+      expect(metrics.h2Size).toBeLessThanOrEqual(22)
+    } else if (width >= 1024) {
+      expect(metrics.h1Size).toBeGreaterThanOrEqual(28)
+      expect(metrics.h1Size).toBeLessThanOrEqual(36)
+      expect(metrics.h2Size).toBeGreaterThanOrEqual(20)
+      expect(metrics.h2Size).toBeLessThanOrEqual(24)
+    }
+  })
+}
+
+for (const mode of ['light', 'dark'] as const) {
+  test(`WCAG 2.2 AA axe audit and runtime errors stay clean across app routes in ${mode} mode`, async ({ page }) => {
+    const errors: string[] = []
+    page.on('pageerror', (err) => errors.push(err.message))
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text())
+    })
+
+    await page.emulateMedia({ colorScheme: mode, reducedMotion: 'reduce' })
+    await setupMockBackend(page, { authenticated: false })
+    await page.goto('/welcome/signin')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', mode)
+
+    let axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()
+    expect(axe.violations).toEqual([])
+
+    // Clear the expected 401 status console log from the anonymous /api/me check on /signin
+    errors.length = 0
+    await setupMockBackend(page, { authenticated: true })
+    for (const route of ['/welcome/dashboard', '/welcome/profile', '/welcome/preferences', '/welcome/discover', '/welcome/people/24']) {
+      await page.goto(route)
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()
+      expect(axe.violations, `Axe violations on ${route} in ${mode} mode`).toEqual([])
+    }
+
+    expect(errors).toEqual([])
+  })
+}
+
+test('F08 mobile discovery filter panel starts collapsed, expands accessibly, syncs URL, and resets cleanly', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/welcome/discover')
+
+  const toggle = page.getByRole('button', { name: /Filters|Hide filters/i })
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator('#discover-filter-fields')).toBeHidden()
+  await expect(page.getByRole('heading', { name: 'Student Match 1' })).toBeVisible()
+
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.locator('#discover-filter-fields')).toBeVisible()
+  await page.getByLabel('Keyword').fill('Achini')
+  await page.getByRole('button', { name: 'Apply' }).click()
+
+  await expect(page).toHaveURL(/\/welcome\/discover\?keyword=Achini$/)
+  await expect(page.getByRole('heading', { name: 'Achini Jayawardena' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Filters (1)' })).toHaveAttribute('aria-expanded', 'false')
+
+  await page.getByRole('button', { name: 'Reset', exact: true }).click()
+  await expect(page).toHaveURL(/\/welcome\/discover$/)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+})

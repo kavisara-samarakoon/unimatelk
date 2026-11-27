@@ -68,9 +68,9 @@ test('local navigation targets, clean runtime, and isolation from Spring routes'
     if (!outgoing.url().startsWith(baseURL + '/welcome/')) problems.push(outgoing.url())
   })
   await page.goto('/welcome/')
-  await expect(page.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/index.html')
-  await expect(page.getByRole('link', { name: 'Discover' })).toHaveAttribute('href', '/matches.html')
-  await expect(page.getByRole('link', { name: 'Explore UniMateLK' })).toHaveAttribute('href', '/home.html')
+  await expect(page.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/welcome/signin')
+  await expect(page.getByRole('link', { name: 'Discover' })).toHaveAttribute('href', '/welcome/discover')
+  await expect(page.getByRole('link', { name: 'Explore UniMateLK' })).toHaveAttribute('href', '/welcome/dashboard')
   await page.evaluate(() => document.fonts.ready)
   expect(problems).toEqual([])
   for (const path of ['/api/csrf', '/ws/info', '/uploads/no-file', '/oauth2/authorization/google', '/welcome/no-page']) {

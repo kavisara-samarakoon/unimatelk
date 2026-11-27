@@ -1,4 +1,5 @@
-import type { ComponentProps } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
+import { Link } from 'react-router'
 
 export function Arrow({ diagonal = false }: { diagonal?: boolean }) {
   return (
@@ -9,11 +10,39 @@ export function Arrow({ diagonal = false }: { diagonal?: boolean }) {
   )
 }
 
-export function Action({ children, kind = 'primary', ...props }:
-  ComponentProps<'a'> & { kind?: 'primary' | 'secondary' }) {
+type ActionBase = {
+  children: ReactNode
+  kind?: 'primary' | 'secondary'
+}
+
+export function Action({
+  children,
+  kind = 'primary',
+  to,
+  href,
+  ...props
+}: ActionBase &
+  Omit<ComponentProps<'a'>, 'href'> & {
+    to?: string
+    href?: string
+  }) {
+  const className = 'action action--' + kind
+  const content = (
+    <>
+      {children}
+      <Arrow diagonal={kind === 'primary'} />
+    </>
+  )
+  if (to !== undefined) {
+    return (
+      <Link to={to} className={className} {...props}>
+        {content}
+      </Link>
+    )
+  }
   return (
-    <a {...props} className={'action action--' + kind}>
-      {children}<Arrow diagonal={kind === 'primary'} />
+    <a href={href} className={className} {...props}>
+      {content}
     </a>
   )
 }

@@ -56,10 +56,13 @@ export function LandingPage() {
               if (menuOpen) menuButton.current?.focus()
               setMenuOpen(false)
             }}>Home</Link>
-            <a href="/matches.html">Discover</a>
+            <Link to="/discover" onClick={() => {
+              if (menuOpen) menuButton.current?.focus()
+              setMenuOpen(false)
+            }}>Discover</Link>
             <button type="button" onClick={showAbout}>About</button>
           </nav>
-          <Action href="/index.html">Sign in</Action>
+          <Action to="/signin">Sign in</Action>
         </header>
 
         <main id="main-content" className="hero" tabIndex={-1}>
@@ -67,8 +70,8 @@ export function LandingPage() {
           <h1>Find your people.<br /><span>Feel at home.</span></h1>
           <p className="intro">Meet compatible roommates, discover genuine connections, and make university life a little easier.</p>
           <div className="hero-actions">
-            <Action href="/matches.html">Find your roommate</Action>
-            <Action href="/home.html" kind="secondary">Explore UniMateLK</Action>
+            <Action to="/discover">Find your roommate</Action>
+            <Action to="/dashboard" kind="secondary">Explore UniMateLK</Action>
           </div>
         </main>
 
