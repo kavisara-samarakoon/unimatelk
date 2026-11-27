@@ -1,0 +1,183 @@
+# UniMateLK Frontend API Contract — Profiles, Preferences, and Matching
+
+This document defines the verified backend contract for the React + TypeScript frontend (`B02` scope).
+
+## 1. Authentication, Sessions, and CSRF
+
+- **Session Authentication**: Cookie-based Spring Security session (`JSESSIONID`, `SameSite=Lax`). All `fetch` calls must include `credentials: "same-origin"` (or `"include"`).
+- **CSRF Protection**: Enabled for all unsafe HTTP methods (`POST`, `PUT`, `PATCH`, `DELETE`).
+  - Call `GET /api/csrf` (`permitAll`) to obtain `{ token, headerName, parameterName }` and set the `XSRF-TOKEN` cookie.
+  - Send the returned `token` in the `headerName` header (`X-XSRF-TOKEN`) on every write request.
+- **Common Auth/Security Errors**:
+  - `401 Unauthorized`: Anonymous caller, missing/invalid session, or stale local `credentialVersion` (after password reset).
+  - `403 Forbidden`: Missing/invalid CSRF token, or account `status` is not `ACTIVE` (`TEMP_BLOCKED`, `BANNED`).
+  - `400 Bad Request`: Validation failure (`{ "message": "Validation failed", "errors": { "<field>": "<reason>" } }`), malformed JSON, or invalid business rule (`{ "message": "..." }`).
+  - `413 Payload Too Large`: Multipart image exceeds `5MB` (`25MB` request ceiling).
+
+---
+
+## 2. Preferences API
+
+### Canonical Endpoints (Recommended)
+
+#### `GET /api/my/prefs`
+- **Auth**: Authenticated `ACTIVE` user. Ensures a preferences row exists.
+- **Response (`200 OK`)**:
+  ```json
+  {
+    "sleepSchedule": 3,
+    "cleanliness": 4,
+    "noiseTolerance": 2,
+    "guests": 3,
+    "smokingOk": false,
+    "drinkingOk": true,
+    "introvert": 4
+  }
+  ```
+  All fields are nullable (`null` until configured).
+
+#### `PUT /api/my/prefs`
+- **Auth + CSRF**: Required.
+- **Semantics**: Partial-safe update (`null`/omitted fields keep existing values). All validation runs before any database write (zero partial persistence on error).
+- **Validation Rules**:
+  - `sleepSchedule`, `cleanliness`, `noiseTolerance`, `guests`, `introvert`: optional (`Integer | null`); if non-null, must be `1..5` (`@Min(1) @Max(5)`).
+  - `smokingOk`, `drinkingOk`: optional (`Boolean | null`).
+- **Response (`200 OK`)**: Updated `PrefsDto` (same shape as `GET /api/my/prefs`).
+
+### Legacy / Alternate Endpoints (Retained for Compatibility)
+
+- **`GET /api/preferences/me`** / **`PUT /api/preferences/me`**
+  - `PUT /api/preferences/me` uses strict `@NotNull` on all 7 fields (`1..5` for the 5 integer fields, non-null booleans for `smokingOk` and `drinkingOk`) and returns the `Preference` JPA entity (including nested safe `user` summary). Prefer `/api/my/prefs` in the React frontend.
+
+---
+
+## 3. Profiles API
+
+### Canonical Self-Profile Endpoints (Recommended)
+
+#### `GET /api/my/profile`
+- **Auth**: Authenticated `ACTIVE` user. Ensures a `profiles` row exists.
+- **Response (`200 OK`)**:
+  ```json
+  {
+    "userId": 11,
+    "name": "Student Name",
+    "campus": "University of Colombo",
+    "faculty": "Computing",
+    "degree": "Software Engineering",
+    "yearOfStudy": 2,
+    "gender": "MALE",
+    "genderPreference": "ANY",
+    "moveInMonth": "2026-06",
+    "bio": "Quiet student",
+    "profilePhotoPath": "/uploads/profile_11_...",
+    "coverPhotoPath": "/uploads/profiles/11/cover-...",
+    "contactVisible": false,
+    "phone": "0771234567",
+    "facebookUrl": "https://facebook.com/...",
+    "instagramUrl": "https://instagram.com/..."
+  }
+  ```
+  Notes:
+  - `@JsonInclude(NON_NULL)` omits `null` fields from JSON.
+  - If `profilePhotoPath` is null, falls back to `users.picture_url` (e.g., Google avatar).
+
+#### `PUT /api/my/profile`
+- **Auth + CSRF**: Required.
+- **Semantics**: Partial-safe update (only non-null fields are updated; blank `name` leaves existing name unchanged). Unknown JSON fields are ignored.
+- **Accepted Aliases**: `fullName` -> `name`, `university` -> `campus`, `year` -> `yearOfStudy`.
+- **Validation Rules** (enforced upfront before DB writes):
+  - `name`: max `200` chars
+  - `campus`: max `120` chars
+  - `faculty`: max `120` chars
+  - `degree`: max `200` chars
+  - `yearOfStudy`: `1..10`
+  - `gender`, `genderPreference`, `moveInMonth`: max `20` chars
+  - `bio`: max `800` chars
+  - `phone`: max `50` chars
+  - `facebookUrl`, `instagramUrl`: max `300` chars, single-line, must not use `javascript:`, `data:`, or `vbscript:` schemes
+  - `contactVisible`: `Boolean | null`
+- **Response (`200 OK`)**: Updated `MyProfile` DTO.
+
+#### Profile & Cover Photo Uploads
+- `POST /api/my/profile/photo` (legacy UI path): Multipart form (`file`, `image`, or `photo` part, max `5MB`, PNG/JPEG/WebP verified by magic bytes/ImageIO). Updates `profiles.profile_photo_path` and `users.picture_url`. Returns `{ "url": "/uploads/profile_<id>_<uuid>.<ext>" }`.
+- `POST /api/profile/me/profile-photo` (canonical profile-photo path): Multipart form (`file` part, max `5MB`). Updates `profiles.profile_photo_path`. Returns `{ "url": "/uploads/profiles/<id>/profile-<uuid>.<ext>" }`.
+- `POST /api/profile/me/cover-photo` (canonical cover-photo path): Multipart form (`file` part, max `5MB`). Updates `profiles.cover_photo_path`. Returns `{ "url": "/uploads/profiles/<id>/cover-<uuid>.<ext>" }`.
+- Uploaded images are served exclusively via authenticated `GET /uploads/...` (`UploadedMediaController`) with `Cache-Control: no-store`.
+
+### Alternate Self-Profile Endpoints (Retained for Compatibility)
+
+- **`GET /api/profile/me`** / **`PUT /api/profile/me`**
+  - `PUT /api/profile/me` uses full-replacement semantics for `Profile` entity fields (`campus`, `degree`, `yearOfStudy` defaulting `null` -> `1`, `gender`, `genderPreference`, `moveInMonth`, `bio`, `phone`, `facebookUrl`, `instagramUrl`) with the same DTO validation rules, and returns the `Profile` entity. It does not edit `name` or `faculty`. Prefer `/api/my/profile` for profile details and `/api/profile/me/{profile-photo,cover-photo}` for separated avatar/cover uploads.
+
+### Other-Student Public Profile Endpoints
+
+#### `GET /api/profiles/{userId}` (Canonical for full profile + gated contact info)
+- **Auth**: Authenticated `ACTIVE` user.
+- **Privacy & Visibility Rules**:
+  - Returns `400 Bad Request` (`{ "message": "Profile not found" }`) if profile does not exist, or (for non-self, non-approved-admin viewers) if the target user is not `ACTIVE` or is mutually blocked.
+  - `contactVisible` (`true`/`false`) and private contact fields (`phone`, `facebookUrl`, `instagramUrl`) are returned **only** when viewing your own profile, having an `ACCEPTED` match request with the target user, or being an approved administrator.
+- **Response (`200 OK`)**: `PublicProfile` DTO (`userId`, `name`, `campus`, `degree`, `yearOfStudy`, `gender`, `genderPreference`, `moveInMonth`, `bio`, `profilePhotoPath`, `coverPhotoPath`, `contactVisible`, plus gated contact fields).
+
+#### `GET /api/users/{id}` (Lightweight summary)
+- **Auth**: Authenticated `ACTIVE` user.
+- **Visibility**: Returns `404 Not Found` if user does not exist, or (for non-self, non-approved-admin viewers) if target is not `ACTIVE` or is mutually blocked.
+- **Response (`200 OK`)**: `{ id, name, pictureUrl, campus, faculty, degree, yearOfStudy, bio }`. Never exposes email or contact details.
+
+---
+
+## 4. Discovery and Matching API
+
+#### `GET /api/matches/feed`
+- **Auth**: Authenticated `ACTIVE` user.
+- **Query Parameters** (all optional):
+  - `campus` (`string`): Exact case-insensitive match. If omitted/blank, defaults to the caller's saved `profile.campus` (if non-blank).
+  - `degree` (`string`): Case-insensitive substring match.
+  - `year` (`integer`): Exact `yearOfStudy` match.
+  - `genderPref` (`string`): Overrides caller's saved `genderPreference` for this query (`""`, `"ANY"`, `"ALL"` match any gender; otherwise case-insensitive exact match). Mutual compatibility still requires caller's `gender` to satisfy candidate's `genderPreference`.
+  - `keyword` (`string`): Case-insensitive substring match across `name`, `degree`, `bio`, and `campus`.
+  - `page` (`int`, default `0`): Zero-based page index (`< 0` clamped to `0`).
+  - `size` (`int`, default `10`): Page size (`<= 0` or `> 50` defaults to `10`).
+- **Exclusions**: Automatically excludes self, non-`ACTIVE` users, and mutually blocked users.
+- **Ordering**: Sorted deterministically by `matchPercent DESC`, then `userId ASC`.
+- **Response (`200 OK`)**:
+  ```json
+  {
+    "items": [
+      {
+        "userId": 24,
+        "name": "Achini Perera",
+        "campus": "Colombo",
+        "degree": "Computer Science",
+        "yearOfStudy": 2,
+        "gender": "FEMALE",
+        "profilePhotoPath": "/uploads/profiles/24/profile-...",
+        "matchPercent": 88,
+        "whyMatched": [
+          "✅ Similar sleep schedule",
+          "✅ Same smoking preference",
+          "👍 Compatible cleanliness"
+        ]
+      }
+    ],
+    "page": 0,
+    "size": 10,
+    "total": 1
+  }
+  ```
+
+#### `GET /api/matches/explain/{userId}`
+- **Auth**: Authenticated `ACTIVE` user.
+- **Exclusions**: Rejects self, non-`ACTIVE` targets, missing profiles, and mutually blocked users (`400 Bad Request`, `"Profile not found"`).
+- **Response (`200 OK`)**:
+  ```json
+  {
+    "userId": 24,
+    "matchPercent": 88,
+    "whyMatched": [
+      "✅ Similar sleep schedule",
+      "✅ Same smoking preference",
+      "👍 Compatible cleanliness"
+    ]
+  }
+  ```
