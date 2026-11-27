@@ -1,0 +1,37 @@
+# Friends, Match Requests & Messaging API Contract
+
+Use the routes below for the React client. Each route requires a valid Spring Security session for an active account. Use same-origin requests with the session cookie. For POST, PUT and DELETE, call `GET /api/csrf` and send its `headerName` and `token` as a request header. On authentication or logout, fetch a new CSRF token. Google and local sessions use the same API authorization.
+
+## Friends
+
+**`GET /api/friends`** returns a list of `{ id, name, email, picture, role, status }`. The `picture` field can be null. A friend is the other participant in an accepted request. Each friend appears once. Accounts hidden by a block in either direction or an inactive status are omitted. There is no separate friend creation or removal endpoint. Blocking via `POST /api/safety/block/{userId}` suppresses the relationship without deleting the accepted request or its messages. `DELETE /api/safety/block/{userId}` removes the caller’s block.
+
+## Match requests
+
+| Route | Behavior |
+| --- | --- |
+| `POST /api/requests/{toUserId}` | Sends a request or returns the existing accepted or pending request for the pair. A reciprocal send leaves the existing request pending for its recipient to explicitly accept. |
+| `GET /api/requests/incoming` | Returns the caller’s pending received requests with available peers. |
+| `GET /api/requests/outgoing` | Returns the caller’s pending sent requests with available peers. |
+| `POST /api/requests/{requestId}/accept` | Only the recipient can accept a pending request. Acceptance and creation or reuse of the pair’s conversation commit together. |
+| `POST /api/requests/{requestId}/reject` | Only the recipient can reject a pending request. |
+| `DELETE /api/requests/{requestId}` | Only the sender can cancel a pending request. |
+
+Request responses use `{ id, fromUserId, fromName, fromPicture, toUserId, toName, status, createdAt }`. Status values are `PENDING`, `ACCEPTED`, `REJECTED`, and `CANCELLED`. A subsequent send in the same direction can reopen a rejected or cancelled request. Self-requests, unavailable peers, and invalid transitions return `400`. Actions owned by another participant return `403`. If a repeated accept gets `400` after another device accepted it, refresh friends and rooms.
+
+## Rooms & message history
+
+- **`GET /api/chat/rooms`** returns `{ roomId, otherUserId, otherName, otherPicture, lastMessage, lastAt }[]`. An empty conversation has null `lastMessage` and `lastAt`. An image preview is `"[Image]"`.
+- **`GET /api/chat/rooms/{roomId}/messages?page=0&size=30`** returns `{ items, page, size, total }`. The server returns newest first, ordered by `createdAt` then `id`, both descending. Reverse a page for chronological display. Page starts at zero. Size outside 1–100 defaults to 30. Use message IDs to deduplicate when combining history with live events.
+- A message is `{ id, roomId, senderUserId, senderName, type, content, attachmentUrl, createdAt }`. Text messages use `type: "TEXT"` and have no attachment. Image messages use `type: "IMAGE"` and carry a protected attachment URL.
+- The caller must be a conversation member. Both accounts must be active and neither may block the other. Inaccessible rooms are omitted from the inbox. Their history and attachments return `403`.
+
+## Real-time text & images
+
+1. Open same-origin SockJS at `/ws` with the authenticated session cookie and send STOMP CONNECT. A native WebSocket transport is also available at `/ws/websocket`.
+2. Subscribe to `/topic/rooms/{roomId}`. Send JSON `{ "content": "Hello" }` to `/app/chat.send/{roomId}`. The server uses the session for sender identity, trims text, and accepts at most 2,000 characters. Direct SEND to broker topics is rejected.
+3. The topic delivers persisted message DTOs. Concurrent sends can reach the client in a different order from history. Use `createdAt` and `id` to reconcile them. On reconnect, resubscribe and refresh history. A block, account suspension, or credential change invalidates room operations. Logout or servlet session expiry revokes the session and its socket association. Treat a STOMP rejection or closed socket as a signal to refresh authentication and available rooms.
+4. To send an image, POST multipart `file` to `/api/chat/rooms/{roomId}/image` with the CSRF header. PNG, JPEG and WebP are supported, up to 5 MiB, a maximum of 16,384 pixels per dimension, and up to 40 million decoded pixels. The reply is a message DTO. The topic event is sent after commit, so deduplicate the reply and event by ID.
+5. Use same-origin credentials for GET or HEAD of `attachmentUrl`. The server requires an accessible conversation and a matching stored image-message reference. Files are private and returned with `Cache-Control: no-store`.
+
+Unauthenticated API requests return `401`. Inactive sessions, failed CSRF checks, and inaccessible conversation reads return `403`. Malformed input and unsupported or excessive images can return `400` or `413`. Existing request cancellation and block endpoints remain supported. There is no alternate room creation endpoint or REST text-send endpoint.
