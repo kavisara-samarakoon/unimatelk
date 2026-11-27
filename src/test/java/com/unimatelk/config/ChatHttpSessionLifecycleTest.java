@@ -82,7 +82,11 @@ class ChatHttpSessionLifecycleTest {
         user.setAuthProvider("LOCAL");
         user.setStatus("ACTIVE");
         when(users.findById(11L)).thenReturn(Optional.of(user));
-        when(chat.isMember(1L, 11L)).thenReturn(true);
+        when(chat.canAccessRoom(1L, 11L)).thenReturn(true);
+    }
+
+    private TextMessage roomFrame(String body) {
+        return new TextMessage("MESSAGE\ndestination:/topic/rooms/1\nsubscription:sub\nmessage-id:msg\n\n" + body + "\0");
     }
 
     private WebSocketSession socket(String id, ChatHttpSessionBinding binding) {
@@ -100,11 +104,11 @@ class ChatHttpSessionLifecycleTest {
 
     @Test
     void invalidationBlocksFinalTransportWritesAndCleansRegistriesEvenWithoutCloseCallback() throws Exception {
-        gated.sendMessage(new TextMessage("Synthetic private content"));
+        gated.sendMessage(roomFrame("Synthetic private content"));
         verify(raw).sendMessage(any());
         clearInvocations(raw);
         http.invalidate(); // Real MockHttpSession unbinding, not a direct call to the registry.
-        gated.sendMessage(new TextMessage("Synthetic post-logout content"));
+        gated.sendMessage(roomFrame("Synthetic post-logout content"));
         verify(raw, never()).sendMessage(any());
         verify(raw).close(CloseStatus.POLICY_VIOLATION);
         assertEquals(0, registrations(guard, "sessions"));
@@ -126,7 +130,7 @@ class ChatHttpSessionLifecycleTest {
     void detachedTransportCannotWriteEvenWhenItsHttpSessionIsStillValid() throws Exception {
         transport.afterConnectionClosed(raw, CloseStatus.NORMAL);
         assertTrue(binding.active(principal));
-        gated.sendMessage(new TextMessage("Synthetic stale transport content"));
+        gated.sendMessage(roomFrame("Synthetic stale transport content"));
         verify(raw, never()).sendMessage(any());
     }
 
@@ -141,7 +145,7 @@ class ChatHttpSessionLifecycleTest {
             assertDoesNotThrow(http::invalidate);
             assertEquals(interrupted, Thread.currentThread().isInterrupted());
             verify(second).close(CloseStatus.POLICY_VIOLATION);
-            gated.sendMessage(new TextMessage("Synthetic private content"));
+            gated.sendMessage(roomFrame("Synthetic private content"));
             verify(raw, never()).sendMessage(any());
             assertEquals(0, registrations(guard, "sessions"));
             assertEquals(0, registrations(binding, "connections"));
@@ -165,13 +169,13 @@ class ChatHttpSessionLifecycleTest {
     void sessionIdRotationPreservesAssociationAndClearedAuthenticationBlocksAccess() throws Exception {
         http.changeSessionId();
         assertTrue(binding.active(principal));
-        gated.sendMessage(new TextMessage("Synthetic private content"));
+        gated.sendMessage(roomFrame("Synthetic private content"));
         verify(raw).sendMessage(any());
         ((SecurityContext) http.getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY))
                 .setAuthentication(null);
         assertFalse(binding.active(principal));
         clearInvocations(raw);
-        gated.sendMessage(new TextMessage("Synthetic post-clear content"));
+        gated.sendMessage(roomFrame("Synthetic post-clear content"));
         verify(raw, never()).sendMessage(any());
     }
 
@@ -198,7 +202,7 @@ class ChatHttpSessionLifecycleTest {
         when(users.findById(11L)).thenReturn(Optional.empty());
         when(users.findByEmail(replacement.getEmail())).thenReturn(Optional.of(replacement));
         assertNull(inbound.beforeHandle(queued, null, null));
-        gated.sendMessage(new TextMessage("Synthetic private content"));
+        gated.sendMessage(roomFrame("Synthetic private content"));
 
         verify(raw, never()).sendMessage(any());
         verify(users, never()).findByEmail(replacement.getEmail());
@@ -213,7 +217,22 @@ class ChatHttpSessionLifecycleTest {
         var delivery = MessageBuilder.createMessage("Synthetic private content", headers.getMessageHeaders());
         assertNotNull(guard.beforeHandle(delivery, null, null));
         account.replacePassword("synthetic-replacement-hash", java.time.Instant.EPOCH);
-        gated.sendMessage(new TextMessage("Synthetic private content"));
+        gated.sendMessage(roomFrame("Synthetic private content"));
+        verify(raw, never()).sendMessage(any());
+        assertTrue(binding.active(principal));
+    }
+
+    @Test
+    void roomRevocationAfterBrokerAuthorizationBlocksFinalSocketWrite() throws Exception {
+        var headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        headers.setSessionId(raw.getId());
+        headers.setDestination("/topic/rooms/1");
+        var delivery = MessageBuilder.createMessage("Synthetic queued message", headers.getMessageHeaders());
+        assertNotNull(guard.beforeHandle(delivery, null, null));
+
+        when(chat.canAccessRoom(1L, 11L)).thenReturn(false);
+        gated.sendMessage(roomFrame("Synthetic queued message"));
+
         verify(raw, never()).sendMessage(any());
         assertTrue(binding.active(principal));
     }
@@ -244,7 +263,7 @@ class ChatHttpSessionLifecycleTest {
 
     @Test
     void invalidationDuringOutboundDatabaseLookupIsRecheckedBeforeHandling() {
-        when(chat.isMember(1L, 11L)).thenAnswer(invocation -> { http.invalidate(); return true; });
+        when(chat.canAccessRoom(1L, 11L)).thenAnswer(invocation -> { http.invalidate(); return true; });
         var headers = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
         headers.setDestination("/topic/rooms/1");
         headers.setSessionId(raw.getId());
@@ -253,7 +272,7 @@ class ChatHttpSessionLifecycleTest {
 
     @Test
     void invalidationDuringInboundMembershipLookupRejectsTheOperation() {
-        when(chat.isMember(1L, 11L)).thenAnswer(invocation -> { http.invalidate(); return true; });
+        when(chat.canAccessRoom(1L, 11L)).thenAnswer(invocation -> { http.invalidate(); return true; });
         var headers = StompHeaderAccessor.create(StompCommand.SEND);
         headers.setDestination("/app/chat.send/1");
         headers.setUser(principal);
@@ -276,7 +295,7 @@ class ChatHttpSessionLifecycleTest {
                         "Synthetic private content", headers.getMessageHeaders()), null, null));
                 ready.countDown();
                 assertTrue(release.await(5, TimeUnit.SECONDS));
-                gated.sendMessage(new TextMessage("Synthetic private content"));
+                gated.sendMessage(roomFrame("Synthetic private content"));
                 return null;
             });
             assertTrue(ready.await(5, TimeUnit.SECONDS));

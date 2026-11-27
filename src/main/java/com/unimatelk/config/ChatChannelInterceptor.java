@@ -58,7 +58,7 @@ public class ChatChannelInterceptor implements ExecutorChannelInterceptor {
                     requireSession(accessor);
                     long roomId = Long.parseLong(matcher.group(1));
                     var user = current.requireExistingActiveSessionUser(accessor.getUser());
-                    if (!chatService.isMember(roomId, user.getId())) throw denied();
+                    if (!chatService.canAccessRoom(roomId, user.getId())) throw denied();
                     requireSession(accessor);
                 }
                 // No client access to /queue, /user, arbitrary /app paths or server-only commands.
@@ -79,7 +79,14 @@ public class ChatChannelInterceptor implements ExecutorChannelInterceptor {
                     || command == StompCommand.SEND || command == StompCommand.SUBSCRIBE) {
                 var accessor = SimpMessageHeaderAccessor.wrap(message);
                 requireSession(accessor);
-                current.requireExistingActiveSessionUser(accessor.getUser());
+                var user = current.requireExistingActiveSessionUser(accessor.getUser());
+                if (command == StompCommand.SEND || command == StompCommand.SUBSCRIBE) {
+                    var route = (command == StompCommand.SEND ? TEXT_SEND : ROOM_SUBSCRIPTION)
+                            .matcher(accessor.getDestination());
+                    if (!route.matches() || !chatService.canAccessRoom(Long.parseLong(route.group(1)), user.getId())) {
+                        return null;
+                    }
+                }
                 requireSession(accessor);
             }
             return message;

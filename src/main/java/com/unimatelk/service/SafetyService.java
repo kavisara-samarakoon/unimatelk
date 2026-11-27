@@ -4,6 +4,7 @@ import com.unimatelk.config.AppProps;
 import com.unimatelk.domain.*;
 import com.unimatelk.repo.*;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -17,37 +18,48 @@ public class SafetyService {
     private final ReportRepository reportRepo;
     private final ModerationCaseRepository caseRepo;
     private final AppProps props;
+    private final UserPairLocks pairs;
 
-    public SafetyService(AppUserRepository userRepo, BlockRepository blockRepo, ReportRepository reportRepo, ModerationCaseRepository caseRepo, AppProps props) {
+    public SafetyService(AppUserRepository userRepo, BlockRepository blockRepo, ReportRepository reportRepo, ModerationCaseRepository caseRepo, AppProps props, UserPairLocks pairs) {
         this.userRepo = userRepo;
         this.blockRepo = blockRepo;
         this.reportRepo = reportRepo;
         this.caseRepo = caseRepo;
         this.props = props;
+        this.pairs = pairs;
     }
 
+    @Transactional
     public Block block(AppUser blocker, Long blockedUserId) {
         if (blockedUserId == null) throw new IllegalArgumentException("User id is required");
         if (blocker.getId().equals(blockedUserId)) throw new IllegalArgumentException("You cannot block yourself");
 
-        AppUser blocked = userRepo.findById(blockedUserId)
-                .orElseThrow(() -> new IllegalArgumentException("User not found"));
-
-        if (blockRepo.existsByBlockerAndBlocked(blocker, blocked)) {
+        var pair = lockBlockActors(blocker, blockedUserId);
+        AppUser blocked = pair.second().user();
+        if (blockRepo.lockDirected(blocker.getId(), blockedUserId).isPresent()) {
             throw new IllegalArgumentException("Already blocked");
         }
 
         Block b = new Block();
-        b.setBlocker(blocker);
+        b.setBlocker(pair.first().user());
         b.setBlocked(blocked);
         b.setCreatedAt(Instant.now());
         return blockRepo.save(b);
     }
 
+    @Transactional
     public void unblock(AppUser blocker, Long blockedUserId) {
-        AppUser blocked = userRepo.findById(blockedUserId)
-                .orElseThrow(() -> new IllegalArgumentException("User not found"));
-        blockRepo.deleteByBlockerAndBlocked(blocker, blocked);
+        lockBlockActors(blocker, blockedUserId);
+        blockRepo.lockDirected(blocker.getId(), blockedUserId).ifPresent(blockRepo::delete);
+    }
+
+    private UserPairLocks.Pair lockBlockActors(AppUser blocker, Long blockedUserId) {
+        long version = blocker.getCredentialVersion();
+        var pair = pairs.lock(blocker.getId(), blockedUserId);
+        if (!pair.first().authorized(version)) {
+            throw new org.springframework.security.access.AccessDeniedException("Account is not available");
+        }
+        return pair;
     }
 
     public List<Block> myBlocks(AppUser me) {

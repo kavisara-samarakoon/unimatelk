@@ -9,7 +9,7 @@ import java.util.List;
 
 public interface MessageRepository extends JpaRepository<Message, Long> {
 
-    Page<Message> findByRoomIdOrderByCreatedAtDesc(Long roomId, Pageable pageable);
+    Page<Message> findByRoomIdOrderByCreatedAtDescIdDesc(Long roomId, Pageable pageable);
 
     List<Message> findByRoomIdAndTypeAndAttachmentUrl(Long roomId, String type, String attachmentUrl);
 }

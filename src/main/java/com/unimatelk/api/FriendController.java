@@ -22,28 +22,20 @@ public class FriendController {
     }
 
     @GetMapping("/friends")
-    public List<Map<String, Object>> friends(Authentication auth) {
+    public List<FriendCard> friends(Authentication auth) {
         AppUser me = current.requireUser(auth);
 
-        List<MatchRequest> accepted = requestRepo.findAcceptedForUser(me.getId());
-
-        List<Map<String, Object>> out = new ArrayList<>();
-        for (MatchRequest r : accepted) {
-
-            // ✅ These fields must match your MatchRequest entity.
-            // If you used Version B in repository, replace getFromUser/getToUser accordingly.
-            AppUser other = r.getFromUser().getId().equals(me.getId()) ? r.getToUser() : r.getFromUser();
-
-            out.add(Map.of(
-                    "id", other.getId(),
-                    "name", other.getName(),
-                    "email", other.getEmail(),
-                    "picture", other.getPictureUrl(),
-                    "role", other.getRole(),
-                    "status", other.getStatus()
-            ));
+        Map<Long, FriendCard> friends = new LinkedHashMap<>();
+        for (MatchRequest request : requestRepo.findAcceptedForUser(me.getId())) {
+            AppUser other = request.getFromUser().getId().equals(me.getId())
+                    ? request.getToUser() : request.getFromUser();
+            if (!other.getId().equals(me.getId()) && "ACTIVE".equals(other.getStatus())) {
+                friends.putIfAbsent(other.getId(), new FriendCard(other.getId(), other.getName(), other.getEmail(),
+                        other.getPictureUrl(), other.getRole(), other.getStatus()));
+            }
         }
-
-        return out;
+        return List.copyOf(friends.values());
     }
+
+    public record FriendCard(Long id, String name, String email, String picture, String role, String status) {}
 }

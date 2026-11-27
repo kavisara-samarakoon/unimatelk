@@ -57,8 +57,8 @@ class ChatChannelInterceptorTest {
         google.setStatus("ACTIVE");
         TestAccountSessions.bindGoogle(google);
         when(users.findById(13L)).thenReturn(Optional.of(google));
-        when(chat.isMember(1L, 13L)).thenReturn(true);
-        when(chat.isMember(1L, 11L)).thenReturn(true);
+        when(chat.canAccessRoom(1L, 13L)).thenReturn(true);
+        when(chat.canAccessRoom(1L, 11L)).thenReturn(true);
     }
 
     static OAuth2AuthenticationToken session(String registration) {
@@ -153,7 +153,7 @@ class ChatChannelInterceptorTest {
 
     @Test
     void largestLongIdCanBeAuthorized() {
-        when(chat.isMember(Long.MAX_VALUE, 13L)).thenReturn(true);
+        when(chat.canAccessRoom(Long.MAX_VALUE, 13L)).thenReturn(true);
         var message = frame(StompCommand.SUBSCRIBE, "/topic/rooms/" + Long.MAX_VALUE, session("google"));
         assertSame(message, interceptor.preSend(message, null));
     }
@@ -162,7 +162,7 @@ class ChatChannelInterceptorTest {
     void authorizationIsRecheckedAfterAccountOrMembershipChanges() {
         var subscription = frame(StompCommand.SUBSCRIBE, "/topic/rooms/1", session("local"));
         assertSame(subscription, interceptor.preSend(subscription, null));
-        when(chat.isMember(1L, 11L)).thenReturn(false);
+        when(chat.canAccessRoom(1L, 11L)).thenReturn(false);
         denied(frame(StompCommand.SEND, "/app/chat.send/1", session("local")));
         user.setStatus("BANNED");
         denied(subscription);
@@ -198,7 +198,7 @@ class ChatChannelInterceptorTest {
         when(users.findById(11L)).thenThrow(new IllegalStateException("synthetic private account detail"));
         denied(frame(StompCommand.SUBSCRIBE, "/topic/rooms/1", session("local")));
         doReturn(Optional.of(user)).when(users).findById(11L);
-        when(chat.isMember(1L, 11L)).thenThrow(new IllegalStateException("synthetic private room detail"));
+        when(chat.canAccessRoom(1L, 11L)).thenThrow(new IllegalStateException("synthetic private room detail"));
         denied(frame(StompCommand.SEND, "/app/chat.send/1", session("local")));
     }
 

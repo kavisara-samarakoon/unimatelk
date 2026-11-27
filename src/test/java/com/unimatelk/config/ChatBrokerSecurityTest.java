@@ -8,6 +8,7 @@ import com.unimatelk.domain.ChatRoom;
 import com.unimatelk.repo.*;
 import com.unimatelk.service.ChatService;
 import com.unimatelk.service.CurrentUserService;
+import com.unimatelk.service.UserPairLocks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -100,6 +101,7 @@ class ChatBrokerSecurityTest {
         @Bean ChatMemberRepository members() { return mock(ChatMemberRepository.class); }
         @Bean ChatRoomRepository rooms() { return mock(ChatRoomRepository.class); }
         @Bean MessageRepository messages() { return mock(MessageRepository.class); }
+        @Bean UserPairLocks pairs() { return mock(UserPairLocks.class); }
         @Bean BlockRepository blocks() { return mock(BlockRepository.class); }
         @Override public void configureClientInboundChannel(ChannelRegistration registration) {
             registration.executor(inboundExecutor);
@@ -144,15 +146,20 @@ class ChatBrokerSecurityTest {
         google.setStatus("ACTIVE");
         TestAccountSessions.bindGoogle(google);
         when(users.findById(13L)).thenReturn(Optional.of(google));
-        when(members.existsByRoomIdAndUserId(1L, 13L)).thenReturn(true);
+        when(members.countAccessiblePeers(1L, 13L)).thenReturn(1L);
         room = new ChatRoom();
         ReflectionTestUtils.setField(room, "id", 1L);
         when(context.getBean(ChatRoomRepository.class).findById(1L)).thenReturn(Optional.of(room));
-        when(members.existsByRoomIdAndUserId(1L, 11L)).thenReturn(true);
+        when(members.countAccessiblePeers(1L, 11L)).thenReturn(1L);
         when(members.existsByRoomAndUser(room, sender)).thenReturn(true);
         ChatMember member = new ChatMember();
         member.setUser(sender);
-        when(members.findByRoom(room)).thenReturn(List.of(member));
+        ChatMember peer = new ChatMember();
+        peer.setUser(google);
+        when(members.findByRoom(room)).thenReturn(List.of(member, peer));
+        when(context.getBean(UserPairLocks.class).lock(11L, 13L)).thenReturn(new UserPairLocks.Pair(
+                new UserPairLocks.Account(sender, sender.getStatus(), sender.getCredentialVersion()),
+                new UserPairLocks.Account(google, google.getStatus(), google.getCredentialVersion())));
         when(messages.save(any(com.unimatelk.domain.Message.class))).thenAnswer(invocation -> {
             var message = invocation.getArgument(0, com.unimatelk.domain.Message.class);
             ReflectionTestUtils.setField(message, "id", 123L);
@@ -366,7 +373,7 @@ class ChatBrokerSecurityTest {
         other.setStatus("ACTIVE");
         TestAccountSessions.bindGoogle(other);
         when(users.findById(12L)).thenReturn(Optional.of(other));
-        when(members.existsByRoomIdAndUserId(1L, 12L)).thenReturn(true);
+        when(members.countAccessiblePeers(1L, 12L)).thenReturn(1L);
         connect("other-member", principal);
         inbound.send(subscribe("other-member", principal, "/topic/rooms/1"));
     }
@@ -411,7 +418,7 @@ class ChatBrokerSecurityTest {
         outbound.clear();
         clearInvocations(transportSessions.get("revoked"), transportSessions.get("other-member"));
 
-        when(members.existsByRoomIdAndUserId(1L, 11L)).thenReturn(false);
+        when(members.countAccessiblePeers(1L, 11L)).thenReturn(0L);
         broadcast(type);
         assertEquals(List.of("other-member"), delivered().stream()
                 .map(m -> (String) m.getHeaders().get("simpSessionId")).toList());
@@ -433,7 +440,7 @@ class ChatBrokerSecurityTest {
         assertTrue(delivered().isEmpty());
         assertFalse(executor.tasks.isEmpty());
         if (revocation.equals("account")) sender.setStatus("BANNED");
-        else when(members.existsByRoomIdAndUserId(1L, 11L)).thenReturn(false);
+        else when(members.countAccessiblePeers(1L, 11L)).thenReturn(0L);
         executor.drain();
         assertEquals(List.of("other-member", "other-member"), delivered().stream()
                 .map(m -> (String) m.getHeaders().get("simpSessionId")).toList());
@@ -452,7 +459,7 @@ class ChatBrokerSecurityTest {
                 .when(users).findById(11L);
         broadcast("IMAGE");
         doReturn(Optional.of(sender)).when(users).findById(11L);
-        when(members.existsByRoomIdAndUserId(1L, 11L))
+        when(members.countAccessiblePeers(1L, 11L))
                 .thenThrow(new IllegalStateException("Synthetic private membership detail"));
         broadcast("TEXT");
         assertEquals(List.of("other-member", "other-member", "other-member"), delivered().stream()
@@ -474,7 +481,7 @@ class ChatBrokerSecurityTest {
         connect("other-room-session", google);
         inbound.send(subscribe("local-session", local, "/topic/rooms/1"));
         inbound.send(subscribe("google-session", google, "/topic/rooms/1"));
-        when(members.existsByRoomIdAndUserId(2L, 13L)).thenReturn(true);
+        when(members.countAccessiblePeers(2L, 13L)).thenReturn(1L);
         inbound.send(subscribe("other-room-session", google, "/topic/rooms/2"));
         inbound.send(send("local-session", local, "/app/chat.send/1"));
 

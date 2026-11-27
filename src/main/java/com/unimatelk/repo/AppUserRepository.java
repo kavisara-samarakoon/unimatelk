@@ -11,6 +11,11 @@ import java.util.Optional;
 
 public interface AppUserRepository extends JpaRepository<AppUser, Long> {
 
+    interface AccountState {
+        String getStatus();
+        long getCredentialVersion();
+    }
+
     Optional<AppUser> findByEmail(String email);
 
     Optional<AppUser> findByEmailIgnoreCase(String email);
@@ -22,6 +27,10 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from AppUser u where u.id = :id")
     Optional<AppUser> lockById(@Param("id") Long id);
+
+    @Query(value = "select status, credential_version as credentialVersion from users where id = :id for update",
+            nativeQuery = true)
+    Optional<AccountState> lockAccountState(@Param("id") long id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from AppUser u where u.email = :email")

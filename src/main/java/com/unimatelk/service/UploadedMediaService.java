@@ -49,7 +49,7 @@ public class UploadedMediaService {
         AppUser viewer = current.requireUser(principal);
         long room = positiveId(roomId);
         requireName(CHAT_NAME, filename);
-        if (!members.existsByRoomIdAndUserId(room, viewer.getId())) {
+        if (members.countAccessiblePeers(room, viewer.getId()) != 1) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
         String relative = "chat/" + roomId + "/" + filename;

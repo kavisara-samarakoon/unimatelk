@@ -85,7 +85,7 @@ class UploadedMediaSecurityTest {
         viewer.setRole("STUDENT");
         viewer.setLastActiveAt(Instant.EPOCH);
         when(users.findById(11L)).thenReturn(Optional.of(viewer));
-        when(members.existsByRoomIdAndUserId(1L, 11L)).thenReturn(true);
+        when(members.countAccessiblePeers(1L, 11L)).thenReturn(1L);
         Message message = new Message();
         message.setType("IMAGE");
         message.setAttachmentUrl(CHAT_URL);
@@ -145,7 +145,7 @@ class UploadedMediaSecurityTest {
     void anotherRoomMemberCanReadWithoutOwningTheImage() throws Exception {
         viewer.setId(12L);
         when(users.findById(12L)).thenReturn(Optional.of(viewer));
-        when(members.existsByRoomIdAndUserId(1L, 12L)).thenReturn(true);
+        when(members.countAccessiblePeers(1L, 12L)).thenReturn(1L);
         mvc.perform(get(CHAT_URL).with(authentication(TestAccountSessions.local(12L, EMAIL))))
                 .andExpect(status().isOk());
     }
@@ -185,7 +185,7 @@ class UploadedMediaSecurityTest {
 
     @Test
     void nonMemberCannotGetOrHeadEvenWhenFileAndMessageExist() throws Exception {
-        when(members.existsByRoomIdAndUserId(1L, 11L)).thenReturn(false);
+        when(members.countAccessiblePeers(1L, 11L)).thenReturn(0L);
         mvc.perform(get(CHAT_URL).with(viewer())).andExpect(status().isForbidden()).andExpect(content().string(""));
         mvc.perform(head(CHAT_URL).with(viewer())).andExpect(status().isForbidden()).andExpect(content().string(""));
         verifyNoInteractions(messages);
@@ -244,7 +244,7 @@ class UploadedMediaSecurityTest {
 
     @Test
     void aDifferentRoomDoesNotReuseMessageAuthorization() throws Exception {
-        when(members.existsByRoomIdAndUserId(2L, 11L)).thenReturn(true);
+        when(members.countAccessiblePeers(2L, 11L)).thenReturn(1L);
         write(CHAT_URL.replace("/1/", "/2/"), png);
         mvc.perform(get(CHAT_URL.replace("/1/", "/2/")).with(viewer())).andExpect(status().isNotFound());
     }
@@ -307,7 +307,7 @@ class UploadedMediaSecurityTest {
                             .header(HttpHeaders.RANGE, "bytes=0-5"))
                     .andExpect(status().isUnauthorized()).andExpect(content().string(""));
         }
-        when(members.existsByRoomIdAndUserId(1L, 11L)).thenReturn(false);
+        when(members.countAccessiblePeers(1L, 11L)).thenReturn(0L);
         for (var request : List.of(get(CHAT_URL), head(CHAT_URL))) {
             mvc.perform(request.with(viewer()).header(HttpHeaders.IF_NONE_MATCH, "*")
                             .header(HttpHeaders.RANGE, "bytes=0-5").header(HttpHeaders.IF_RANGE, "\"old\""))
@@ -322,7 +322,7 @@ class UploadedMediaSecurityTest {
                         .header(HttpHeaders.RANGE, "bytes=0-5"))
                 .andExpect(status().isOk()).andExpect(content().bytes(png))
                 .andExpect(header().doesNotExist(HttpHeaders.CONTENT_RANGE));
-        verify(members).existsByRoomIdAndUserId(1L, 11L);
+        verify(members).countAccessiblePeers(1L, 11L);
     }
 
     @ParameterizedTest

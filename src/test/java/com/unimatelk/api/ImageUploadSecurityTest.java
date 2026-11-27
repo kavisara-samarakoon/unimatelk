@@ -56,6 +56,7 @@ class ImageUploadSecurityTest {
     @Autowired UploadTestSupport.Transactions transactions;
     @MockitoBean AppProps props;
     @MockitoBean AppUserRepository users;
+    @MockitoBean UserPairLocks pairs;
     @MockitoBean ChatRoomRepository rooms;
     @MockitoBean ChatMemberRepository members;
     @MockitoBean MessageRepository messages;
@@ -101,11 +102,15 @@ class ImageUploadSecurityTest {
         ReflectionTestUtils.setField(room, "id", 1L);
         when(rooms.findById(1L)).thenReturn(Optional.of(room));
         when(members.existsByRoomAndUser(room, viewer)).thenReturn(true);
-        when(members.existsByRoomIdAndUserId(1L, 11L)).thenReturn(true);
+        when(members.countAccessiblePeers(1L, 11L)).thenReturn(1L);
         ChatMember member = new ChatMember();
         member.setUser(viewer);
         AppUser other = new AppUser();
         other.setId(12L);
+        other.setStatus("ACTIVE");
+        when(pairs.lock(11L, 12L)).thenReturn(new UserPairLocks.Pair(
+                new UserPairLocks.Account(viewer, viewer.getStatus(), viewer.getCredentialVersion()),
+                new UserPairLocks.Account(other, other.getStatus(), other.getCredentialVersion())));
         ChatMember recipient = new ChatMember();
         recipient.setUser(other);
         when(members.findByRoom(room)).thenReturn(List.of(member, recipient));
@@ -182,7 +187,7 @@ class ImageUploadSecurityTest {
 
     @Test
     void textAndImageBlockPolicyIsConsistentBeforeStorage() throws Exception {
-        when(blocks.existsEitherDirection(eq(viewer), any(AppUser.class))).thenReturn(true);
+        when(blocks.lockBetween(11L, 12L)).thenReturn(List.of(new Block()));
         mvc.perform(multipart(CHAT_POST).file(image("png")).with(viewer()).with(csrf())).andExpect(status().isBadRequest());
         assertNoFilesOrBroadcast();
         assertFalse(Files.exists(root.resolve("chat")));

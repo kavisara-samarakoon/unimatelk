@@ -51,14 +51,14 @@ class ChatOutboundAuthorizationTest {
         user.setAuthProvider("LOCAL");
         user.setStatus("ACTIVE");
         when(users.findById(11L)).thenReturn(Optional.of(user));
-        when(chat.isMember(1L, 11L)).thenReturn(true);
+        when(chat.canAccessRoom(1L, 11L)).thenReturn(true);
         var google = new AppUser();
         google.setId(13L);
         google.setEmail("synthetic-google@example.invalid");
         google.setStatus("ACTIVE");
         TestAccountSessions.bindGoogle(google);
         when(users.findById(13L)).thenReturn(Optional.of(google));
-        when(chat.isMember(1L, 13L)).thenReturn(true);
+        when(chat.canAccessRoom(1L, 13L)).thenReturn(true);
     }
 
     private WebSocketSession session(String id, Principal principal) {
@@ -112,13 +112,13 @@ class ChatOutboundAuthorizationTest {
         var another = session("another", ChatChannelInterceptorTest.session("google"));
         transport.afterConnectionEstablished(another);
         for (String id : new String[]{"recipient", "another"}) assertNotNull(authorize(message(id, "/topic/rooms/1")));
-        when(chat.isMember(1L, 11L)).thenReturn(false);
-        when(chat.isMember(1L, 13L)).thenReturn(false);
+        when(chat.canAccessRoom(1L, 11L)).thenReturn(false);
+        when(chat.canAccessRoom(1L, 13L)).thenReturn(false);
         for (String id : new String[]{"recipient", "another"}) assertNull(authorize(message(id, "/topic/rooms/1")));
         verify(users, times(2)).findById(11L);
         verify(users, times(2)).findById(13L);
-        verify(chat, times(2)).isMember(1L, 11L);
-        verify(chat, times(2)).isMember(1L, 13L);
+        verify(chat, times(2)).canAccessRoom(1L, 11L);
+        verify(chat, times(2)).canAccessRoom(1L, 13L);
     }
 
     @Test
@@ -130,9 +130,9 @@ class ChatOutboundAuthorizationTest {
                 .when(users).findById(11L);
         assertNull(assertDoesNotThrow(() -> authorize(message)));
         doReturn(Optional.of(user)).when(users).findById(11L);
-        when(chat.isMember(1L, 11L)).thenThrow(new IllegalStateException("Synthetic private membership detail"));
+        when(chat.canAccessRoom(1L, 11L)).thenThrow(new IllegalStateException("Synthetic private membership detail"));
         assertNull(assertDoesNotThrow(() -> authorize(message)));
-        doReturn(true).when(chat).isMember(1L, 11L);
+        doReturn(true).when(chat).canAccessRoom(1L, 11L);
         assertSame(message, authorize(message));
     }
 
@@ -189,7 +189,7 @@ class ChatOutboundAuthorizationTest {
 
     @Test
     void closingTransportDuringAuthorizationDropsTheMessage() {
-        when(chat.isMember(1L, 11L)).thenAnswer(invocation -> {
+        when(chat.canAccessRoom(1L, 11L)).thenAnswer(invocation -> {
             transport.afterConnectionClosed(session, CloseStatus.NORMAL);
             return true;
         });

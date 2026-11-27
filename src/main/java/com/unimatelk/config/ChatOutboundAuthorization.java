@@ -9,8 +9,13 @@ import org.springframework.messaging.MessageHandler;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.support.ExecutorChannelInterceptor;
+import org.springframework.messaging.simp.stomp.StompCommand;
+import org.springframework.messaging.simp.stomp.StompDecoder;
+import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
+import org.springframework.web.socket.BinaryMessage;
+import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketHandler;
 import org.springframework.web.socket.WebSocketMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -20,6 +25,7 @@ import org.springframework.web.socket.handler.WebSocketSessionDecorator;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
+import java.nio.ByteBuffer;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.regex.Pattern;
@@ -30,6 +36,7 @@ public class ChatOutboundAuthorization implements ExecutorChannelInterceptor, We
     private static final Pattern ROOM = Pattern.compile("/topic/rooms/([1-9][0-9]{0,18})");
     // One reference per open transport, shared across its subscriptions. Never cache permissions.
     private final ConcurrentMap<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
+    private final StompDecoder decoder = new StompDecoder();
     private final CurrentUserService current;
     private final ChatService chat;
 
@@ -56,7 +63,7 @@ public class ChatOutboundAuthorization implements ExecutorChannelInterceptor, We
             if (!ChatHttpSessionBinding.active(session.getAttributes(), session.getPrincipal())) return null;
             // Broker MESSAGE headers may contain the sender's principal, never trust them as the recipient.
             var user = current.requireExistingActiveSessionUser(session.getPrincipal());
-            if (!chat.isMember(roomId, user.getId())) return null;
+            if (!chat.canAccessRoom(roomId, user.getId())) return null;
             return sessions.get(sessionId) == session && session.isOpen()
                     && ChatHttpSessionBinding.active(session.getAttributes(), session.getPrincipal()) ? message : null;
         } catch (RuntimeException denied) {
@@ -87,7 +94,8 @@ public class ChatOutboundAuthorization implements ExecutorChannelInterceptor, We
                         @Override public void sendMessage(WebSocketMessage<?> message) throws IOException {
                             if (!attached()) return;
                             try {
-                                current.requireExistingActiveSessionUser(getPrincipal());
+                                var user = current.requireExistingActiveSessionUser(getPrincipal());
+                                if (!mayWrite(message, user.getId())) return;
                             } catch (RuntimeException denied) {
                                 return;
                             }
@@ -126,6 +134,26 @@ public class ChatOutboundAuthorization implements ExecutorChannelInterceptor, We
                 super.handleTransportError(session, exception);
             }
         };
+    }
+
+    private boolean mayWrite(WebSocketMessage<?> message, Long userId) {
+        ByteBuffer payload = switch (message) {
+            case TextMessage text -> ByteBuffer.wrap(text.asBytes());
+            case BinaryMessage binary -> binary.getPayload().asReadOnlyBuffer();
+            default -> null;
+        };
+        if (payload == null) return true; // WebSocket protocol frames have no STOMP payload.
+        var frames = decoder.decode(payload);
+        if (payload.hasRemaining() || frames.isEmpty()) return false;
+        for (var frame : frames) {
+            if (StompHeaderAccessor.getCommand(frame.getHeaders()) == StompCommand.MESSAGE) {
+                String destination = SimpMessageHeaderAccessor.getDestination(frame.getHeaders());
+                if (destination == null) return false;
+                var route = ROOM.matcher(destination);
+                if (!route.matches() || !chat.canAccessRoom(Long.parseLong(route.group(1)), userId)) return false;
+            }
+        }
+        return true;
     }
 
     private void closeRevoked(WebSocketSession session) {
