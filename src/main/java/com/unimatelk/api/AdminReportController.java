@@ -1,13 +1,19 @@
 package com.unimatelk.api;
 
 import com.unimatelk.domain.AppUser;
+import com.unimatelk.domain.ModerationCase;
 import com.unimatelk.domain.Report;
 import com.unimatelk.domain.ReportStatus;
+import com.unimatelk.repo.ModerationCaseRepository;
 import com.unimatelk.repo.ReportRepository;
 import com.unimatelk.service.AdminAuthorization;
+import com.unimatelk.service.AdminService;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.*;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -18,16 +24,29 @@ import java.util.stream.Collectors;
 import static org.springframework.http.HttpStatus.*;
 
 @RestController
-@RequestMapping("/api/admin/reports")
+@RequestMapping("/api/admin")
 public class AdminReportController {
+    private static final int MAX_NOTE_LENGTH = 1000;
+    private static final Set<String> ALLOWED_ACTIONS = Set.of("NO_ACTION", "TEMP_BLOCK", "TEMP_BLOCKED", "BAN", "UNBLOCK");
 
     private final AdminAuthorization authorization;
     private final ReportRepository reportRepo;
+    private final AdminService adminService;
+    private final ModerationCaseRepository caseRepo;
 
+    public AdminReportController(AdminAuthorization authorization, ReportRepository reportRepo) {
+        this(authorization, reportRepo, null, null);
+    }
+
+    @Autowired
     public AdminReportController(AdminAuthorization authorization,
-                                 ReportRepository reportRepo) {
+                                 ReportRepository reportRepo,
+                                 ObjectProvider<AdminService> adminServiceProvider,
+                                 ObjectProvider<ModerationCaseRepository> caseRepoProvider) {
         this.authorization = authorization;
         this.reportRepo = reportRepo;
+        this.adminService = adminServiceProvider != null ? adminServiceProvider.getIfAvailable() : null;
+        this.caseRepo = caseRepoProvider != null ? caseRepoProvider.getIfAvailable() : null;
     }
 
     // ---------- DTOs ----------
@@ -67,11 +86,12 @@ public class AdminReportController {
     }
 
     public static class ResolveRequest {
+        public String action;
         public String note;
     }
 
     // ---------- Endpoints ----------
-    @GetMapping
+    @GetMapping("/reports")
     public ResponseEntity<PagedResponse<ReportItem>> list(
             Authentication auth,
             @RequestParam(defaultValue = "OPEN") String status,
@@ -83,12 +103,14 @@ public class AdminReportController {
 
         ReportStatus st;
         try {
-            st = ReportStatus.valueOf(status.toUpperCase(Locale.ROOT));
+            st = ReportStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
         } catch (Exception e) {
-            st = ReportStatus.OPEN;
+            throw new ResponseStatusException(BAD_REQUEST, "Unsupported report status");
         }
 
-        Pageable pageable = PageRequest.of(page, size);
+        int safePage = Math.max(0, page);
+        int safeSize = (size <= 0 || size > 100) ? 20 : size;
+        Pageable pageable = PageRequest.of(safePage, safeSize);
 
         Page<Report> result;
         if (query != null && !query.trim().isEmpty()) {
@@ -111,20 +133,110 @@ public class AdminReportController {
         ));
     }
 
-    @PostMapping("/{id}/resolve")
+    @PostMapping("/reports/{id}/resolve")
+    @Transactional
     public ResponseEntity<?> resolve(Authentication auth, @PathVariable Long id,
                                      @RequestBody(required = false) ResolveRequest body) {
         AppUser admin = authorization.requireAdmin(auth);
 
+        String action = (body == null || body.action == null || body.action.isBlank())
+                ? "NO_ACTION"
+                : body.action.trim().toUpperCase(Locale.ROOT);
+        if (!ALLOWED_ACTIONS.contains(action)) {
+            throw new ResponseStatusException(BAD_REQUEST, "Unsupported moderation action");
+        }
+        String canonicalAction = "TEMP_BLOCKED".equals(action) ? "TEMP_BLOCK" : action;
+
+        String note = body == null || body.note == null || body.note.isBlank() ? null : body.note.trim();
+        if (note != null && note.length() > MAX_NOTE_LENGTH) {
+            throw new ResponseStatusException(BAD_REQUEST, "Resolution note must be at most " + MAX_NOTE_LENGTH + " characters");
+        }
+
         Report report = reportRepo.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Report not found"));
+        if (report.getStatus() == ReportStatus.RESOLVED) {
+            throw new ResponseStatusException(BAD_REQUEST, "Report is already resolved");
+        }
 
+        AppUser reported = report.getReported();
+        if (reported != null && admin.getId().equals(reported.getId()) && !"NO_ACTION".equals(canonicalAction)) {
+            throw new ResponseStatusException(BAD_REQUEST, "Cannot restrict your own administrator account");
+        }
+
+        Instant now = Instant.now();
         report.setStatus(ReportStatus.RESOLVED);
-        report.setResolvedAt(Instant.now());
+        report.setResolvedAt(now);
         report.setResolvedByUserId(admin.getId());
-
         reportRepo.save(report);
+
+        if (reported != null) {
+            if (adminService != null && !"NO_ACTION".equals(canonicalAction)) {
+                adminService.applyModerationAction(reported.getId(), canonicalAction, note);
+            }
+            if (caseRepo != null) {
+                ModerationCase moderationCase = caseRepo
+                        .findFirstByReportedUserAndStatusOrderByCreatedAtDesc(reported, "OPEN")
+                        .orElseGet(() -> {
+                            ModerationCase created = new ModerationCase();
+                            created.setReportedUser(reported);
+                            created.setCreatedAt(now);
+                            return created;
+                        });
+                moderationCase.setStatus("RESOLVED");
+                moderationCase.setAction(canonicalAction);
+                moderationCase.setResolutionNote(note);
+                moderationCase.setResolvedAt(now);
+                moderationCase.setResolvedBy(admin);
+                caseRepo.save(moderationCase);
+            }
+        }
+
         return ResponseEntity.ok(Map.of("ok", true));
+    }
+
+    @GetMapping("/cases")
+    public ResponseEntity<PagedResponse<AdminDtos.ModerationCaseCard>> cases(
+            Authentication auth,
+            @RequestParam(defaultValue = "OPEN") String status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        authorization.requireAdmin(auth);
+        if (caseRepo == null) {
+            return ResponseEntity.ok(new PagedResponse<>(List.of(), 0, 20, 0, 0));
+        }
+
+        String st = status.trim().toUpperCase(Locale.ROOT);
+        if (!"OPEN".equals(st) && !"RESOLVED".equals(st)) {
+            throw new ResponseStatusException(BAD_REQUEST, "Unsupported moderation case status");
+        }
+
+        int safePage = Math.max(0, page);
+        int safeSize = (size <= 0 || size > 100) ? 20 : size;
+        Page<ModerationCase> result = caseRepo.findByStatusOrderByCreatedAtDesc(st, PageRequest.of(safePage, safeSize));
+        List<AdminDtos.ModerationCaseCard> items = result.getContent().stream()
+                .map(c -> new AdminDtos.ModerationCaseCard(
+                        c.getId(),
+                        c.getReportedUser().getId(),
+                        c.getReportedUser().getEmail(),
+                        c.getReportedUser().getName(),
+                        c.getReportedUser().getStatus(),
+                        c.getStatus(),
+                        c.getAction(),
+                        c.getResolutionNote(),
+                        c.getCreatedAt(),
+                        c.getResolvedAt(),
+                        c.getResolvedBy() != null ? c.getResolvedBy().getEmail() : null
+                ))
+                .toList();
+
+        return ResponseEntity.ok(new PagedResponse<>(
+                items,
+                result.getNumber(),
+                result.getSize(),
+                result.getTotalElements(),
+                result.getTotalPages()
+        ));
     }
 
     private ReportItem toItem(Report r) {

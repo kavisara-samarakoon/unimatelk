@@ -2,21 +2,21 @@ package com.unimatelk.api;
 
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
+import com.unimatelk.service.AdminAuthorization;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
-import com.unimatelk.service.AdminAuthorization;
-import org.springframework.security.core.Authentication;
 
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
 @RestController
 @RequestMapping("/api/admin")
 public class AdminController {
+    private static final Set<String> ALLOWED_STATUSES = Set.of("ACTIVE", "TEMP_BLOCKED", "BANNED");
 
     private final AppUserRepository userRepo;
-
     private final AdminAuthorization authorization;
 
     public AdminController(AppUserRepository userRepo, AdminAuthorization authorization) {
@@ -27,39 +27,55 @@ public class AdminController {
     // ---------------- USERS ----------------
     @GetMapping("/users")
     public Map<String, Object> users(Authentication auth,
-                                     @RequestParam(defaultValue = "") String query) {
+                                     @RequestParam(defaultValue = "") String query,
+                                     @RequestParam(required = false) String status,
+                                     @RequestParam(required = false) String role) {
         authorization.requireAdmin(auth);
 
-        String q = query.trim().toLowerCase();
+        String q = query.trim().toLowerCase(Locale.ROOT);
+        String statusFilter = status == null || status.isBlank() ? null : status.trim().toUpperCase(Locale.ROOT);
+        String roleFilter = role == null || role.isBlank() ? null : role.trim().toUpperCase(Locale.ROOT);
+
         List<AppUser> all = userRepo.findAll();
 
         var items = all.stream()
                 .filter(u -> q.isBlank()
-                        || (u.getName() != null && u.getName().toLowerCase().contains(q))
-                        || (u.getEmail() != null && u.getEmail().toLowerCase().contains(q)))
-                .map(u -> Map.of(
-                        "id", u.getId(),
-                        "name", u.getName(),
-                        "email", u.getEmail(),
-                        "role", u.getRole(),
-                        "status", u.getStatus()
-                ))
+                        || (u.getName() != null && u.getName().toLowerCase(Locale.ROOT).contains(q))
+                        || (u.getEmail() != null && u.getEmail().toLowerCase(Locale.ROOT).contains(q)))
+                .filter(u -> statusFilter == null || statusFilter.equals(u.getStatus()))
+                .filter(u -> roleFilter == null || roleFilter.equals(u.getRole()))
+                .sorted(Comparator.comparing(AppUser::getId, Comparator.nullsLast(Comparator.naturalOrder())))
+                .map(AdminController::toUserItem)
                 .toList();
 
         return Map.of("items", items);
     }
 
+    @GetMapping("/users/{id}")
+    public Map<String, Object> getUser(Authentication auth, @PathVariable Long id) {
+        authorization.requireAdmin(auth);
+        AppUser u = userRepo.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        return toUserItem(u);
+    }
+
     @PatchMapping("/users/{id}/role")
+    @Transactional
     public Map<String, Object> setRole(Authentication auth,
                                        @PathVariable Long id,
-                                       @RequestBody Map<String, String> body) {
-        authorization.requireAdmin(auth);
+                                       @RequestBody(required = false) Map<String, String> body) {
+        AppUser admin = authorization.requireAdmin(auth);
 
-        String role = body.get("role");
+        String role = body != null ? body.get("role") : null;
         if (!"STUDENT".equals(role) && !"ADMIN".equals(role)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported role");
         }
-        AppUser u = userRepo.findById(id).orElseThrow();
+        if (admin.getId().equals(id) && !"ADMIN".equals(role)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot remove your own administrator role");
+        }
+        AppUser u = userRepo.lockById(id)
+                .or(() -> userRepo.findById(id))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         u.setRole(role);
         userRepo.save(u);
 
@@ -67,16 +83,38 @@ public class AdminController {
     }
 
     @PatchMapping("/users/{id}/status")
+    @Transactional
     public Map<String, Object> setStatus(Authentication auth,
                                          @PathVariable Long id,
-                                         @RequestBody Map<String, String> body) {
-        authorization.requireAdmin(auth);
+                                         @RequestBody(required = false) Map<String, String> body) {
+        AppUser admin = authorization.requireAdmin(auth);
 
-        String status = body.get("status");
-        AppUser u = userRepo.findById(id).orElseThrow();
+        String status = body != null ? body.get("status") : null;
+        if (status == null || !ALLOWED_STATUSES.contains(status)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported status");
+        }
+        if (admin.getId().equals(id) && !"ACTIVE".equals(status)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot restrict your own administrator account");
+        }
+        AppUser u = userRepo.lockById(id)
+                .or(() -> userRepo.findById(id))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         u.setStatus(status);
         userRepo.save(u);
 
         return Map.of("ok", true);
+    }
+
+    private static Map<String, Object> toUserItem(AppUser u) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", u.getId());
+        item.put("name", u.getName());
+        item.put("email", u.getEmail());
+        item.put("role", u.getRole());
+        item.put("status", u.getStatus());
+        item.put("authProvider", u.getAuthProvider());
+        item.put("createdAt", u.getCreatedAt());
+        item.put("lastActiveAt", u.getLastActiveAt());
+        return item;
     }
 }
