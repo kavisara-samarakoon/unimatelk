@@ -1,5 +1,5 @@
 type WriteMethod = 'POST' | 'PUT' | 'PATCH' | 'DELETE'
-type Csrf = { headerName: string; token: string }
+type Csrf = { headerName: string; token: string; parameterName?: string }
 export type CurrentUser = {
   authenticated: true
   id: number
@@ -14,21 +14,262 @@ export type CurrentUser = {
 type Login = { email: string; password: string }
 type Signup = Login & { name: string }
 
+export type MyProfile = {
+  userId: number
+  name: string
+  campus?: string | null
+  faculty?: string | null
+  degree?: string | null
+  yearOfStudy?: number | null
+  gender?: string | null
+  genderPreference?: string | null
+  moveInMonth?: string | null
+  bio?: string | null
+  profilePhotoPath?: string | null
+  coverPhotoPath?: string | null
+  contactVisible?: boolean | null
+  phone?: string | null
+  facebookUrl?: string | null
+  instagramUrl?: string | null
+}
+
+export type UpsertProfileInput = {
+  name?: string
+  campus?: string
+  faculty?: string
+  degree?: string
+  yearOfStudy?: number | null
+  gender?: string
+  genderPreference?: string
+  moveInMonth?: string
+  bio?: string
+  contactVisible?: boolean | null
+  phone?: string
+  facebookUrl?: string
+  instagramUrl?: string
+}
+
+export type PublicProfile = {
+  userId: number
+  name: string
+  campus?: string | null
+  faculty?: string | null
+  degree?: string | null
+  yearOfStudy?: number | null
+  gender?: string | null
+  genderPreference?: string | null
+  moveInMonth?: string | null
+  bio?: string | null
+  profilePhotoPath?: string | null
+  coverPhotoPath?: string | null
+  contactVisible: boolean
+  phone?: string | null
+  facebookUrl?: string | null
+  instagramUrl?: string | null
+}
+
+export type PreferencesDto = {
+  sleepSchedule: number | null
+  cleanliness: number | null
+  noiseTolerance: number | null
+  guests: number | null
+  smokingOk: boolean | null
+  drinkingOk: boolean | null
+  introvert: number | null
+}
+
+export type MatchCard = {
+  userId: number
+  name: string
+  campus?: string | null
+  degree?: string | null
+  yearOfStudy?: number | null
+  gender?: string | null
+  profilePhotoPath?: string | null
+  matchPercent: number
+  whyMatched: string[]
+}
+
+export type MatchFeedResponse = {
+  items: MatchCard[]
+  page: number
+  size: number
+  total: number
+}
+
+export type ExplainMatchResponse = {
+  userId: number
+  matchPercent: number
+  whyMatched: string[]
+}
+
+export type MatchFeedFilters = {
+  campus?: string
+  degree?: string
+  year?: number | string
+  genderPref?: string
+  keyword?: string
+  page?: number
+  size?: number
+}
+
+export type MatchRequestDto = {
+  id: number
+  fromUserId: number
+  fromName: string
+  fromPicture?: string | null
+  toUserId: number
+  toName: string
+  status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'CANCELLED'
+  createdAt: string
+}
+
+export type FriendDto = {
+  id: number
+  name: string
+  email?: string | null
+  picture?: string | null
+  role: string
+  status: string
+}
+
+export type ChatRoomCard = {
+  roomId: number
+  otherUserId: number
+  otherName: string
+  otherPicture?: string | null
+  lastMessage?: string | null
+  lastAt?: string | null
+}
+
+const textEncoder = new TextEncoder()
+
+export function checkPasswordPolicy(password: string): {
+  valid: boolean
+  codePoints: number
+  utf8Bytes: number
+  reason?: string
+} {
+  const codePoints = [...password].length
+  const utf8Bytes = textEncoder.encode(password).length
+  if (codePoints < 8) {
+    return { valid: false, codePoints, utf8Bytes, reason: 'Password must be at least 8 characters.' }
+  }
+  if (utf8Bytes > 72) {
+    return {
+      valid: false,
+      codePoints,
+      utf8Bytes,
+      reason: `Password exceeds the 72-byte BCrypt limit (${utf8Bytes}/72 UTF-8 bytes).`,
+    }
+  }
+  return { valid: true, codePoints, utf8Bytes }
+}
+
+const UNSAFE_URL_SCHEME = /^(?:javascript|data|vbscript):/i
+
+export function isSafeProfileUrl(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed) return true
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return false
+  }
+  if (UNSAFE_URL_SCHEME.test(trimmed)) return false
+  return true
+}
+
+export function isProfileOnboardingComplete(profile: MyProfile | null | undefined): boolean {
+  if (!profile) return false
+  return Boolean(profile.campus?.trim() && profile.degree?.trim() && profile.gender?.trim())
+}
+
+export function countConfiguredPreferences(prefs: Partial<PreferencesDto> | null | undefined): number {
+  if (!prefs) return 0
+  const values = [
+    prefs.sleepSchedule,
+    prefs.cleanliness,
+    prefs.noiseTolerance,
+    prefs.guests,
+    prefs.smokingOk,
+    prefs.drinkingOk,
+    prefs.introvert,
+  ]
+  return values.filter((v) => v !== null && v !== undefined).length
+}
+
+export function buildQuery(params: Record<string, string | number | undefined>): string {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined) continue
+    const str = String(value).trim()
+    if (str === '') continue
+    search.set(key, str)
+  }
+  const encoded = search.toString()
+  return encoded ? `?${encoded}` : ''
+}
+
+function defaultStatusMessage(status: number): string {
+  if (status === 401) return 'Authentication required or credentials rejected'
+  if (status === 403) return 'Request forbidden'
+  if (status === 413) return 'Uploaded file exceeds the 5 MB limit'
+  return `Request failed (${status})`
+}
+
 export class ApiError extends Error {
   readonly status: number
+  readonly serverMessage: string | undefined
+  readonly fieldErrors: Record<string, string> | undefined
 
-  constructor(status: number) {
-    super(status === 401 ? 'Authentication required or credentials rejected'
-      : status === 403 ? 'Request forbidden' : 'Request failed (' + status + ')')
+  constructor(
+    status: number,
+    serverMessage?: string,
+    fieldErrors?: Record<string, string>,
+  ) {
+    const clean = serverMessage?.trim()
+    super(clean || defaultStatusMessage(status))
     this.name = 'ApiError'
     this.status = status
+    this.serverMessage = clean || undefined
+    this.fieldErrors = fieldErrors
   }
+}
+
+async function parseErrorResponse(response: Response): Promise<ApiError> {
+  let serverMessage: string | undefined
+  let fieldErrors: Record<string, string> | undefined
+  try {
+    const text = await response.text()
+    if (text) {
+      const parsed = JSON.parse(text) as {
+        message?: unknown
+        error?: unknown
+        errors?: Record<string, unknown>
+      }
+      if (typeof parsed.message === 'string' && parsed.message.trim()) {
+        serverMessage = parsed.message.trim()
+      } else if (typeof parsed.error === 'string' && parsed.error.trim()) {
+        serverMessage = parsed.error.trim()
+      }
+      if (parsed.errors && typeof parsed.errors === 'object' && !Array.isArray(parsed.errors)) {
+        const cleanErrors: Record<string, string> = {}
+        for (const [k, v] of Object.entries(parsed.errors)) {
+          if (typeof v === 'string' && v.trim()) cleanErrors[k] = v.trim()
+        }
+        if (Object.keys(cleanErrors).length > 0) fieldErrors = cleanErrors
+      }
+    }
+  } catch {
+    // Non-JSON error bodies fall back to status-based messages.
+  }
+  return new ApiError(response.status, serverMessage, fieldErrors)
 }
 
 export function createApiClient(fetcher: typeof fetch = globalThis.fetch.bind(globalThis)) {
   async function request(path: string, options: RequestInit = {}) {
     const response = await fetcher(path, { ...options, credentials: 'same-origin' })
-    if (!response.ok) throw new ApiError(response.status)
+    if (!response.ok) throw await parseErrorResponse(response)
     return response
   }
 
@@ -69,17 +310,57 @@ export function createApiClient(fetcher: typeof fetch = globalThis.fetch.bind(gl
     await csrf()
   }
 
+  async function mutate<T>(path: string, method: WriteMethod, body?: object, signal?: AbortSignal): Promise<T | undefined> {
+    checkPath(path)
+    const response = await send(path, method, body, signal)
+    return response.status === 204 ? undefined : response.json()
+  }
+
   return {
     read,
-    async mutate<T>(path: string, method: WriteMethod, body?: object, signal?: AbortSignal): Promise<T | undefined> {
-      checkPath(path)
-      const response = await send(path, method, body, signal)
-      return response.status === 204 ? undefined : response.json()
-    },
+    mutate,
     currentUser: (signal?: AbortSignal) => read<CurrentUser>('/api/me', signal),
     login: (body: Login) => changeSession('/api/auth/login', body),
     signup: (body: Signup) => changeSession('/api/auth/signup', body),
     logout: () => changeSession('/logout'),
+    myProfile: (signal?: AbortSignal) => read<MyProfile>('/api/my/profile', signal),
+    updateMyProfile: (body: UpsertProfileInput, signal?: AbortSignal) =>
+      mutate<MyProfile>('/api/my/profile', 'PUT', body, signal),
+    uploadProfilePhoto: (file: File, signal?: AbortSignal) => {
+      const form = new FormData()
+      form.append('file', file)
+      return mutate<{ url: string }>('/api/profile/me/profile-photo', 'POST', form, signal)
+    },
+    uploadCoverPhoto: (file: File, signal?: AbortSignal) => {
+      const form = new FormData()
+      form.append('file', file)
+      return mutate<{ url: string }>('/api/profile/me/cover-photo', 'POST', form, signal)
+    },
+    publicProfile: (userId: number, signal?: AbortSignal) =>
+      read<PublicProfile>(`/api/profiles/${encodeURIComponent(String(userId))}`, signal),
+    myPreferences: (signal?: AbortSignal) => read<PreferencesDto>('/api/my/prefs', signal),
+    updateMyPreferences: (body: Partial<PreferencesDto>, signal?: AbortSignal) =>
+      mutate<PreferencesDto>('/api/my/prefs', 'PUT', body, signal),
+    matchFeed: (filters: MatchFeedFilters = {}, signal?: AbortSignal) => {
+      const query = buildQuery({
+        campus: filters.campus,
+        degree: filters.degree,
+        year: filters.year,
+        genderPref: filters.genderPref,
+        keyword: filters.keyword,
+        page: filters.page ?? 0,
+        size: filters.size ?? 10,
+      })
+      return read<MatchFeedResponse>(`/api/matches/feed${query}`, signal)
+    },
+    explainMatch: (userId: number, signal?: AbortSignal) =>
+      read<ExplainMatchResponse>(`/api/matches/explain/${encodeURIComponent(String(userId))}`, signal),
+    incomingRequests: (signal?: AbortSignal) => read<MatchRequestDto[]>('/api/requests/incoming', signal),
+    outgoingRequests: (signal?: AbortSignal) => read<MatchRequestDto[]>('/api/requests/outgoing', signal),
+    sendMatchRequest: (toUserId: number, signal?: AbortSignal) =>
+      mutate<MatchRequestDto>(`/api/requests/${encodeURIComponent(String(toUserId))}`, 'POST', undefined, signal),
+    friends: (signal?: AbortSignal) => read<FriendDto[]>('/api/friends', signal),
+    chatRooms: (signal?: AbortSignal) => read<ChatRoomCard[]>('/api/chat/rooms', signal),
   }
 }
 
