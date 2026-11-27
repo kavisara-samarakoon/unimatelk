@@ -128,4 +128,8 @@ public class MatchRequestService {
         return reqRepo.existsByFromUserAndToUserAndStatus(a, b, "ACCEPTED")
                 || reqRepo.existsByFromUserAndToUserAndStatus(b, a, "ACCEPTED");
     }
+
+    public boolean isBlocked(AppUser a, AppUser b) {
+        return blockRepo.existsEitherDirection(a, b);
+    }
 }

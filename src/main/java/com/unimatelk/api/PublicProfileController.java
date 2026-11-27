@@ -42,9 +42,16 @@ public class PublicProfileController {
                 .orElseThrow(() -> new IllegalArgumentException("Profile not found"));
 
         boolean isMe = me.getId().equals(userId);
-        boolean matched = matchRequestService.isMatched(me, p.getUser());
+        boolean isAdmin = authorization.isApprovedAdmin(auth, me);
+        if (!isMe && !isAdmin) {
+            if (!"ACTIVE".equals(p.getUser().getStatus()) || matchRequestService.isBlocked(me, p.getUser())) {
+                throw new IllegalArgumentException("Profile not found");
+            }
+        }
 
-        boolean showContact = isMe || matched || authorization.isApprovedAdmin(auth, me);
+        boolean matched = !isMe && matchRequestService.isMatched(me, p.getUser());
+
+        boolean showContact = isMe || matched || isAdmin;
 
         return new ProfileDtos.PublicProfile(
                 p.getUser().getId(),

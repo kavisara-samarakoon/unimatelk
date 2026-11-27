@@ -53,49 +53,53 @@ public class MatchingService {
         List<MatchDtos.MatchCard> all = profileRepo.findAll().stream()
                 .filter(p -> p.getUser() != null)
                 .filter(p -> !Objects.equals(p.getUser().getId(), me.getId()))
-                .filter(p -> "ACTIVE".equalsIgnoreCase(p.getUser().getStatus()))
+                .filter(p -> "ACTIVE".equals(p.getUser().getStatus()))
                 .filter(p -> !blockedIds.contains(p.getUser().getId()))
                 .filter(p -> effectiveCampus == null || effectiveCampus.isBlank() ||
-                        p.getCampus() != null && p.getCampus().equalsIgnoreCase(effectiveCampus))
+                        (p.getCampus() != null && p.getCampus().trim().equalsIgnoreCase(effectiveCampus.trim())))
                 .filter(p -> degree == null || degree.isBlank() ||
-                        p.getDegree() != null && p.getDegree().toLowerCase().contains(degree.toLowerCase()))
+                        (p.getDegree() != null && p.getDegree().toLowerCase().contains(degree.trim().toLowerCase())))
                 .filter(p -> year == null || Objects.equals(p.getYearOfStudy(), year))
                 .filter(p -> genderCompatible(myProfile, p, genderPref))
                 .filter(p -> keyword == null || keyword.isBlank() || matchesKeyword(p, keyword))
                 .map(p -> toCard(p, myProfile, myPref))
-                .sorted(Comparator.comparingInt(MatchDtos.MatchCard::matchPercent).reversed())
+                .sorted(Comparator.comparingInt(MatchDtos.MatchCard::matchPercent).reversed()
+                        .thenComparing(MatchDtos.MatchCard::userId, Comparator.nullsLast(Comparator.naturalOrder())))
                 .collect(Collectors.toList());
 
         long total = all.size();
-        int from = Math.min(page * size, all.size());
-        int to = Math.min(from + size, all.size());
+        int from = (int) Math.min((long) page * size, total);
+        int to = (int) Math.min((long) from + size, total);
         List<MatchDtos.MatchCard> items = all.subList(from, to);
 
         return new MatchDtos.FeedResponse(items, page, size, total);
     }
 
     public MatchDtos.ExplainResponse explain(AppUser me, Profile otherProfile) {
-        Profile myProfile = profileRepo.findByUser(me).orElse(null);
+        if (otherProfile == null || otherProfile.getUser() == null
+                || Objects.equals(otherProfile.getUser().getId(), me.getId())
+                || !"ACTIVE".equals(otherProfile.getUser().getStatus())
+                || blockRepo.existsEitherDirection(me, otherProfile.getUser())) {
+            throw new IllegalArgumentException("Profile not found");
+        }
         Preference myPref = prefRepo.findByUser(me).orElse(null);
         MatchResult r = computeScore(myPref, prefRepo.findByUser(otherProfile.getUser()).orElse(null));
         return new MatchDtos.ExplainResponse(otherProfile.getUser().getId(), r.percent, r.reasons);
     }
 
     private boolean matchesKeyword(Profile p, String keyword) {
-        String k = keyword.toLowerCase();
-        return (p.getDegree() != null && p.getDegree().toLowerCase().contains(k))
+        String k = keyword.trim().toLowerCase();
+        return (p.getUser().getName() != null && p.getUser().getName().toLowerCase().contains(k))
+                || (p.getDegree() != null && p.getDegree().toLowerCase().contains(k))
                 || (p.getBio() != null && p.getBio().toLowerCase().contains(k))
                 || (p.getCampus() != null && p.getCampus().toLowerCase().contains(k));
     }
 
     private boolean genderCompatible(Profile myProfile, Profile other, String overrideMyGenderPref) {
-        // If profile isn't set yet, don't filter by gender.
-        if (myProfile == null) return true;
-
-        String myGender = myProfile.getGender();
+        String myGender = myProfile != null ? myProfile.getGender() : null;
         String myGenderPref = (overrideMyGenderPref != null && !overrideMyGenderPref.isBlank())
                 ? overrideMyGenderPref
-                : myProfile.getGenderPreference();
+                : (myProfile != null ? myProfile.getGenderPreference() : null);
 
         // Rule:
         //  - other.gender must match my gender preference
