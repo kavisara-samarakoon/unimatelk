@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1540 1150" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="water" x1="0" x2="1" y1=".8" y2=".22" gradientUnits="objectBoundingBox">
+      <stop stop-color="#103a5a"/><stop offset=".43" stop-color="#3a7199"/>
+      <stop offset=".72" stop-color="#87aec9"/><stop offset="1" stop-color="#f2b7a1"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="0" x2="1" y1="1" y2="0" gradientUnits="objectBoundingBox">
+      <stop stop-color="#9fc4d9"/><stop offset=".46" stop-color="#c0adb0"/>
+      <stop offset="1" stop-color="#efb5a0"/>
+    </linearGradient>
+    <linearGradient id="shadow" x1="0" x2="1" y1="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#46546d"/><stop offset=".56" stop-color="#8aa7bc"/>
+      <stop offset="1" stop-color="#8f9cad"/>
+    </linearGradient>
+    <filter id="wash" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="45"/>
+    </filter>
+    <filter id="edge" x="-65%" y="-65%" width="230%" height="230%">
+      <feGaussianBlur stdDeviation="15"/>
+    </filter>
+  </defs>
+  <path fill="url(#water)" d="M0 0h1540v1150H0z"/>
+  <g filter="url(#wash)">
+    <path fill="#426887" d="M-150-55 375-110c-173 176-91 368 73 519L-100 717Z"/>
+    <path fill="#a9cce4" opacity=".77" d="M286-75h428l324 662c-170-42-228-119-336-257C619 219 477 163 337 144Z"/>
+    <path fill="url(#shadow)" opacity=".55" d="M530-120h246c-102 86 57 267 163 466 101 192 33 238-81 362L815 512C772 282 711 151 530-120Z"/>
+    <path fill="#a0bdce" opacity=".82" d="M674-30c192-99 267 34 371 169 69 90 154 151 316 200l-166 320c-87-151-120-259-244-401C868 161 780 116 674-30Z"/>
+    <path fill="url(#ribbon)" d="M943-65c120 156 309 270 174 512-159 284-155 587-88 806l417 19 171-1091-66-303Z"/>
+    <path fill="#a4bfd0" opacity=".9" d="M1225 1040c-86-104-9-268 87-448 93-172 115-241 308-386l97 272c-116 116-149 194-203 282-62 101-113 217-289 280Z"/>
+    <path fill="#77899f" opacity=".68" d="M1502 276c83-81 112-120 154-205l-15 475c-134 90-150 260-284 294 1-177 112-287 145-564Z"/>
+    <path fill="#ecd9c8" opacity=".9" d="M1543 716c-74 51-139 147-215 218-115 106-208 102-314 206l584 77Z"/>
+    <path fill="#235a80" opacity=".44" d="M-48 455c231-184 421-13 529 71 88 69 230 131 276 381l-445 321H-74Z"/>
+    <path fill="#9ccbe6" opacity=".55" d="M713 617c85-63 195 40 263 121 58 69 43 188-32 287-31-173-77-205-134-239-65-38-118-87-97-169Z"/>
+  </g>
+  <path fill="#c2d2d9" filter="url(#edge)" opacity=".61" d="M-22 759c148-8 170 245 134 404l-104 75c-28-65 102-199 10-366Z"/>
+</svg>

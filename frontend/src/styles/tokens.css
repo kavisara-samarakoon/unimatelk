@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --color-cream: #f2efdf;
+  --color-peach: #f3b9a4;
+  --color-ocean: #153c60;
+  --breakpoint-coast: 47.5625rem;
+}
+
+:root {
+  color-scheme: light;
+  --ink: #f8f7f6;
+  --copy: #f2efdf;
+  --accent: #ffdfcf;
+  --brand-accent: #f3b9a4;
+  --primary: #f2efdf;
+  --primary-ink: #153c60;
+  --focus: #fff3bf;
+  --frame-line: rgb(253 248 240 / 76%);
+  --panel: #244c6b;
+  --canvas: #111;
+  --art-base: #3b6b8d;
+  --radius-action: clamp(1rem, 1.45vw, 1.4rem);
+  --gutter: clamp(1.25rem, 6.55vw, 6.4rem);
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --ease-entrance: cubic-bezier(.16, 1, .3, 1);
+  --press-duration: 120ms;
+  --interaction-duration: 200ms;
+  --surface-duration: 260ms;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #f0f5ff;
+  --copy: #e0e9f2;
+  --accent: #ffcdb7;
+  --brand-accent: #efa889;
+  --primary: #f5d5c2;
+  --primary-ink: #142d49;
+  --frame-line: rgb(195 221 235 / 50%);
+  --panel: #132b47;
+  --canvas: #080d17;
+  --art-base: #192e50;
+}
+
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 5px; }
