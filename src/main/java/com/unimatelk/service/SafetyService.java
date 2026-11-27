@@ -3,6 +3,7 @@ package com.unimatelk.service;
 import com.unimatelk.config.AppProps;
 import com.unimatelk.domain.*;
 import com.unimatelk.repo.*;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -12,6 +13,8 @@ import java.util.List;
 
 @Service
 public class SafetyService {
+    private static final int MAX_REASON_LENGTH = 500;
+    private static final int MAX_DETAILS_LENGTH = 4000;
 
     private final AppUserRepository userRepo;
     private final BlockRepository blockRepo;
@@ -34,7 +37,7 @@ public class SafetyService {
         if (blockedUserId == null) throw new IllegalArgumentException("User id is required");
         if (blocker.getId().equals(blockedUserId)) throw new IllegalArgumentException("You cannot block yourself");
 
-        var pair = lockBlockActors(blocker, blockedUserId);
+        var pair = lockActors(blocker, blockedUserId);
         AppUser blocked = pair.second().user();
         if (blockRepo.lockDirected(blocker.getId(), blockedUserId).isPresent()) {
             throw new IllegalArgumentException("Already blocked");
@@ -49,41 +52,57 @@ public class SafetyService {
 
     @Transactional
     public void unblock(AppUser blocker, Long blockedUserId) {
-        lockBlockActors(blocker, blockedUserId);
+        if (blockedUserId == null) throw new IllegalArgumentException("User id is required");
+        lockActors(blocker, blockedUserId);
         blockRepo.lockDirected(blocker.getId(), blockedUserId).ifPresent(blockRepo::delete);
     }
 
-    private UserPairLocks.Pair lockBlockActors(AppUser blocker, Long blockedUserId) {
-        long version = blocker.getCredentialVersion();
-        var pair = pairs.lock(blocker.getId(), blockedUserId);
+    private UserPairLocks.Pair lockActors(AppUser actor, Long targetUserId) {
+        long version = actor.getCredentialVersion();
+        var pair = pairs.lock(actor.getId(), targetUserId);
         if (!pair.first().authorized(version)) {
-            throw new org.springframework.security.access.AccessDeniedException("Account is not available");
+            throw new AccessDeniedException("Account is not available");
         }
         return pair;
     }
 
     public List<Block> myBlocks(AppUser me) {
-        return blockRepo.findAll().stream()
-                .filter(b -> b.getBlocker().getId().equals(me.getId()))
-                .toList();
+        return blockRepo.findByBlockerOrderByCreatedAtDescIdDesc(me);
     }
 
+    @Transactional
     public Report report(AppUser reporter, Long reportedUserId, String reason) {
+        return report(reporter, reportedUserId, reason, null);
+    }
+
+    @Transactional
+    public Report report(AppUser reporter, Long reportedUserId, String reason, String details) {
         if (reportedUserId == null) throw new IllegalArgumentException("User id is required");
         if (reporter.getId().equals(reportedUserId)) throw new IllegalArgumentException("You cannot report yourself");
         if (reason == null || reason.isBlank()) throw new IllegalArgumentException("Reason is required");
 
-        AppUser reported = userRepo.findById(reportedUserId)
-                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+        String trimmedReason = reason.trim();
+        if (trimmedReason.length() > MAX_REASON_LENGTH) {
+            throw new IllegalArgumentException("Reason must be at most " + MAX_REASON_LENGTH + " characters");
+        }
+        String trimmedDetails = details == null || details.isBlank() ? null : details.trim();
+        if (trimmedDetails != null && trimmedDetails.length() > MAX_DETAILS_LENGTH) {
+            throw new IllegalArgumentException("Details must be at most " + MAX_DETAILS_LENGTH + " characters");
+        }
 
-        if (reportRepo.findByReporterAndReported(reporter, reported).isPresent()) {
+        var pair = lockActors(reporter, reportedUserId);
+        AppUser lockedReporter = pair.first().user();
+        AppUser reported = pair.second().user();
+
+        if (reportRepo.findByReporterAndReported(lockedReporter, reported).isPresent()) {
             throw new IllegalArgumentException("You already reported this user");
         }
 
         Report r = new Report();
-        r.setReporter(reporter);
+        r.setReporter(lockedReporter);
         r.setReported(reported);
-        r.setReason(reason.trim());
+        r.setReason(trimmedReason);
+        r.setDetails(trimmedDetails);
         r.setCreatedAt(Instant.now());
         Report saved = reportRepo.save(r);
 
@@ -93,7 +112,7 @@ public class SafetyService {
         Instant since = Instant.now().minus(days, ChronoUnit.DAYS);
         long count = reportRepo.countReportsSince(reported, since);
 
-        if (count >= threshold && "ACTIVE".equalsIgnoreCase(reported.getStatus())) {
+        if (count >= threshold && "ACTIVE".equals(reported.getStatus())) {
             reported.setStatus("TEMP_BLOCKED");
             userRepo.save(reported);
 

@@ -36,4 +36,7 @@ public interface BlockRepository extends JpaRepository<Block, Long> {
     @Query("select b.blocker.id from Block b where b.blocked = :u")
     List<Long> findBlockerIdsWhoBlocked(@Param("u") AppUser user);
 
+    @Query("select b from Block b join fetch b.blocked where b.blocker = :u order by b.createdAt desc, b.id desc")
+    List<Block> findByBlockerOrderByCreatedAtDescIdDesc(@Param("u") AppUser user);
+
 }

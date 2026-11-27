@@ -59,10 +59,12 @@ public class SafetyController {
     public Map<String, Object> report(
             Authentication auth,
             @PathVariable Long userId,
-            @RequestBody SafetyDtos.ReportRequest req
+            @RequestBody(required = false) SafetyDtos.ReportRequest req
     ) {
         AppUser me = current.requireUser(auth);
-        Report r = safety.report(me, userId, req != null ? req.reason() : null);
+        Report r = safety.report(me, userId,
+                req != null ? req.reason() : null,
+                req != null ? req.details() : null);
         return Map.of("ok", true, "reportId", r.getId());
     }
 }
