@@ -5,7 +5,7 @@ import { api, ApiError, type CurrentUser } from './api'
 export type SessionState =
   | { status: 'idle' | 'loading'; user: null; error: null }
   | { status: 'authenticated'; user: CurrentUser; error: null }
-  | { status: 'anonymous'; user: null; error: string | null }
+  | { status: 'anonymous'; user: null; error: string | null; explicitLogout?: boolean }
   | { status: 'restricted'; user: null; error: string }
 
 type SessionContextValue = SessionState & {
@@ -85,7 +85,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       await api.logout()
     } finally {
-      setState({ status: 'anonymous', user: null, error: null })
+      setState({ status: 'anonymous', user: null, error: null, explicitLogout: true })
     }
   }, [])
 
@@ -121,6 +121,9 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   }
 
   if (session.status === 'anonymous') {
+    if (session.explicitLogout) {
+      return <Navigate to="/signin" replace />
+    }
     const nextPath = `${location.pathname}${location.search}`
     const target = nextPath && nextPath !== '/' && nextPath !== '/signin'
       ? `/signin?next=${encodeURIComponent(nextPath)}`

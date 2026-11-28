@@ -9,6 +9,8 @@ import {
   isProfileOnboardingComplete,
   isSafeProfileUrl,
 } from '../src/lib/api.ts'
+import { computeReconnectDelay, mergeChatMessages } from '../src/lib/chatStomp.ts'
+import { safeAvatarUrl, safeChatAttachmentUrl } from '../src/lib/media.ts'
 
 function scenario(status = 200) {
   const seen: { path: string; options?: RequestInit }[] = []
@@ -109,4 +111,58 @@ test('profile completion, preference counting, and safe URL checks enforce backe
   assert.equal(isSafeProfileUrl('https://facebook.com/unimate'), true)
   assert.equal(isSafeProfileUrl('javascript:alert(1)'), false)
   assert.equal(isSafeProfileUrl('DATA:text/html,hi'), false)
+})
+
+test('safeChatAttachmentUrl and safeAvatarUrl enforce strict origin and media path contracts', () => {
+  const origin = 'https://chat.example.invalid'
+  assert.equal(safeChatAttachmentUrl('/uploads/chat/1/u11-123.png', origin), '/uploads/chat/1/u11-123.png')
+  assert.equal(safeChatAttachmentUrl('https://chat.example.invalid/uploads/chat/1/u11-12345678-abcd-abcd-abcd-123456789abc.webp', origin),
+    '/uploads/chat/1/u11-12345678-abcd-abcd-abcd-123456789abc.webp')
+  assert.equal(safeChatAttachmentUrl('/uploads/chat/0/u11-123.png', origin), null)
+  assert.equal(safeChatAttachmentUrl('/uploads/chat/9223372036854775808/u11-123.png', origin), null)
+  assert.equal(safeChatAttachmentUrl('/uploads/chat/1/u11-123.svg', origin), null)
+  assert.equal(safeChatAttachmentUrl('/uploads/chat/1/%7511-123.png', origin), null)
+  assert.equal(safeChatAttachmentUrl('/uploads/chat/1/u11-123.png?x=1', origin), null)
+  assert.equal(safeChatAttachmentUrl('https://elsewhere.invalid/uploads/chat/1/u11-123.png', origin), null)
+  assert.equal(safeAvatarUrl('https://lh3.googleusercontent.com/avatar.jpg', origin), 'https://lh3.googleusercontent.com/avatar.jpg')
+  assert.equal(safeAvatarUrl('http://elsewhere.invalid/avatar.jpg', origin), null)
+  assert.equal(safeAvatarUrl('/uploads/profiles/11/profile-123.jpg', origin), '/uploads/profiles/11/profile-123.jpg')
+})
+
+test('mergeChatMessages deduplicates by ID and orders chronologically', () => {
+  const m1 = { id: 2, roomId: 5, senderUserId: 11, senderName: 'A', type: 'TEXT', content: 'second', createdAt: '2026-11-28T00:00:02Z' }
+  const m2 = { id: 1, roomId: 5, senderUserId: 12, senderName: 'B', type: 'TEXT', content: 'first', createdAt: '2026-11-28T00:00:01Z' }
+  const dup = { id: 2, roomId: 5, senderUserId: 11, senderName: 'A', type: 'TEXT', content: 'second', createdAt: '2026-11-28T00:00:02Z' }
+  const merged = mergeChatMessages([m1], [m2, dup])
+  assert.deepEqual(merged.map((m) => m.id), [1, 2])
+  assert.equal(computeReconnectDelay(1), 1500)
+  assert.equal(computeReconnectDelay(3), 6000)
+})
+
+test('request, safety, and admin API client helpers encode CSRF and payloads accurately', async () => {
+  const calls: { path: string; method?: string; body?: string }[] = []
+  const client = createApiClient(async (path, options) => {
+    calls.push({
+      path: String(path),
+      method: options?.method,
+      body: typeof options?.body === 'string' ? options.body : undefined,
+    })
+    if (path === '/api/csrf') return Response.json({ headerName: 'X-XSRF-TOKEN', token: 'tok' })
+    return Response.json({ ok: true })
+  })
+  await client.acceptMatchRequest(44)
+  await client.cancelMatchRequest(45)
+  await client.reportUser(19, { reason: 'Harassment', details: 'Repeated spam' })
+  await client.adminUpdateUserStatus(19, 'TEMP_BLOCKED')
+  const writes = calls.filter((c) => c.path !== '/api/csrf')
+  assert.deepEqual(
+    writes.map((w) => [w.method, w.path]),
+    [
+      ['POST', '/api/requests/44/accept'],
+      ['DELETE', '/api/requests/45'],
+      ['POST', '/api/safety/report/19'],
+      ['PATCH', '/api/admin/users/19/status'],
+    ],
+  )
+  assert.equal(JSON.parse(writes[3]?.body ?? '{}').status, 'TEMP_BLOCKED')
 })

@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 import tailwind from '@tailwindcss/vite'
 
 const APP_ROUTE_PATTERN =
-  /^\/welcome\/(?:signin|register|onboarding|dashboard|profile|preferences|discover|people\/[1-9]\d*)\/?$/
+  /^\/welcome\/(?:signin|register|onboarding|dashboard|profile|preferences|discover|friends|requests|messages(?:\/[1-9]\d*)?|safety|admin|people\/[1-9]\d*)\/?$/
 
 function spaRouteFallback(): Plugin {
   const rewrite = (

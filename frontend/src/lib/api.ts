@@ -142,6 +142,89 @@ export type ChatRoomCard = {
   lastAt?: string | null
 }
 
+export type ChatMessageDto = {
+  id: number
+  roomId: number
+  senderUserId: number
+  senderName: string
+  type: 'TEXT' | 'IMAGE' | string
+  content?: string | null
+  attachmentUrl?: string | null
+  createdAt: string
+}
+
+export type ChatMessagePage = {
+  items: ChatMessageDto[]
+  page: number
+  size: number
+  total: number
+}
+
+export type BlockedUserCard = {
+  blockedUserId: number
+  blockedName: string
+  createdAt: string
+}
+
+export type SafetyReportInput = {
+  reason: string
+  details?: string
+}
+
+export type AdminUserRole = 'STUDENT' | 'ADMIN'
+export type AdminUserStatus = 'ACTIVE' | 'TEMP_BLOCKED' | 'BANNED'
+
+export type AdminUserItem = {
+  id: number
+  name: string
+  email: string
+  role: AdminUserRole | string
+  status: AdminUserStatus | string
+  authProvider: string
+  createdAt?: string | null
+  lastActiveAt?: string | null
+}
+
+export type AdminReportStatus = 'OPEN' | 'RESOLVED'
+
+export type AdminReportItem = {
+  id: number
+  reporterUserId?: number | null
+  reporterEmail?: string | null
+  reportedUserId?: number | null
+  reportedEmail?: string | null
+  reason: string
+  details?: string | null
+  status: AdminReportStatus | string
+  createdAt: string
+  resolvedAt?: string | null
+  resolvedByUserId?: number | null
+}
+
+export type ModerationCaseCard = {
+  id: number
+  reportedUserId: number
+  reportedEmail?: string | null
+  reportedName?: string | null
+  userStatus: string
+  caseStatus: string
+  action?: string | null
+  resolutionNote?: string | null
+  createdAt: string
+  resolvedAt?: string | null
+  resolvedBy?: string | null
+}
+
+export type AdminResolveAction = 'NO_ACTION' | 'TEMP_BLOCK' | 'BAN' | 'UNBLOCK'
+
+export type AdminPagedResponse<T> = {
+  items: T[]
+  page: number
+  size: number
+  totalItems: number
+  totalPages: number
+}
+
 const textEncoder = new TextEncoder()
 
 export function checkPasswordPolicy(password: string): {
@@ -359,8 +442,71 @@ export function createApiClient(fetcher: typeof fetch = globalThis.fetch.bind(gl
     outgoingRequests: (signal?: AbortSignal) => read<MatchRequestDto[]>('/api/requests/outgoing', signal),
     sendMatchRequest: (toUserId: number, signal?: AbortSignal) =>
       mutate<MatchRequestDto>(`/api/requests/${encodeURIComponent(String(toUserId))}`, 'POST', undefined, signal),
+    acceptMatchRequest: (requestId: number, signal?: AbortSignal) =>
+      mutate<MatchRequestDto>(`/api/requests/${encodeURIComponent(String(requestId))}/accept`, 'POST', undefined, signal),
+    rejectMatchRequest: (requestId: number, signal?: AbortSignal) =>
+      mutate<MatchRequestDto>(`/api/requests/${encodeURIComponent(String(requestId))}/reject`, 'POST', undefined, signal),
+    cancelMatchRequest: (requestId: number, signal?: AbortSignal) =>
+      mutate<MatchRequestDto>(`/api/requests/${encodeURIComponent(String(requestId))}`, 'DELETE', undefined, signal),
     friends: (signal?: AbortSignal) => read<FriendDto[]>('/api/friends', signal),
     chatRooms: (signal?: AbortSignal) => read<ChatRoomCard[]>('/api/chat/rooms', signal),
+    chatMessages: (roomId: number, page = 0, size = 30, signal?: AbortSignal) => {
+      const query = buildQuery({ page, size })
+      return read<ChatMessagePage>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/messages${query}`, signal)
+    },
+    uploadChatImage: (roomId: number, file: File, signal?: AbortSignal) => {
+      const form = new FormData()
+      form.append('file', file)
+      return mutate<ChatMessageDto>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/image`, 'POST', form, signal)
+    },
+    blockedUsers: (signal?: AbortSignal) => read<BlockedUserCard[]>('/api/safety/blocks', signal),
+    blockUser: (userId: number, signal?: AbortSignal) =>
+      mutate<BlockedUserCard>(`/api/safety/block/${encodeURIComponent(String(userId))}`, 'POST', undefined, signal),
+    unblockUser: (userId: number, signal?: AbortSignal) =>
+      mutate<{ ok: boolean }>(`/api/safety/block/${encodeURIComponent(String(userId))}`, 'DELETE', undefined, signal),
+    reportUser: (userId: number, body: SafetyReportInput, signal?: AbortSignal) =>
+      mutate<{ ok: boolean; reportId: number }>(`/api/safety/report/${encodeURIComponent(String(userId))}`, 'POST', body, signal),
+    adminUsers: (
+      filters: { query?: string; status?: string; role?: string } = {},
+      signal?: AbortSignal,
+    ) => {
+      const query = buildQuery({ query: filters.query, status: filters.status, role: filters.role })
+      return read<{ items: AdminUserItem[] }>(`/api/admin/users${query}`, signal)
+    },
+    adminUser: (userId: number, signal?: AbortSignal) =>
+      read<AdminUserItem>(`/api/admin/users/${encodeURIComponent(String(userId))}`, signal),
+    adminUpdateUserRole: (userId: number, role: AdminUserRole, signal?: AbortSignal) =>
+      mutate<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(String(userId))}/role`, 'PATCH', { role }, signal),
+    adminUpdateUserStatus: (userId: number, status: AdminUserStatus, signal?: AbortSignal) =>
+      mutate<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(String(userId))}/status`, 'PATCH', { status }, signal),
+    adminReports: (
+      filters: { status?: AdminReportStatus; query?: string; page?: number; size?: number } = {},
+      signal?: AbortSignal,
+    ) => {
+      const query = buildQuery({
+        status: filters.status ?? 'OPEN',
+        query: filters.query,
+        page: filters.page ?? 0,
+        size: filters.size ?? 20,
+      })
+      return read<AdminPagedResponse<AdminReportItem>>(`/api/admin/reports${query}`, signal)
+    },
+    adminResolveReport: (
+      reportId: number,
+      body: { action: AdminResolveAction; note?: string },
+      signal?: AbortSignal,
+    ) => mutate<{ ok: boolean }>(`/api/admin/reports/${encodeURIComponent(String(reportId))}/resolve`, 'POST', body, signal),
+    adminCases: (
+      filters: { status?: AdminReportStatus; page?: number; size?: number } = {},
+      signal?: AbortSignal,
+    ) => {
+      const query = buildQuery({
+        status: filters.status ?? 'OPEN',
+        page: filters.page ?? 0,
+        size: filters.size ?? 20,
+      })
+      return read<AdminPagedResponse<ModerationCaseCard>>(`/api/admin/cases${query}`, signal)
+    },
   }
 }
 
