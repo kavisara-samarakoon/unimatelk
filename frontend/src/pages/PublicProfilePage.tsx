@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { AppShell } from '../components/AppShell'
+import { BlockUserDialog, ReportUserDialog } from '../components/SafetyModals'
 import { Avatar, Button, SkeletonCard, StatusBanner } from '../components/ui'
 import {
   api,
@@ -16,6 +17,7 @@ type LoadedPeerState = {
   explain: ExplainMatchResponse | null
   error: string | null
   relation: string | null
+  roomId: number | null
 }
 
 export function PublicProfilePage() {
@@ -30,7 +32,11 @@ export function PublicProfilePage() {
   const [loaded, setLoaded] = useState<LoadedPeerState | null>(null)
   const [relationOverride, setRelationOverride] = useState<Record<number, string>>({})
   const [actionError, setActionError] = useState<string | null>(null)
+  const [safetyMessage, setSafetyMessage] = useState<string | null>(null)
+  const [blockedLocally, setBlockedLocally] = useState(false)
   const [sendingRequest, setSendingRequest] = useState(false)
+  const [blockOpen, setBlockOpen] = useState(false)
+  const [reportOpen, setReportOpen] = useState(false)
 
   useEffect(() => {
     if (!validId) return
@@ -43,16 +49,20 @@ export function PublicProfilePage() {
         if (controller.signal.aborted) return
         let explain: ExplainMatchResponse | null = null
         let relation: string | null = null
+        let roomId: number | null = null
 
         if (!isSelf) {
-          const [explainData, outgoing, incoming, friends] = await Promise.all([
+          const [explainData, outgoing, incoming, friends, rooms] = await Promise.all([
             api.explainMatch(numericId, controller.signal).catch(() => null),
             api.outgoingRequests(controller.signal).catch(() => []),
             api.incomingRequests(controller.signal).catch(() => []),
             api.friends(controller.signal).catch(() => []),
+            api.chatRooms(controller.signal).catch(() => []),
           ])
           if (controller.signal.aborted) return
           explain = explainData
+          const room = rooms.find((r) => r.otherUserId === numericId)
+          roomId = room ? room.roomId : null
           if (friends.some((f) => f.id === numericId)) {
             relation = 'CONNECTED'
           } else if (outgoing.some((req) => req.toUserId === numericId && req.status === 'PENDING')) {
@@ -62,7 +72,7 @@ export function PublicProfilePage() {
           }
         }
 
-        setLoaded({ id: numericId, profile: profileData, explain, error: null, relation })
+        setLoaded({ id: numericId, profile: profileData, explain, error: null, relation, roomId })
       },
       (err: unknown) => {
         if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return
@@ -76,6 +86,7 @@ export function PublicProfilePage() {
           explain: null,
           error: err instanceof Error ? err.message : 'Student profile unavailable.',
           relation: null,
+          roomId: null,
         })
       },
     )
@@ -86,6 +97,7 @@ export function PublicProfilePage() {
   const loading = validId && loaded?.id !== numericId
   const profile = loaded?.id === numericId ? loaded.profile : null
   const explain = loaded?.id === numericId ? loaded.explain : null
+  const roomId = loaded?.id === numericId ? loaded.roomId : null
   const error = !validId
     ? 'Invalid student identifier.'
     : (actionError ?? (loaded?.id === numericId ? loaded.error : null))
@@ -131,6 +143,17 @@ export function PublicProfilePage() {
         </StatusBanner>
       ) : (
         <div className="app-stack">
+          {safetyMessage && (
+            <StatusBanner kind={blockedLocally ? 'warning' : 'success'}>
+              <p>{safetyMessage}</p>
+              {blockedLocally && (
+                <div className="btn-row" style={{ marginTop: '0.35rem' }}>
+                  <Link to="/safety" className="btn btn--secondary btn--sm">Manage blocked users</Link>
+                </div>
+              )}
+            </StatusBanner>
+          )}
+
           <section className="app-card app-stack">
             <div className="profile-cover">
               {profile.coverPhotoPath && (
@@ -157,24 +180,50 @@ export function PublicProfilePage() {
               </div>
 
               <div className="btn-row">
-                {explain && <span className="badge badge--accent">{explain.matchPercent}% compatible</span>}
+                {explain && !blockedLocally && (
+                  <span className="badge badge--accent">{explain.matchPercent}% compatible</span>
+                )}
                 {isSelf ? (
                   <Link to="/profile" className="btn btn--primary btn--sm">Edit my profile</Link>
-                ) : requestStatus === 'CONNECTED' ? (
-                  <a href="/chat.html" className="btn btn--primary btn--sm">Open chat</a>
-                ) : requestStatus === 'INCOMING_PENDING' ? (
-                  <a href="/requests.html" className="btn btn--primary btn--sm">Respond to request</a>
-                ) : requestStatus === 'OUTGOING_PENDING' ? (
-                  <span className="badge badge--ok">Request pending</span>
+                ) : blockedLocally ? (
+                  <span className="badge badge--warm">Blocked</span>
                 ) : (
-                  <Button
-                    type="button"
-                    size="sm"
-                    loading={sendingRequest}
-                    onClick={() => void handleSendRequest()}
-                  >
-                    {sendingRequest ? 'Sending...' : 'Send roommate request'}
-                  </Button>
+                  <>
+                    {requestStatus === 'CONNECTED' ? (
+                      <Link to={roomId ? `/messages/${roomId}` : '/messages'} className="btn btn--primary btn--sm">
+                        Open chat
+                      </Link>
+                    ) : requestStatus === 'INCOMING_PENDING' ? (
+                      <Link to="/requests" className="btn btn--primary btn--sm">Respond to request</Link>
+                    ) : requestStatus === 'OUTGOING_PENDING' ? (
+                      <span className="badge badge--ok">Request pending</span>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        loading={sendingRequest}
+                        onClick={() => void handleSendRequest()}
+                      >
+                        {sendingRequest ? 'Sending...' : 'Send roommate request'}
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      kind="ghost"
+                      size="sm"
+                      onClick={() => setReportOpen(true)}
+                    >
+                      Report
+                    </Button>
+                    <Button
+                      type="button"
+                      kind="danger"
+                      size="sm"
+                      onClick={() => setBlockOpen(true)}
+                    >
+                      Block
+                    </Button>
+                  </>
                 )}
               </div>
             </div>
@@ -204,7 +253,7 @@ export function PublicProfilePage() {
             </div>
           </section>
 
-          {explain && (
+          {explain && !blockedLocally && (
             <section className="app-card app-stack-sm" aria-labelledby="compat-heading">
               <h2 id="compat-heading" className="app-h2">Compatibility breakdown</h2>
               {explain.whyMatched.length === 0 ? (
@@ -221,7 +270,7 @@ export function PublicProfilePage() {
 
           <section className="app-card app-stack-sm" aria-labelledby="contact-heading">
             <h2 id="contact-heading" className="app-h2">Contact information</h2>
-            {profile.contactVisible ? (
+            {profile.contactVisible && !blockedLocally ? (
               <div className="app-stack-sm">
                 <p className="app-muted">Phone: {profile.phone || 'Not shared'}</p>
                 {profile.facebookUrl && (
@@ -241,6 +290,28 @@ export function PublicProfilePage() {
               </p>
             )}
           </section>
+
+          {!isSelf && (
+            <>
+              <BlockUserDialog
+                open={blockOpen}
+                userId={profile.userId}
+                userName={profile.name}
+                onClose={() => setBlockOpen(false)}
+                onBlocked={() => {
+                  setBlockedLocally(true)
+                  setSafetyMessage(`Blocked ${profile.name}. Discovery, requests, and messaging with this user are now suppressed.`)
+                }}
+              />
+              <ReportUserDialog
+                open={reportOpen}
+                userId={profile.userId}
+                userName={profile.name}
+                onClose={() => setReportOpen(false)}
+                onReported={() => setSafetyMessage(`Report submitted for ${profile.name}. Moderators will review it shortly.`)}
+              />
+            </>
+          )}
         </div>
       )}
     </AppShell>

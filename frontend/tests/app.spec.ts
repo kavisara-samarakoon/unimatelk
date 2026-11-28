@@ -395,17 +395,18 @@ test('F04 handles 409 session conflict and 403 restricted sign-in', async ({ pag
   await expect(page).toHaveURL(/\/welcome\/dashboard$/)
 })
 
-test('F05 dashboard navigation, legacy handoffs, strict approvedAdmin gate, and mobile drawer', async ({ page }) => {
+test('F05 dashboard navigation, React route handoffs, strict approvedAdmin gate, and mobile drawer', async ({ page }) => {
   await setupMockBackend(page, { authenticated: true, approvedAdmin: false })
   await page.goto('/welcome/dashboard')
-  await expect(page.getByRole('link', { name: 'Requests', exact: true })).toHaveAttribute('href', '/requests.html')
-  await expect(page.getByRole('link', { name: 'Friends', exact: true })).toHaveAttribute('href', '/friends.html')
-  await expect(page.getByRole('link', { name: 'Chat', exact: true })).toHaveAttribute('href', '/chat.html')
+  await expect(page.getByRole('link', { name: 'Requests', exact: true })).toHaveAttribute('href', '/welcome/requests')
+  await expect(page.getByRole('link', { name: 'Friends', exact: true })).toHaveAttribute('href', '/welcome/friends')
+  await expect(page.getByRole('link', { name: 'Messages', exact: true })).toHaveAttribute('href', '/welcome/messages')
+  await expect(page.getByRole('link', { name: 'Safety', exact: true })).toHaveAttribute('href', '/welcome/safety')
   await expect(page.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0)
 
   await setupMockBackend(page, { authenticated: true, approvedAdmin: true })
   await page.reload()
-  await expect(page.getByRole('link', { name: 'Admin', exact: true })).toHaveAttribute('href', '/admin.html')
+  await expect(page.getByRole('link', { name: 'Admin', exact: true })).toHaveAttribute('href', '/welcome/admin')
 
   await page.setViewportSize({ width: 390, height: 844 })
   const menuBtn = page.getByRole('button', { name: 'Open navigation menu' })

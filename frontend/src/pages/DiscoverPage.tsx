@@ -436,9 +436,9 @@ export function DiscoverPage() {
                       </Button>
 
                       {rel === 'CONNECTED' ? (
-                        <a href="/chat.html" className="btn btn--primary btn--sm">Open chat</a>
+                        <Link to="/messages" className="btn btn--primary btn--sm">Open chat</Link>
                       ) : rel === 'INCOMING_PENDING' ? (
-                        <a href="/requests.html" className="btn btn--primary btn--sm">Respond</a>
+                        <Link to="/requests" className="btn btn--primary btn--sm">Respond</Link>
                       ) : rel === 'OUTGOING_PENDING' ? (
                         <span className="badge badge--ok">Requested</span>
                       ) : (

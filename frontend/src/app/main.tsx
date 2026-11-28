@@ -6,14 +6,19 @@ import '../styles/tokens.css'
 import '../styles/landing.css'
 import '../styles/app.css'
 import { RequireAuth, SessionProvider } from '../lib/session'
+import { AdminPage } from '../pages/AdminPage'
 import { DashboardPage } from '../pages/DashboardPage'
 import { DiscoverPage } from '../pages/DiscoverPage'
+import { FriendsPage } from '../pages/FriendsPage'
 import { LandingPage } from '../pages/LandingPage'
+import { MessagesPage } from '../pages/MessagesPage'
 import { OnboardingPage } from '../pages/OnboardingPage'
 import { PreferencesPage } from '../pages/PreferencesPage'
 import { ProfilePage } from '../pages/ProfilePage'
 import { PublicProfilePage } from '../pages/PublicProfilePage'
 import { RegisterPage } from '../pages/RegisterPage'
+import { RequestsPage } from '../pages/RequestsPage'
+import { SafetyPage } from '../pages/SafetyPage'
 import { SignInPage } from '../pages/SignInPage'
 
 function NotFoundPage() {
@@ -47,6 +52,12 @@ createRoot(document.getElementById('root')!).render(
           <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
           <Route path="/preferences" element={<RequireAuth><PreferencesPage /></RequireAuth>} />
           <Route path="/discover" element={<RequireAuth><DiscoverPage /></RequireAuth>} />
+          <Route path="/friends" element={<RequireAuth><FriendsPage /></RequireAuth>} />
+          <Route path="/requests" element={<RequireAuth><RequestsPage /></RequireAuth>} />
+          <Route path="/messages" element={<RequireAuth><MessagesPage /></RequireAuth>} />
+          <Route path="/messages/:roomId" element={<RequireAuth><MessagesPage /></RequireAuth>} />
+          <Route path="/safety" element={<RequireAuth><SafetyPage /></RequireAuth>} />
+          <Route path="/admin" element={<RequireAuth><AdminPage /></RequireAuth>} />
           <Route path="/people/:userId" element={<RequireAuth><PublicProfilePage /></RequireAuth>} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>

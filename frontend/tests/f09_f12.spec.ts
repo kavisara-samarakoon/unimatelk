@@ -1,0 +1,590 @@
+import { expect, test, type Page } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
+
+const ONE_BY_ONE_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+  'base64',
+)
+
+function stompFrame(command: string, headers: Record<string, string>, body = ''): string {
+  const lines = [command, ...Object.entries(headers).map(([k, v]) => `${k}:${v}`), '', body]
+  return `${lines.join('\n')}\u0000`
+}
+
+async function setupFullMockStack(
+  page: Page,
+  opts: {
+    approvedAdmin?: boolean
+    sessionStatus?: 200 | 401
+    rejectNextWs?: boolean
+  } = {},
+) {
+  let authed = (opts.sessionStatus ?? 200) === 200
+  const approvedAdmin = opts.approvedAdmin ?? false
+
+  const me = {
+    authenticated: true as const,
+    id: 11,
+    userId: 11,
+    name: approvedAdmin ? 'Moderator Admin' : 'Kavindu Jayawardena',
+    email: approvedAdmin ? 'admin@campus.invalid' : 'kavindu@campus.invalid',
+    picture: null,
+    role: approvedAdmin ? 'ADMIN' : 'STUDENT',
+    status: 'ACTIVE' as const,
+    approvedAdmin,
+  }
+
+  let incoming = [
+    {
+      id: 101,
+      fromUserId: 24,
+      fromName: 'Achini Jayawardena',
+      fromPicture: null,
+      toUserId: 11,
+      toName: me.name,
+      status: 'PENDING' as const,
+      createdAt: '2026-11-26T10:00:00Z',
+    },
+    {
+      id: 102,
+      fromUserId: 25,
+      fromName: 'Dinithi Perera',
+      fromPicture: null,
+      toUserId: 11,
+      toName: me.name,
+      status: 'PENDING' as const,
+      createdAt: '2026-11-26T11:00:00Z',
+    },
+  ]
+
+  let outgoing = [
+    {
+      id: 201,
+      fromUserId: 11,
+      fromName: me.name,
+      fromPicture: null,
+      toUserId: 26,
+      toName: 'Sahan Silva',
+      status: 'PENDING' as const,
+      createdAt: '2026-11-26T12:00:00Z',
+    },
+  ]
+
+  let friends = [
+    { id: 30, name: 'Nimali Fernando', email: null, picture: null, role: 'STUDENT', status: 'ACTIVE' },
+  ]
+
+  let rooms: {
+    roomId: number
+    otherUserId: number
+    otherName: string
+    otherPicture: string | null
+    lastMessage: string | null
+    lastAt: string | null
+  }[] = [
+    {
+      roomId: 501,
+      otherUserId: 30,
+      otherName: 'Nimali Fernando',
+      otherPicture: null,
+      lastMessage: 'See you at Reid Avenue',
+      lastAt: '2026-11-27T09:30:00Z',
+    },
+  ]
+
+  const messagesByRoom: Record<number, {
+    id: number
+    roomId: number
+    senderUserId: number
+    senderName: string
+    type: string
+    content?: string | null
+    attachmentUrl?: string | null
+    createdAt: string
+  }[]> = {
+    501: [
+      { id: 1, roomId: 501, senderUserId: 30, senderName: 'Nimali Fernando', type: 'TEXT', content: 'Older message one', createdAt: '2026-11-27T08:00:00Z' },
+      { id: 2, roomId: 501, senderUserId: 11, senderName: me.name, type: 'TEXT', content: 'See you at Reid Avenue', createdAt: '2026-11-27T09:30:00Z' },
+    ],
+  }
+
+  let blocks = [
+    { blockedUserId: 40, blockedName: 'Blocked Student', createdAt: '2026-11-25T10:00:00Z' },
+  ]
+
+  const reports: {
+    id: number
+    reporterUserId: number
+    reporterEmail: string
+    reportedUserId: number
+    reportedEmail: string
+    reason: string
+    details: string | null
+    status: string
+    createdAt: string
+    resolvedAt: string | null
+    resolvedByUserId: number | null
+  }[] = [
+    {
+      id: 701,
+      reporterUserId: 30,
+      reporterEmail: 'nimali@campus.invalid',
+      reportedUserId: 41,
+      reportedEmail: 'spammer@campus.invalid',
+      reason: 'Unsolicited spam messages',
+      details: 'Repeated commercial links sent after decline.',
+      status: 'OPEN',
+      createdAt: '2026-11-27T07:00:00Z',
+      resolvedAt: null,
+      resolvedByUserId: null,
+    },
+  ]
+
+  const cases: {
+    id: number
+    reportedUserId: number
+    reportedEmail: string
+    reportedName: string
+    userStatus: string
+    caseStatus: string
+    action: string | null
+    resolutionNote: string | null
+    createdAt: string
+    resolvedAt: string | null
+    resolvedBy: string | null
+  }[] = [
+    {
+      id: 801,
+      reportedUserId: 41,
+      reportedEmail: 'spammer@campus.invalid',
+      reportedName: 'Spam Account',
+      userStatus: 'ACTIVE',
+      caseStatus: 'OPEN',
+      action: null,
+      resolutionNote: null,
+      createdAt: '2026-11-27T07:05:00Z',
+      resolvedAt: null,
+      resolvedBy: null,
+    },
+  ]
+
+  const users = [
+    { id: 11, name: me.name, email: me.email, role: me.role, status: 'ACTIVE', authProvider: 'LOCAL', createdAt: '2026-11-20T00:00:00Z', lastActiveAt: '2026-11-27T12:00:00Z' },
+    { id: 41, name: 'Spam Account', email: 'spammer@campus.invalid', role: 'STUDENT', status: 'ACTIVE', authProvider: 'LOCAL', createdAt: '2026-11-22T00:00:00Z', lastActiveAt: '2026-11-27T06:00:00Z' },
+  ]
+
+  let wsConnections = 0
+  let wsClosedCleanly = 0
+  let activeWs: { close: (opts?: { code?: number; reason?: string }) => void } | null = null
+  const subscribedDestinations: string[] = []
+
+  await page.routeWebSocket(/\/ws\/websocket$/, (ws) => {
+    wsConnections += 1
+    activeWs = ws
+    if (opts.rejectNextWs) {
+      ws.close({ code: 1008, reason: 'Policy Violation' })
+      return
+    }
+    let subId = 'sub-0'
+    ws.onMessage((raw) => {
+      const text = typeof raw === 'string' ? raw : raw.toString('utf8')
+      if (text.startsWith('CONNECT') || text.startsWith('STOMP')) {
+        ws.send(stompFrame('CONNECTED', { version: '1.2', 'heart-beat': '0,0' }))
+      } else if (text.startsWith('SUBSCRIBE')) {
+        const destMatch = /destination:([^\n]+)/.exec(text)
+        const idMatch = /id:([^\n]+)/.exec(text)
+        if (idMatch?.[1]) subId = idMatch[1]
+        if (destMatch?.[1]) subscribedDestinations.push(destMatch[1])
+      } else if (text.startsWith('SEND')) {
+        const destMatch = /destination:\/app\/chat\.send\/(\d+)/.exec(text)
+        const roomId = Number(destMatch?.[1] ?? '0')
+        const bodyStart = text.indexOf('\n\n')
+        const rawBody = bodyStart >= 0 ? text.slice(bodyStart + 2).split('\u0000').join('') : '{}'
+        const parsed = JSON.parse(rawBody) as { content: string }
+        const created = {
+          id: Date.now() % 100000 + Math.floor(Math.random() * 100),
+          roomId,
+          senderUserId: me.userId,
+          senderName: me.name,
+          type: 'TEXT',
+          content: parsed.content,
+          attachmentUrl: null,
+          createdAt: new Date().toISOString(),
+        }
+        messagesByRoom[roomId] = [...(messagesByRoom[roomId] ?? []), created]
+        ws.send(
+          stompFrame(
+            'MESSAGE',
+            {
+              subscription: subId,
+              destination: `/topic/rooms/${roomId}`,
+              'message-id': `m-${created.id}`,
+              'content-type': 'application/json',
+            },
+            JSON.stringify(created),
+          ),
+        )
+      } else if (text.startsWith('DISCONNECT')) {
+        wsClosedCleanly += 1
+        ws.close()
+      }
+    })
+  })
+
+  await page.route('**/*', async (route) => {
+    const req = route.request()
+    const url = new URL(req.url())
+    const p = url.pathname
+
+    if (p === '/api/csrf') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ headerName: 'X-XSRF-TOKEN', token: 'tok' }) })
+    }
+    if (p === '/api/me') {
+      if (!authed) {
+        return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ message: 'Unauthorized' }) })
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(me) })
+    }
+    if (p === '/logout' && req.method() === 'POST') {
+      authed = false
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
+    }
+    if (p.startsWith('/api/') && !authed) {
+      return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ message: 'Unauthorized' }) })
+    }
+
+    if (p === '/api/friends') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(friends) })
+    if (p === '/api/requests/incoming') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(incoming) })
+    if (p === '/api/requests/outgoing') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(outgoing) })
+
+    if (/^\/api\/requests\/\d+\/accept$/.test(p) && req.method() === 'POST') {
+      const rid = Number(p.split('/')[3])
+      const target = incoming.find((r) => r.id === rid)
+      incoming = incoming.filter((r) => r.id !== rid)
+      if (target) {
+        friends = [...friends, { id: target.fromUserId, name: target.fromName, email: null, picture: null, role: 'STUDENT', status: 'ACTIVE' }]
+        rooms = [...rooms, { roomId: 502, otherUserId: target.fromUserId, otherName: target.fromName, otherPicture: null, lastMessage: null, lastAt: null }]
+        messagesByRoom[502] = []
+      }
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...(target ?? {}), status: 'ACCEPTED' }) })
+    }
+
+    if (/^\/api\/requests\/\d+\/reject$/.test(p) && req.method() === 'POST') {
+      const rid = Number(p.split('/')[3])
+      const target = incoming.find((r) => r.id === rid)
+      incoming = incoming.filter((r) => r.id !== rid)
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...(target ?? {}), status: 'REJECTED' }) })
+    }
+
+    if (/^\/api\/requests\/\d+$/.test(p) && req.method() === 'DELETE') {
+      const rid = Number(p.split('/')[3])
+      const target = outgoing.find((r) => r.id === rid)
+      outgoing = outgoing.filter((r) => r.id !== rid)
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...(target ?? {}), status: 'CANCELLED' }) })
+    }
+
+    if (p === '/api/chat/rooms') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rooms) })
+
+    if (/^\/api\/chat\/rooms\/\d+\/messages$/.test(p)) {
+      const roomId = Number(p.split('/')[4])
+      const pg = Number(url.searchParams.get('page') ?? '0')
+      const sz = Number(url.searchParams.get('size') ?? '30')
+      const allDesc = [...(messagesByRoom[roomId] ?? [])].reverse()
+      const start = pg * sz
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ items: allDesc.slice(start, start + sz), page: pg, size: sz, total: allDesc.length }),
+      })
+    }
+
+    if (/^\/api\/chat\/rooms\/\d+\/image$/.test(p) && req.method() === 'POST') {
+      const roomId = Number(p.split('/')[4])
+      const created = {
+        id: 999,
+        roomId,
+        senderUserId: me.userId,
+        senderName: me.name,
+        type: 'IMAGE',
+        content: null,
+        attachmentUrl: `/uploads/chat/${roomId}/u11-999.png`,
+        createdAt: new Date().toISOString(),
+      }
+      messagesByRoom[roomId] = [...(messagesByRoom[roomId] ?? []), created]
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(created) })
+    }
+
+    if (p.startsWith('/uploads/chat/')) {
+      return route.fulfill({ status: 200, contentType: 'image/png', body: ONE_BY_ONE_PNG })
+    }
+
+    if (p === '/api/safety/blocks') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(blocks) })
+    if (/^\/api\/safety\/block\/\d+$/.test(p) && req.method() === 'POST') {
+      const uid = Number(p.split('/')[4])
+      const card = { blockedUserId: uid, blockedName: 'Nimali Fernando', createdAt: new Date().toISOString() }
+      blocks = [card, ...blocks]
+      rooms = rooms.filter((r) => r.otherUserId !== uid)
+      friends = friends.filter((f) => f.id !== uid)
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(card) })
+    }
+    if (/^\/api\/safety\/block\/\d+$/.test(p) && req.method() === 'DELETE') {
+      const uid = Number(p.split('/')[4])
+      blocks = blocks.filter((b) => b.blockedUserId !== uid)
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
+    }
+    if (/^\/api\/safety\/report\/\d+$/.test(p) && req.method() === 'POST') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, reportId: 88 }) })
+    }
+
+    if (p.startsWith('/api/profiles/')) {
+      const uid = Number(p.split('/').pop())
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          userId: uid, name: 'Nimali Fernando', campus: 'University of Colombo', degree: 'CS',
+          yearOfStudy: 2, gender: 'FEMALE', genderPreference: 'ANY', contactVisible: false,
+        }),
+      })
+    }
+    if (p.startsWith('/api/matches/explain/')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ userId: 30, matchPercent: 88, whyMatched: [] }) })
+    }
+
+    if (p.startsWith('/api/admin/')) {
+      if (!approvedAdmin) {
+        return route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ message: 'Forbidden' }) })
+      }
+      if (p === '/api/admin/cases') {
+        const st = url.searchParams.get('status') ?? 'OPEN'
+        const filtered = cases.filter((c) => c.caseStatus === st)
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: filtered, page: 0, size: 15, totalItems: filtered.length, totalPages: 1 }) })
+      }
+      if (p === '/api/admin/reports') {
+        const st = url.searchParams.get('status') ?? 'OPEN'
+        const filtered = reports.filter((r) => r.status === st)
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: filtered, page: 0, size: 15, totalItems: filtered.length, totalPages: 1 }) })
+      }
+      if (/^\/api\/admin\/reports\/\d+\/resolve$/.test(p) && req.method() === 'POST') {
+        const id = Number(p.split('/')[4])
+        const body = req.postDataJSON() as { action: string; note?: string }
+        const rep = reports.find((r) => r.id === id)
+        if (rep) {
+          rep.status = 'RESOLVED'
+          rep.resolvedAt = new Date().toISOString()
+          const c = cases.find((x) => x.reportedUserId === rep.reportedUserId)
+          if (c) {
+            c.caseStatus = 'RESOLVED'
+            c.action = body.action
+            c.resolutionNote = body.note ?? null
+            if (body.action === 'TEMP_BLOCK') c.userStatus = 'TEMP_BLOCKED'
+          }
+          const u = users.find((x) => x.id === rep.reportedUserId)
+          if (u && body.action === 'TEMP_BLOCK') u.status = 'TEMP_BLOCKED'
+        }
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
+      }
+      if (p === '/api/admin/users') {
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: users }) })
+      }
+      if (/^\/api\/admin\/users\/\d+$/.test(p)) {
+        const id = Number(p.split('/').pop())
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(users.find((u) => u.id === id) ?? users[0]) })
+      }
+      if (/^\/api\/admin\/users\/\d+\/status$/.test(p) && req.method() === 'PATCH') {
+        const id = Number(p.split('/')[4])
+        const body = req.postDataJSON() as { status: string }
+        if (id === me.userId && body.status !== 'ACTIVE') {
+          return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ message: 'Cannot restrict self' }) })
+        }
+        const u = users.find((x) => x.id === id)
+        if (u) u.status = body.status
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
+      }
+      if (/^\/api\/admin\/users\/\d+\/role$/.test(p) && req.method() === 'PATCH') {
+        const id = Number(p.split('/')[4])
+        const body = req.postDataJSON() as { role: string }
+        const u = users.find((x) => x.id === id)
+        if (u) u.role = body.role
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
+      }
+    }
+
+    return route.continue()
+  })
+
+  return {
+    expireSession: () => { authed = false },
+    closeActiveWs: () => { activeWs?.close({ code: 1008, reason: 'Session expired' }) },
+    getWsStats: () => ({ wsConnections, wsClosedCleanly, subscribedDestinations }),
+  }
+}
+
+test('F09 friends list, request accept/reject/cancel, and chat shortcut without unfriend', async ({ page }) => {
+  await setupFullMockStack(page)
+  await page.goto('/welcome/requests')
+
+  await expect(page.getByRole('heading', { name: 'Achini Jayawardena' })).toBeVisible()
+  await page.getByRole('button', { name: 'Accept' }).first().click()
+  await expect(page.getByText('Accepted roommate request from Achini Jayawardena.')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Message Achini Jayawardena' })).toHaveAttribute('href', '/welcome/messages/502')
+
+  await page.getByRole('button', { name: 'Reject' }).first().click()
+  await expect(page.getByText('Declined roommate request from Dinithi Perera.')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Cancel request' }).first().click()
+  await expect(page.getByText('Cancelled your request to Sahan Silva.')).toBeVisible()
+
+  await page.getByRole('navigation', { name: 'Application navigation' }).getByRole('link', { name: 'Friends', exact: true }).click()
+  await expect(page).toHaveURL(/\/welcome\/friends$/)
+  await expect(page.getByRole('heading', { name: 'Nimali Fernando' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Unfriend/i })).toHaveCount(0)
+})
+
+test('F10 real-time STOMP text send, deduplicated private image sharing, mobile stack, and expired session stop', async ({ page }) => {
+  const stack = await setupFullMockStack(page)
+  await page.goto('/welcome/messages')
+  await expect(page).toHaveURL(/\/welcome\/messages\/501$/)
+  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  await expect(page.getByText('Older message one')).toBeVisible()
+
+  // Send STOMP message
+  await page.getByLabel('Message text').fill('Hello via STOMP')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('log', { name: 'Chat messages' }).getByText('Hello via STOMP')).toBeVisible()
+  expect(stack.getWsStats().subscribedDestinations).toEqual(['/topic/rooms/501'])
+
+  // Upload private PNG image
+  await page.locator('#chat-image-input').setInputFiles({
+    name: 'room-photo.png',
+    mimeType: 'image/png',
+    buffer: ONE_BY_ONE_PNG,
+  })
+  await expect(page.getByAltText('Selected upload preview')).toBeVisible()
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByAltText('Shared attachment from you')).toBeVisible()
+
+  // Mobile conversation list -> thread -> back
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/welcome/messages')
+  await expect(page.getByRole('heading', { name: 'Conversations (1)' })).toBeVisible()
+  await page.getByRole('link', { name: /Nimali Fernando/ }).click()
+  await expect(page).toHaveURL(/\/welcome\/messages\/501$/)
+  await expect(page.getByRole('link', { name: 'Back to conversations' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+
+  // Logout cleanly closes STOMP connection without reconnect storm
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/\/welcome\/signin$/)
+  expect(stack.getWsStats().wsClosedCleanly).toBeGreaterThanOrEqual(1)
+})
+
+test('F11 safety block/unblock/report workflows and admin moderation vs student 403 gate', async ({ page }) => {
+  // Student cannot access /admin
+  await setupFullMockStack(page, { approvedAdmin: false })
+  await page.goto('/welcome/admin')
+  await expect(page.getByRole('heading', { name: 'Administrator access required' })).toBeVisible()
+
+  // Student blocks & reports from profile, then unblocks on /safety
+  await page.goto('/welcome/people/30')
+  await page.getByRole('button', { name: 'Report', exact: true }).click()
+  await page.getByLabel('Reason').fill('Misleading listing')
+  await page.getByRole('button', { name: 'Submit report' }).click()
+  await expect(page.getByText(/Report submitted for Nimali Fernando/)).toBeVisible()
+
+  await page.getByRole('button', { name: 'Block', exact: true }).click()
+  await page.getByRole('button', { name: 'Confirm block' }).click()
+  await expect(page.getByText(/Blocked Nimali Fernando/)).toBeVisible()
+
+  await page.goto('/welcome/safety')
+  await expect(page.getByRole('heading', { name: 'Nimali Fernando' })).toBeVisible()
+  await page.getByRole('button', { name: 'Unblock' }).first().click()
+  await expect(page.getByText(/Unblocked Nimali Fernando/)).toBeVisible()
+
+  // Approved admin manages cases, resolves reports, and changes user status
+  await setupFullMockStack(page, { approvedAdmin: true })
+  await page.goto('/welcome/admin')
+  await expect(page.getByText('Spam Account')).toBeVisible()
+
+  await page.getByRole('tab', { name: /Reports/ }).click()
+  await page.getByRole('button', { name: 'Resolve', exact: true }).click()
+  await page.getByLabel('Moderation action').selectOption('TEMP_BLOCK')
+  await page.getByLabel('Resolution note (optional)').fill('Verified repeated unsolicited links')
+  await page.getByRole('button', { name: 'Confirm resolution' }).click()
+  await expect(page.getByText(/Report #701 resolved \(TEMP_BLOCK\)/)).toBeVisible()
+
+  await page.getByRole('tab', { name: 'Users' }).click()
+  await expect(page.getByLabel('Status for admin@campus.invalid')).toBeDisabled()
+  await page.getByLabel('Status for spammer@campus.invalid').selectOption('ACTIVE')
+  await expect(page.getByText('Updated spammer@campus.invalid status to ACTIVE.')).toBeVisible()
+})
+
+for (const mode of ['light', 'dark'] as const) {
+  test(`F09-F12 accessibility and 1366x600 chat reachability in ${mode} mode`, async ({ page }) => {
+    await setupFullMockStack(page, { approvedAdmin: true })
+    await page.emulateMedia({ colorScheme: mode, reducedMotion: 'reduce' })
+    await page.setViewportSize({ width: 1366, height: 600 })
+
+    for (const route of ['/welcome/friends', '/welcome/requests', '/welcome/messages/501', '/welcome/safety', '/welcome/admin']) {
+      await page.goto(route)
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+      expect(overflow).toBe(0)
+      const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()
+      expect(axe.violations, `Axe violations on ${route} (${mode})`).toEqual([])
+    }
+    await page.goto('/welcome/messages/501')
+    await expect(page.getByLabel('Message text')).toBeInViewport()
+  })
+}
+
+test('F10 handles 401 session expiry on STOMP interruption without infinite reconnects', async ({ page }) => {
+  const stack = await setupFullMockStack(page)
+  await page.goto('/welcome/messages/501')
+  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  const connectionsBefore = stack.getWsStats().wsConnections
+  stack.expireSession()
+  stack.closeActiveWs()
+  await expect(page.getByText(/Your session expired/i)).toBeVisible({ timeout: 5000 })
+  await expect(page.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', '/welcome/signin?next=%2Fmessages')
+  await page.waitForTimeout(300)
+  expect(stack.getWsStats().wsConnections).toBe(connectionsBefore)
+})
+
+const MOBILE_THREAD_VIEWPORTS = [
+  [320, 568],
+  [375, 667],
+  [390, 844],
+  [393, 852],
+  [667, 375],
+  [768, 1024],
+] as const
+
+for (const [width, height] of MOBILE_THREAD_VIEWPORTS) {
+  test(`F12-FU01 mobile conversation thread keeps full composer reachable at ${width} × ${height}`, async ({ page }) => {
+    await setupFullMockStack(page)
+    await page.setViewportSize({ width, height })
+    await page.goto('/welcome/messages/501')
+
+    await expect(page.getByRole('link', { name: 'Back to conversations' })).toBeVisible()
+    await expect(page.getByText('Live', { exact: true })).toBeVisible()
+    await expect(page.getByRole('log', { name: 'Chat messages' }).getByText('Older message one')).toBeVisible()
+
+    const composer = page.locator('.chat-composer')
+    await expect(composer).toBeVisible()
+    await expect(page.getByLabel('Message text')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
+
+    const box = await composer.boundingBox()
+    expect(box).not.toBeNull()
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(height)
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(overflow).toBe(0)
+
+    await page.getByRole('link', { name: 'Back to conversations' }).click()
+    await expect(page).toHaveURL(/\/welcome\/messages$/)
+    await expect(page.getByRole('heading', { name: 'Conversations (1)' })).toBeVisible()
+  })
+}

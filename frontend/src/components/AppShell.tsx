@@ -7,14 +7,12 @@ import { Avatar, BrandWordmark, Button } from './ui'
 const PRIMARY_NAV = [
   { to: '/dashboard', label: 'Dashboard' },
   { to: '/discover', label: 'Discover' },
+  { to: '/friends', label: 'Friends' },
+  { to: '/requests', label: 'Requests' },
+  { to: '/messages', label: 'Messages' },
   { to: '/profile', label: 'Profile' },
   { to: '/preferences', label: 'Preferences' },
-] as const
-
-const LEGACY_HANDOFFS = [
-  { href: '/requests.html', label: 'Requests' },
-  { href: '/friends.html', label: 'Friends' },
-  { href: '/chat.html', label: 'Chat' },
+  { to: '/safety', label: 'Safety' },
 ] as const
 
 export function AppShell({
@@ -22,12 +20,16 @@ export function AppShell({
   eyebrow,
   subtitle,
   actions,
+  compactHeader = false,
+  mobileThreadMode = false,
   children,
 }: {
   title: string
   eyebrow?: string
   subtitle?: string
   actions?: ReactNode
+  compactHeader?: boolean
+  mobileThreadMode?: boolean
   children: ReactNode
 }) {
   const session = useSession()
@@ -106,13 +108,8 @@ export function AppShell({
                   {item.label}
                 </NavLink>
               ))}
-              {LEGACY_HANDOFFS.map((item) => (
-                <a key={item.href} href={item.href} className="app-nav-link">
-                  {item.label}
-                </a>
-              ))}
               {user?.approvedAdmin && (
-                <a href="/admin.html" className="app-nav-link">Admin</a>
+                <NavLink to="/admin" className="app-nav-link">Admin</NavLink>
               )}
             </nav>
           </div>
@@ -189,18 +186,14 @@ export function AppShell({
                   {item.label}
                 </NavLink>
               ))}
-            </nav>
-
-            <hr className="app-drawer-divider" />
-            <p className="app-drawer-section-label">Messages &amp; Requests</p>
-            <nav className="app-drawer-nav" aria-label="Messages and legacy links">
-              {LEGACY_HANDOFFS.map((item) => (
-                <a key={item.href} href={item.href} className="app-nav-link">
-                  {item.label}
-                </a>
-              ))}
               {user?.approvedAdmin && (
-                <a href="/admin.html" className="app-nav-link">Admin</a>
+                <NavLink
+                  to="/admin"
+                  className="app-nav-link"
+                  onClick={() => closeDrawer(false)}
+                >
+                  Admin
+                </NavLink>
               )}
             </nav>
 
@@ -231,36 +224,53 @@ export function AppShell({
         </div>
       )}
 
-      <main id="main-content" className="app-main" tabIndex={-1} inert={drawerOpen}>
-        <div className="app-page-head">
-          <div>
-            {eyebrow && <p className="app-eyebrow">{eyebrow}</p>}
-            <h1 className="app-h1">{title}</h1>
-            {subtitle && <p className="app-lead">{subtitle}</p>}
+      <main
+        id="main-content"
+        className={
+          mobileThreadMode
+            ? 'app-main app-main--mobile-thread'
+            : compactHeader
+              ? 'app-main app-main--compact'
+              : 'app-main'
+        }
+        tabIndex={-1}
+        inert={drawerOpen}
+      >
+        {mobileThreadMode ? (
+          <h1 className="app-sr-only">{title}</h1>
+        ) : (
+          <div className={compactHeader ? 'app-page-head app-page-head--compact' : 'app-page-head'}>
+            <div>
+              {eyebrow && <p className="app-eyebrow">{eyebrow}</p>}
+              <h1 className="app-h1">{title}</h1>
+              {subtitle && <p className="app-lead">{subtitle}</p>}
+            </div>
+            {actions && <div className="btn-row">{actions}</div>}
           </div>
-          {actions && <div className="btn-row">{actions}</div>}
-        </div>
+        )}
         {children}
       </main>
 
-      <footer className="app-footer" inert={drawerOpen}>
-        <span>UniMateLK Student Roommate Finder</span>
-        <div className="btn-row">
-          <Link to="/" className="app-nav-link">Landing page</Link>
-          <label className="theme-select">
-            <span>Theme</span>
-            <select
-              aria-label="Color theme"
-              value={preference}
-              onChange={(event) => choose(event.target.value as ThemePreference)}
-            >
-              <option value="system">System</option>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
-          </label>
-        </div>
-      </footer>
+      {!mobileThreadMode && (
+        <footer className="app-footer" inert={drawerOpen}>
+          <span>UniMateLK Student Roommate Finder</span>
+          <div className="btn-row">
+            <Link to="/" className="app-nav-link">Landing page</Link>
+            <label className="theme-select">
+              <span>Theme</span>
+              <select
+                aria-label="Color theme"
+                value={preference}
+                onChange={(event) => choose(event.target.value as ThemePreference)}
+              >
+                <option value="system">System</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </label>
+          </div>
+        </footer>
+      )}
     </div>
   )
 }

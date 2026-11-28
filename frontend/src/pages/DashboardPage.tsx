@@ -238,23 +238,27 @@ export function DashboardPage() {
                     <span>Tune roommate preferences</span>
                     <span className="badge">{prefsCount}/7</span>
                   </Link>
-                  <a href="/requests.html" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
+                  <Link to="/requests" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
                     <span>Review roommate requests</span>
                     <span className="badge">{data.incoming.length} incoming</span>
-                  </a>
-                  <a href="/friends.html" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
+                  </Link>
+                  <Link to="/friends" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
                     <span>Friends directory</span>
-                    <span className="app-caption">Legacy view</span>
-                  </a>
-                  <a href="/chat.html" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
+                    <span className="badge">View</span>
+                  </Link>
+                  <Link to="/messages" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
                     <span>Open roommate chat</span>
                     <span className="badge">{data.rooms.length} rooms</span>
-                  </a>
+                  </Link>
+                  <Link to="/safety" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
+                    <span>Safety &amp; blocked users</span>
+                    <span className="badge">Manage</span>
+                  </Link>
                   {user?.approvedAdmin && (
-                    <a href="/admin.html" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
+                    <Link to="/admin" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
                       <span>Moderation &amp; Admin</span>
                       <span className="badge badge--warm">Admin</span>
-                    </a>
+                    </Link>
                   )}
                 </div>
               </section>
@@ -266,12 +270,14 @@ export function DashboardPage() {
                 ) : (
                   <ul className="app-stack-sm" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
                     {data.rooms.slice(0, 4).map((room) => (
-                      <li key={room.roomId} className="match-card-person">
-                        <Avatar src={room.otherPicture} name={room.otherName} size="sm" />
-                        <div style={{ minWidth: 0 }}>
-                          <div className="field-label">{room.otherName}</div>
-                          <div className="app-caption">{room.lastMessage ?? 'No messages yet'}</div>
-                        </div>
+                      <li key={room.roomId}>
+                        <Link to={`/messages/${room.roomId}`} className="match-card-person" style={{ textDecoration: 'none' }}>
+                          <Avatar src={room.otherPicture} name={room.otherName} size="sm" />
+                          <div style={{ minWidth: 0 }}>
+                            <div className="field-label">{room.otherName}</div>
+                            <div className="app-caption">{room.lastMessage ?? 'No messages yet'}</div>
+                          </div>
+                        </Link>
                       </li>
                     ))}
                   </ul>
