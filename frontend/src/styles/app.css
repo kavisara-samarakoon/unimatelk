@@ -1355,8 +1355,15 @@
 .chat-composer-input {
   min-height: 40px;
   max-height: 120px;
+  min-width: 0;
   resize: none;
   flex: 1 1 auto;
+}
+
+.chat-composer-input::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Admin Tables & Moderation Lists (F11) */
@@ -1529,6 +1536,14 @@
 
   .chat-composer {
     padding: 0.5rem 0.6rem calc(0.5rem + env(safe-area-inset-bottom));
+  }
+
+  .chat-composer-row {
+    gap: 0.35rem;
+  }
+
+  .chat-composer-input {
+    padding-inline: 0.55rem;
   }
 }
 

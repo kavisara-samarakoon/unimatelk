@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router'
 import { BrandWordmark, Button, Field, StatusBanner } from '../components/ui'
 import { api, ApiError, checkPasswordPolicy } from '../lib/api'
-import { useSession } from '../lib/session'
+import { LogoutFeedback, useSession } from '../lib/session'
 import { useTheme, type ThemePreference } from '../lib/theme'
 
 export function RegisterPage() {
@@ -24,7 +24,7 @@ export function RegisterPage() {
     document.title = 'Create account — UniMateLK'
   }, [])
 
-  if (session.status === 'authenticated' && !completingSignup) {
+  if (session.status === 'authenticated' && !session.logoutError && !completingSignup) {
     return <Navigate to="/dashboard" replace />
   }
 
@@ -64,19 +64,18 @@ export function RegisterPage() {
     setConflictSession(false)
 
     try {
-      await api.signup({ name: cleanName, email: cleanEmail, password })
       setCompletingSignup(true)
-      await session.refresh()
-      navigate('/onboarding', { replace: true })
+      const user = await session.authenticate(() => api.signup({ name: cleanName, email: cleanEmail, password }))
+      if (user) navigate('/onboarding', { replace: true })
+      else setCompletingSignup(false)
     } catch (error) {
+      setCompletingSignup(false)
       if (error instanceof ApiError) {
         if (error.fieldErrors) setFieldErrors(error.fieldErrors)
         if (error.status === 409) {
           const msg = error.serverMessage ?? 'Email already registered or another session is active.'
           setErrorBanner(msg)
-          if (msg.toLowerCase().includes('session')) {
-            setConflictSession(true)
-          }
+          setConflictSession(await session.hasExistingSession())
         } else {
           setErrorBanner(error.message)
         }
@@ -88,16 +87,6 @@ export function RegisterPage() {
     }
   }
 
-  async function handleSignOutConflict() {
-    setSubmitting(true)
-    try {
-      await session.logout()
-      setConflictSession(false)
-      setErrorBanner(null)
-    } finally {
-      setSubmitting(false)
-    }
-  }
 
   return (
     <div className="auth-shell">
@@ -129,6 +118,8 @@ export function RegisterPage() {
             <p className="app-lead">Set up your login first, then add campus details in seconds.</p>
           </div>
 
+          <LogoutFeedback />
+
           {errorBanner && (
             <StatusBanner kind={conflictSession ? 'warning' : 'danger'}>
               <p>{errorBanner}</p>
@@ -138,7 +129,7 @@ export function RegisterPage() {
                     type="button"
                     kind="secondary"
                     size="sm"
-                    onClick={() => void handleSignOutConflict()}
+                    onClick={() => void session.logout()}
                     loading={submitting}
                   >
                     Sign out active session

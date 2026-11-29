@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, NavLink, useNavigate } from 'react-router'
-import { useSession } from '../lib/session'
+import { Link, NavLink } from 'react-router'
+import { LogoutFeedback, useSession } from '../lib/session'
 import { useTheme, type ThemePreference } from '../lib/theme'
 import { Avatar, BrandWordmark, Button } from './ui'
 
@@ -34,9 +34,7 @@ export function AppShell({
 }) {
   const session = useSession()
   const { preference, choose } = useTheme()
-  const navigate = useNavigate()
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const [signingOut, setSigningOut] = useState(false)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
 
@@ -63,17 +61,6 @@ export function AppShell({
     setDrawerOpen(false)
     if (restoreFocus) {
       menuButtonRef.current?.focus()
-    }
-  }
-
-  async function handleSignOut() {
-    if (signingOut) return
-    setSigningOut(true)
-    try {
-      await session.logout()
-      navigate('/signin', { replace: true })
-    } finally {
-      setSigningOut(false)
     }
   }
 
@@ -126,10 +113,9 @@ export function AppShell({
               kind="secondary"
               size="sm"
               className="btn--desktop-only"
-              loading={signingOut}
-              onClick={() => void handleSignOut()}
+              onClick={() => void session.logout()}
             >
-              {signingOut ? 'Signing out...' : 'Sign out'}
+              Sign out
             </Button>
           </div>
         </div>
@@ -215,10 +201,9 @@ export function AppShell({
               type="button"
               kind="secondary"
               fullWidth
-              loading={signingOut}
-              onClick={() => void handleSignOut()}
+              onClick={() => void session.logout()}
             >
-              {signingOut ? 'Signing out...' : 'Sign out'}
+              Sign out
             </Button>
           </aside>
         </div>
@@ -248,6 +233,7 @@ export function AppShell({
             {actions && <div className="btn-row">{actions}</div>}
           </div>
         )}
+        <LogoutFeedback dismissible />
         {children}
       </main>
 

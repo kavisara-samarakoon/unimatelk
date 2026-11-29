@@ -349,9 +349,28 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
   return new ApiError(response.status, serverMessage, fieldErrors)
 }
 
-export function createApiClient(fetcher: typeof fetch = globalThis.fetch.bind(globalThis)) {
-  async function request(path: string, options: RequestInit = {}) {
+type WorkspaceRequestOwner = {
+  isCurrent: () => boolean
+  expire: () => void
+}
+
+let captureSessionOwner: () => WorkspaceRequestOwner | undefined = () => undefined
+
+export function registerSessionRequestOwner(capture: typeof captureSessionOwner) {
+  captureSessionOwner = capture
+  return () => {
+    if (captureSessionOwner === capture) captureSessionOwner = () => undefined
+  }
+}
+
+export function createApiClient(
+  fetcher: typeof fetch = globalThis.fetch.bind(globalThis),
+  captureOwner: typeof captureSessionOwner = () => undefined,
+) {
+  async function request(path: string, options: RequestInit = {}, owner?: WorkspaceRequestOwner) {
     const response = await fetcher(path, { ...options, credentials: 'same-origin' })
+    if (owner && !owner.isCurrent()) throw new DOMException('Session changed', 'AbortError')
+    if (response.status === 401) owner?.expire()
     if (!response.ok) throw await parseErrorResponse(response)
     return response
   }
@@ -369,14 +388,17 @@ export function createApiClient(fetcher: typeof fetch = globalThis.fetch.bind(gl
     }
   }
 
-  async function read<T>(path: string, signal?: AbortSignal): Promise<T> {
+  async function read<T>(path: string, signal?: AbortSignal, protectedRequest = true): Promise<T> {
     checkPath(path)
-    const response = await request(path, { method: 'GET', signal, redirect: 'error' })
+    const owner = protectedRequest ? captureOwner() : undefined
+    const response = await request(path, { method: 'GET', signal, redirect: 'error' }, owner)
     return response.json()
   }
 
-  async function send(path: string, method: WriteMethod, body?: object, signal?: AbortSignal) {
+  async function send(path: string, method: WriteMethod, body?: object, signal?: AbortSignal,
+                      owner?: WorkspaceRequestOwner) {
     const { headerName, token } = await csrf(signal)
+    if (owner && !owner.isCurrent()) throw new DOMException('Session changed', 'AbortError')
     const headers = new Headers({ [headerName]: token })
     const json = body !== undefined && !(body instanceof FormData)
     if (json) headers.set('Content-Type', 'application/json')
@@ -384,7 +406,7 @@ export function createApiClient(fetcher: typeof fetch = globalThis.fetch.bind(gl
       method, headers, signal,
       redirect: path === '/logout' ? 'follow' : 'error',
       body: json ? JSON.stringify(body) : body as FormData | undefined,
-    })
+    }, owner)
   }
 
   async function changeSession(path: string, body?: Login | Signup) {
@@ -395,17 +417,21 @@ export function createApiClient(fetcher: typeof fetch = globalThis.fetch.bind(gl
 
   async function mutate<T>(path: string, method: WriteMethod, body?: object, signal?: AbortSignal): Promise<T | undefined> {
     checkPath(path)
-    const response = await send(path, method, body, signal)
+    const response = await send(path, method, body, signal, captureOwner())
     return response.status === 204 ? undefined : response.json()
   }
 
   return {
+    csrf,
     read,
     mutate,
-    currentUser: (signal?: AbortSignal) => read<CurrentUser>('/api/me', signal),
+    currentUser: (signal?: AbortSignal) => read<CurrentUser>('/api/me', signal, false),
+    verifyWorkspaceSession: (signal?: AbortSignal) => read<CurrentUser>('/api/me', signal),
     login: (body: Login) => changeSession('/api/auth/login', body),
     signup: (body: Signup) => changeSession('/api/auth/signup', body),
-    logout: () => changeSession('/logout'),
+    logout: async () => {
+      await send('/logout', 'POST')
+    },
     myProfile: (signal?: AbortSignal) => read<MyProfile>('/api/my/profile', signal),
     updateMyProfile: (body: UpsertProfileInput, signal?: AbortSignal) =>
       mutate<MyProfile>('/api/my/profile', 'PUT', body, signal),
@@ -510,4 +536,4 @@ export function createApiClient(fetcher: typeof fetch = globalThis.fetch.bind(gl
   }
 }
 
-export const api = createApiClient()
+export const api = createApiClient(undefined, () => captureSessionOwner())

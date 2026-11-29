@@ -1,3 +1,4 @@
+import { deferred } from './deferred.ts'
 import { expect, test, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 
@@ -586,4 +587,345 @@ test('F08 mobile discovery filter panel starts collapsed, expands accessibly, sy
   await page.getByRole('button', { name: 'Reset', exact: true }).click()
   await expect(page).toHaveURL(/\/welcome\/discover$/)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+})
+
+test('T04-02 & T04-03 session logout stays truthful on failure/ambiguity and rejects stale /api/me after logout', async ({ page }) => {
+  type Scenario = {
+    logoutStatus: number | 'abort'
+    postLogoutMeStatus: number | 'abort'
+    postLogoutCsrfStatus?: number
+    delayedPreLogoutMe?: boolean
+  }
+  let scenario: Scenario = { logoutStatus: 200, postLogoutMeStatus: 200 }
+  let serverAuthed = true
+  let logoutAttempts = 0
+  let releaseDelayedMe: () => void = () => {}
+  const releasePostLogoutCsrf = deferred<void>()
+  let postLogoutCsrfReads = 0
+
+  await page.route('**/*', async (route) => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname
+
+    if (path === '/api/csrf') {
+      const st = !serverAuthed && scenario.postLogoutCsrfStatus ? scenario.postLogoutCsrfStatus : 200
+      if (st === 500) {
+        postLogoutCsrfReads += 1
+        await releasePostLogoutCsrf.promise
+      }
+      return route.fulfill({
+        status: st,
+        contentType: 'application/json',
+        body: JSON.stringify(st === 200 ? { headerName: 'X-XSRF-TOKEN', token: 'tok' } : { error: 'unavailable' }),
+      })
+    }
+
+    if (path === '/logout' && req.method() === 'POST') {
+      logoutAttempts += 1
+      if (scenario.logoutStatus === 'abort') {
+        return route.abort('failed')
+      }
+      if (scenario.logoutStatus === 200) {
+        serverAuthed = false
+      } else if (scenario.postLogoutMeStatus === 401) {
+        // Simulates response lost/error after server already invalidated session.
+        serverAuthed = false
+      }
+      return route.fulfill({
+        status: scenario.logoutStatus,
+        contentType: 'application/json',
+        body: JSON.stringify(scenario.logoutStatus === 200 ? { ok: true } : { message: `Logout ${scenario.logoutStatus}` }),
+      })
+    }
+
+    if (path === '/api/me') {
+      if (scenario.delayedPreLogoutMe) {
+        scenario.delayedPreLogoutMe = false
+        await new Promise<void>((resolve) => { releaseDelayedMe = resolve })
+      }
+      const st = scenario.postLogoutMeStatus
+      if (st === 'abort') return route.abort('failed')
+      if (!serverAuthed || st === 401) {
+        return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ message: 'Unauthorized' }) })
+      }
+      if (st >= 500 || st === 403) {
+        return route.fulfill({ status: st, contentType: 'application/json', body: JSON.stringify({ message: `Err ${st}` }) })
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          authenticated: true,
+          id: 11,
+          userId: 11,
+          email: 'kavi@campus.invalid',
+          name: 'Kavi',
+          picture: null,
+          role: 'STUDENT',
+          status: 'ACTIVE',
+          approvedAdmin: false,
+        }),
+      })
+    }
+
+    if (path === '/api/my/profile') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          userId: 11, email: 'kavi@campus.invalid', name: 'Kavi',
+          campus: 'Colombo', degree: 'CS', yearOfStudy: 2, gender: 'FEMALE', genderPreference: 'ANY',
+          contactVisible: false,
+        }),
+      })
+    }
+
+    if (path === '/api/my/prefs') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({}) })
+    }
+
+    if (path === '/api/matches/feed') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], page: 0, size: 10, total: 0 }) })
+    }
+
+    if (path.startsWith('/api/')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([]) })
+    }
+
+    return route.continue()
+  })
+
+  // 1) POST /logout 500 + GET /api/me 200 -> stays authenticated on dashboard with alert & retry, no replay
+  await page.goto('/welcome/dashboard')
+  await expect(page.getByRole('heading', { name: 'Welcome back, Kavi' })).toBeVisible()
+  scenario = { logoutStatus: 500, postLogoutMeStatus: 200 }
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('session is still active')
+  await expect(page).toHaveURL(/\/welcome\/dashboard$/)
+  expect(logoutAttempts).toBe(1)
+
+  // 2) Retry sign out succeeds -> transitions to /signin
+  scenario = { logoutStatus: 200, postLogoutMeStatus: 401 }
+  await page.getByRole('button', { name: 'Retry sign out' }).click()
+  await expect(page).toHaveURL(/\/welcome\/signin$/)
+
+  // 3) Re-auth, then network abort + /api/me 200 -> stays authenticated
+  serverAuthed = true
+  scenario = { logoutStatus: 'abort', postLogoutMeStatus: 200 }
+  await page.goto('/welcome/dashboard')
+  await expect(page.getByRole('heading', { name: 'Welcome back, Kavi' })).toBeVisible()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('session is still active')
+  await expect(page).toHaveURL(/\/welcome\/dashboard$/)
+
+  // 4) POST /logout 403 + /api/me 200 -> stays authenticated with alert
+  scenario = { logoutStatus: 403, postLogoutMeStatus: 200 }
+  await page.getByRole('button', { name: 'Retry sign out' }).click()
+  await expect(page.getByRole('alert')).toContainText('session is still active')
+  await expect(page).toHaveURL(/\/welcome\/dashboard$/)
+
+  // 5) POST /logout 500 + GET /api/me 500 -> blocks workspace on Sign-out unconfirmed screen, no /signin
+  scenario = { logoutStatus: 500, postLogoutMeStatus: 500 }
+  await page.getByRole('button', { name: 'Retry sign out' }).click()
+  await expect(page.getByRole('heading', { name: 'Sign-out unconfirmed' })).toBeVisible()
+  await expect(page).not.toHaveURL(/\/signin/)
+
+  // 6) Recheck session when /api/me proves 401 -> transitions to /signin
+  scenario = { logoutStatus: 500, postLogoutMeStatus: 401 }
+  await page.getByRole('button', { name: 'Recheck session' }).click()
+  await expect(page).toHaveURL(/\/welcome\/signin$/)
+
+  // 7) POST /logout 500 + GET /api/me 401 reconciliation -> transitions cleanly to /signin
+  serverAuthed = true
+  scenario = { logoutStatus: 200, postLogoutMeStatus: 200 }
+  await page.goto('/welcome/dashboard')
+  await expect(page.getByRole('heading', { name: 'Welcome back, Kavi' })).toBeVisible()
+  scenario = { logoutStatus: 500, postLogoutMeStatus: 401 }
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await expect(page).toHaveURL(/\/welcome\/signin$/)
+
+  // 8) Confirmed logout must reach sign-in before a follow-up CSRF call could settle.
+  serverAuthed = true
+  scenario = { logoutStatus: 200, postLogoutMeStatus: 200 }
+  await page.goto('/welcome/dashboard')
+  await expect(page.getByRole('heading', { name: 'Welcome back, Kavi' })).toBeVisible()
+  scenario = { logoutStatus: 200, postLogoutMeStatus: 401, postLogoutCsrfStatus: 500 }
+  try {
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+    await expect(page).toHaveURL(/\/welcome\/signin$/)
+    expect(postLogoutCsrfReads).toBe(0)
+  } finally {
+    releasePostLogoutCsrf.resolve()
+  }
+
+  // 9) T04-03 delayed /api/me from Profile save resolving AFTER logout MUST NOT restore session
+  serverAuthed = true
+  scenario = { logoutStatus: 200, postLogoutMeStatus: 200 }
+  await page.goto('/welcome/profile')
+  await expect(page.getByRole('heading', { name: 'Your student profile' })).toBeVisible()
+  scenario = { logoutStatus: 200, postLogoutMeStatus: 200, delayedPreLogoutMe: true }
+  await page.getByRole('button', { name: 'Save profile' }).click()
+  // Wait briefly for PUT /api/my/profile to start delayed refresh /api/me, then sign out
+  await expect(page.getByText('Sign out')).toBeVisible()
+  await page.waitForTimeout(100)
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await expect(page).toHaveURL(/\/welcome\/signin$/)
+  releaseDelayedMe()
+  await page.waitForTimeout(150)
+  await expect(page).toHaveURL(/\/welcome\/signin$/)
+})
+
+test('interrupted onboarding logout stays on onboarding and can be retried', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.route('**/logout', route => route.abort(), { times: 1 })
+  await page.goto('/welcome/onboarding')
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('session is still active')
+  await expect(page).toHaveURL(/\/welcome\/onboarding$/)
+  await page.getByRole('button', { name: 'Retry sign out' }).click()
+  await expect(page).toHaveURL(/\/welcome\/signin$/)
+})
+
+test('overlapping logout actions submit one server request', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const submitted = deferred<void>()
+  const respond = deferred<void>()
+  let requests = 0
+  await page.route('**/logout', async route => {
+    requests++
+    submitted.resolve()
+    await respond.promise
+    await route.fallback()
+  })
+  try {
+    await page.goto('/welcome/dashboard')
+    await page.getByRole('button', { name: 'Sign out', exact: true }).evaluate((button: HTMLButtonElement) => {
+      button.click()
+      button.click()
+    })
+    await submitted.promise
+    await expect(page.getByText('Signing out and verifying server session state…')).toBeVisible()
+    respond.resolve()
+    await expect(page).toHaveURL(/\/welcome\/signin$/)
+    expect(requests).toBe(1)
+  } finally {
+    respond.resolve()
+  }
+})
+
+for (const outcome of ['success', 'reconcile'] as const) {
+  test(`a delayed profile write cannot take ownership during logout ${outcome}`, async ({ page }) => {
+    await setupMockBackend(page, { authenticated: true })
+    await page.goto('/welcome/profile')
+    await expect(page.getByRole('button', { name: 'Save profile' })).toBeVisible()
+
+    const writeStarted = deferred<void>()
+    const writeResponse = deferred<void>()
+    const writeDelivered = deferred<void>()
+    const logoutStarted = deferred<void>()
+    const logoutResponse = deferred<void>()
+    const reconciliationStarted = deferred<void>()
+    const reconciliationResponse = deferred<void>()
+    let meReads = 0
+
+    await page.route('**/api/my/profile', async route => {
+      if (route.request().method() !== 'PUT') return route.fallback()
+      writeStarted.resolve()
+      await writeResponse.promise
+      await route.fulfill({ json: { name: 'Late profile' } })
+      writeDelivered.resolve()
+    })
+    await page.route('**/api/me', async route => {
+      meReads++
+      reconciliationStarted.resolve()
+      await reconciliationResponse.promise
+      await route.fallback()
+    })
+    await page.route('**/logout', async route => {
+      logoutStarted.resolve()
+      await logoutResponse.promise
+      if (outcome === 'reconcile') await route.abort()
+      else await route.fallback()
+    })
+    try {
+      await page.getByRole('button', { name: 'Save profile' }).click()
+      await writeStarted.promise
+      await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+      await logoutStarted.promise
+      if (outcome === 'reconcile') {
+        logoutResponse.resolve()
+        await reconciliationStarted.promise
+      }
+      writeResponse.resolve()
+      await writeDelivered.promise
+      if (outcome === 'success') {
+        logoutResponse.resolve()
+        await expect(page).toHaveURL(/\/welcome\/signin$/)
+        expect(meReads).toBe(0)
+      } else {
+        reconciliationResponse.resolve()
+        await expect(page.getByRole('alert')).toContainText('session is still active')
+        await expect(page).toHaveURL(/\/welcome\/profile$/)
+        expect(meReads).toBe(1)
+      }
+      await expect(page.getByText(/Signing out and verifying/)).toHaveCount(0)
+    } finally {
+      writeResponse.resolve()
+      logoutResponse.resolve()
+      reconciliationResponse.resolve()
+    }
+  })
+}
+
+for (const entry of ['signin', 'register'] as const) {
+  test(`interrupted ${entry} conflict logout leaves the form in place with a retry`, async ({ page }) => {
+    await setupMockBackend(page)
+    let active = false
+    await page.route('**/api/me', route => active
+      ? route.fulfill({ json: { authenticated: true, userId: 11, id: 11, name: 'Existing account', status: 'ACTIVE' } })
+      : route.fallback())
+    await page.route('**/api/auth/' + (entry === 'signin' ? 'login' : 'signup'), route => {
+      active = true
+      return route.fulfill({ status: 409, json: { message: 'Sign out before signing in or creating another account.' } })
+    })
+    await page.route('**/logout', route => route.abort())
+    await page.goto('/welcome/' + entry)
+    await page.getByLabel(entry === 'signin' ? 'University email' : 'Email address', { exact: true }).fill('synthetic@example.invalid')
+    await page.getByLabel('Password', { exact: true }).fill('ValidPass123!')
+    if (entry === 'register') {
+      await page.getByLabel('Full name').fill('Synthetic Student')
+      await page.getByLabel('Confirm password').fill('ValidPass123!')
+    }
+    await page.getByRole('button', { name: entry === 'signin' ? 'Sign in' : 'Create account', exact: true }).click()
+    await page.getByRole('button', { name: 'Sign out active session' }).click()
+    await expect(page.getByText(/still active on the server/)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Retry sign out' })).toBeVisible()
+    await expect(page).toHaveURL(new RegExp('/welcome/' + entry + '$'))
+  })
+}
+
+test('restricted-account logout failure stays restricted with a retry', async ({ page }) => {
+  await setupMockBackend(page)
+  await page.route('**/api/me', route => route.fulfill({ status: 403, json: { message: 'Account restricted' } }))
+  await page.route('**/logout', route => route.abort())
+  await page.goto('/welcome/dashboard')
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Account restricted' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Retry sign out' })).toBeVisible()
+  await expect(page).toHaveURL(/\/welcome\/dashboard$/)
+})
+
+test('duplicate email on signup does not imply an active session', async ({ page }) => {
+  await setupMockBackend(page)
+  await page.route('**/api/auth/signup', route =>
+    route.fulfill({ status: 409, json: { message: 'Email already registered.' } }))
+  await page.goto('/welcome/register')
+  await page.getByLabel('Full name').fill('Synthetic Student')
+  await page.getByLabel('Email address').fill('synthetic@example.invalid')
+  await page.getByLabel('Password', { exact: true }).fill('ValidPass123!')
+  await page.getByLabel('Confirm password').fill('ValidPass123!')
+  await page.getByRole('button', { name: 'Create account', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('Email already registered.')
+  await expect(page.getByRole('button', { name: 'Sign out active session' })).toHaveCount(0)
+  await expect(page).toHaveURL(/\/welcome\/register$/)
 })

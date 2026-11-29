@@ -53,13 +53,17 @@ function connectionBadge(state: StompConnectionState): { label: string; kind: 'o
 }
 
 export function MessagesPage() {
-  const { roomId: rawRoomId } = useParams()
-  const navigate = useNavigate()
   const session = useSession()
   const currentUserId = session.status === 'authenticated' ? session.user.userId : 0
+  return <MessagesThread key={currentUserId} currentUserId={currentUserId} />
+}
 
-  const parsedRoomId = rawRoomId ? Number(rawRoomId) : null
-  const activeRoomId = parsedRoomId && Number.isInteger(parsedRoomId) && parsedRoomId > 0 ? parsedRoomId : null
+function MessagesThread({ currentUserId }: { currentUserId: number }) {
+  const { roomId: rawRoomId } = useParams()
+  const navigate = useNavigate()
+
+  const parsedRoomId = rawRoomId && /^[1-9]\d*$/.test(rawRoomId) ? Number(rawRoomId) : null
+  const activeRoomId = parsedRoomId && Number.isSafeInteger(parsedRoomId) && parsedRoomId > 0 ? parsedRoomId : null
 
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia(COMPACT_QUERY).matches : false,
@@ -72,6 +76,7 @@ export function MessagesPage() {
   const [threadState, setThreadState] = useState<{
     roomId: number
     messages: ChatMessageDto[]
+    loaded: boolean
     error: string | null
     nextPage: number
     total: number
@@ -96,7 +101,7 @@ export function MessagesPage() {
   const sendError = sendErrorState && sendErrorState.roomId === activeRoomId ? sendErrorState.message : null
   const unreadBelow = activeRoomId !== null && unreadBelowRoomId === activeRoomId
 
-  const historyLoading = activeRoomId !== null && threadState?.roomId !== activeRoomId
+  const historyLoading = activeRoomId !== null && !(threadState?.roomId === activeRoomId && threadState.loaded)
   const messages = threadState?.roomId === activeRoomId ? threadState.messages : []
   const historyError = threadState?.roomId === activeRoomId ? threadState.error : null
   const nextPage = threadState?.roomId === activeRoomId ? threadState.nextPage : 1
@@ -105,14 +110,23 @@ export function MessagesPage() {
   const transportRef = useRef<ChatTransportHandle | null>(null)
   const scrollBoxRef = useRef<HTMLDivElement>(null)
   const activeRoomIdRef = useRef<number | null>(activeRoomId)
+  const currentUserIdRef = useRef<number>(currentUserId)
+  const roomLoadSeqRef = useRef(0)
+  const pendingLiveByRoomRef = useRef<Map<number, { ownerUserId: number; items: ChatMessageDto[] }>>(new Map())
   const stickToBottomRef = useRef(true)
   const prevScrollSnapshotRef = useRef<{ height: number; top: number } | null>(null)
   const prevConnStateRef = useRef<StompConnectionState>('idle')
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
+    currentUserIdRef.current = currentUserId
+  }, [currentUserId])
+
+  useLayoutEffect(() => {
     activeRoomIdRef.current = activeRoomId
     stickToBottomRef.current = true
+    // A broker callback can run before the new room's history effect starts.
+    transportRef.current?.setRoom(null)
   }, [activeRoomId])
 
   useEffect(() => {
@@ -140,10 +154,12 @@ export function MessagesPage() {
 
   // Load room inbox and auto-select first room only on desktop when visiting bare /messages.
   useEffect(() => {
+    if (!currentUserId) return
+    const ownerUserId = currentUserId
     const controller = new AbortController()
     api.chatRooms(controller.signal).then(
       (list) => {
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || currentUserIdRef.current !== ownerUserId) return
         setRooms(list)
         setRoomsError(null)
         setRoomsLoading(false)
@@ -153,24 +169,24 @@ export function MessagesPage() {
       },
       (err: unknown) => {
         if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return
-        if (err instanceof ApiError && err.status === 401) {
-          navigate('/signin?next=%2Fmessages', { replace: true })
-          return
-        }
+        if (currentUserIdRef.current !== ownerUserId) return
+        if (err instanceof ApiError && err.status === 401) return
         setRoomsError(err instanceof Error ? err.message : 'Unable to load conversations.')
         setRoomsLoading(false)
       },
     )
     return () => controller.abort()
-  }, [isMobile, navigate])
+  }, [currentUserId, isMobile, navigate])
 
   // Manage STOMP connection lifecycle bound to authenticated currentUserId.
   useEffect(() => {
     if (!currentUserId) return
+    const ownerUserId = currentUserId
 
     const transport = createChatTransport({
-      userId: currentUserId,
+      userId: ownerUserId,
       onStateChange: (nextState, detail) => {
+        if (currentUserIdRef.current !== ownerUserId) return
         const previous = prevConnStateRef.current
         prevConnStateRef.current = nextState
         setConnState(nextState)
@@ -181,9 +197,13 @@ export function MessagesPage() {
           const rid = activeRoomIdRef.current
           if (rid) {
             void api.chatMessages(rid, 0, PAGE_SIZE).then((page) => {
-              if (activeRoomIdRef.current === rid) {
+              if (currentUserIdRef.current === ownerUserId && activeRoomIdRef.current === rid) {
                 setThreadState((prev) => prev && prev.roomId === rid
-                  ? { ...prev, messages: mergeChatMessages(prev.messages, page.items), total: page.total }
+                  ? {
+                      ...prev,
+                      messages: mergeChatMessages(prev.messages, page.items),
+                      total: Math.max(prev.total, page.total),
+                    }
                   : prev)
               }
             }).catch(() => undefined)
@@ -191,10 +211,24 @@ export function MessagesPage() {
         }
       },
       onMessage: (incoming) => {
+        if (currentUserIdRef.current !== ownerUserId) return
+        const pending = pendingLiveByRoomRef.current.get(incoming.roomId)
+        if (pending && pending.ownerUserId === ownerUserId) {
+          pending.items = mergeChatMessages(pending.items, [incoming])
+        }
         if (activeRoomIdRef.current === incoming.roomId) {
-          setThreadState((prev) => prev && prev.roomId === incoming.roomId
-            ? { ...prev, messages: mergeChatMessages(prev.messages, [incoming]) }
-            : prev)
+          setThreadState((prev) => {
+            const base = prev && prev.roomId === incoming.roomId ? prev.messages : []
+            const merged = mergeChatMessages(base, [incoming])
+            return {
+              roomId: incoming.roomId,
+              messages: merged,
+              loaded: prev?.roomId === incoming.roomId ? prev.loaded : false,
+              error: prev?.roomId === incoming.roomId ? prev.error : null,
+              nextPage: prev?.roomId === incoming.roomId ? prev.nextPage : 1,
+              total: prev?.roomId === incoming.roomId ? Math.max(prev.total, merged.length) : merged.length,
+            }
+          })
           if (!stickToBottomRef.current) setUnreadBelowRoomId(incoming.roomId)
         }
         setRooms((prev) => prev.map((room) => (
@@ -209,19 +243,16 @@ export function MessagesPage() {
       },
       verifySession: async () => {
         try {
-          await api.currentUser()
+          await api.verifyWorkspaceSession()
           return 200
         } catch (err) {
           if (err instanceof ApiError && err.status === 403) return 403
-          return 401
+          return err instanceof ApiError && err.status === 401 ? 401 : null
         }
       },
     })
 
     transportRef.current = transport
-    if (activeRoomIdRef.current) {
-      transport.subscribeRoom(activeRoomIdRef.current)
-    }
 
     return () => {
       transportRef.current = null
@@ -229,32 +260,55 @@ export function MessagesPage() {
     }
   }, [currentUserId])
 
-  // Load initial message page + subscribe STOMP when activeRoomId changes.
+  // Subscribe with the active route and buffer arrivals during the initial history read.
   useEffect(() => {
-    if (!activeRoomId) return
+    if (!currentUserId) return
+    if (!activeRoomId) {
+      transportRef.current?.setRoom(null)
+      return
+    }
+    const ownerUserId = currentUserId
+    const loadSeq = ++roomLoadSeqRef.current
+    const pendingMap = pendingLiveByRoomRef.current
+    pendingMap.set(activeRoomId, { ownerUserId, items: [] })
+    transportRef.current?.setRoom(activeRoomId)
 
     const controller = new AbortController()
     api.chatMessages(activeRoomId, 0, PAGE_SIZE, controller.signal).then(
       (page) => {
-        if (controller.signal.aborted) return
-        setThreadState({
-          roomId: activeRoomId,
-          messages: mergeChatMessages([], page.items),
-          error: null,
-          nextPage: 1,
-          total: page.total,
+        if (
+          controller.signal.aborted
+          || currentUserIdRef.current !== ownerUserId
+          || activeRoomIdRef.current !== activeRoomId
+          || roomLoadSeqRef.current !== loadSeq
+        ) {
+          return
+        }
+        const pending = pendingMap.get(activeRoomId)
+        const earlyFrames = pending && pending.ownerUserId === ownerUserId ? pending.items : []
+        pendingMap.delete(activeRoomId)
+        setThreadState((prev) => {
+          const prior = prev && prev.roomId === activeRoomId ? prev.messages : []
+          const merged = mergeChatMessages(mergeChatMessages(prior, earlyFrames), page.items)
+          return {
+            roomId: activeRoomId,
+            messages: merged,
+            loaded: true,
+            error: null,
+            nextPage: 1,
+            total: Math.max(page.total, merged.length),
+          }
         })
-        transportRef.current?.subscribeRoom(activeRoomId)
       },
       (err: unknown) => {
         if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return
-        if (err instanceof ApiError && err.status === 401) {
-          navigate('/signin?next=%2Fmessages', { replace: true })
-          return
-        }
+        if (currentUserIdRef.current !== ownerUserId || roomLoadSeqRef.current !== loadSeq) return
+        if (err instanceof ApiError && err.status === 401) return
+        pendingMap.delete(activeRoomId)
         setThreadState({
           roomId: activeRoomId,
           messages: [],
+          loaded: true,
           error: err instanceof Error ? err.message : 'Unable to open this conversation.',
           nextPage: 1,
           total: 0,
@@ -262,8 +316,12 @@ export function MessagesPage() {
       },
     )
 
-    return () => controller.abort()
-  }, [activeRoomId, navigate])
+    return () => {
+      controller.abort()
+      pendingMap.delete(activeRoomId)
+      transportRef.current?.setRoom(null)
+    }
+  }, [activeRoomId, currentUserId])
 
   // Scroll stabilization: restore scroll position when prepending older history,
   // otherwise keep scrolled to bottom only if reader was near bottom.
@@ -292,24 +350,36 @@ export function MessagesPage() {
 
   async function handleLoadOlder() {
     if (!activeRoomId || loadingOlder || messages.length >= totalMessages) return
+    const rid = activeRoomId
+    const ownerUserId = currentUserIdRef.current
+    const seq = roomLoadSeqRef.current
     const el = scrollBoxRef.current
     if (el) {
       prevScrollSnapshotRef.current = { height: el.scrollHeight, top: el.scrollTop }
     }
     setLoadingOlder(true)
     try {
-      const page = await api.chatMessages(activeRoomId, nextPage, PAGE_SIZE)
-      setThreadState((prev) => prev && prev.roomId === activeRoomId
+      const page = await api.chatMessages(rid, nextPage, PAGE_SIZE)
+      if (
+        currentUserIdRef.current !== ownerUserId
+        || activeRoomIdRef.current !== rid
+        || roomLoadSeqRef.current !== seq
+      ) {
+        return
+      }
+      setThreadState((prev) => prev && prev.roomId === rid
         ? {
             ...prev,
             messages: mergeChatMessages(prev.messages, page.items),
             nextPage: prev.nextPage + 1,
-            total: page.total,
+            total: Math.max(prev.total, page.total),
           }
         : prev)
     } catch (err) {
       prevScrollSnapshotRef.current = null
-      setSendErrorState({ roomId: activeRoomId, message: err instanceof Error ? err.message : 'Could not load older messages.' })
+      if (currentUserIdRef.current === ownerUserId && activeRoomIdRef.current === rid) {
+        setSendErrorState({ roomId: rid, message: err instanceof Error ? err.message : 'Could not load older messages.' })
+      }
     } finally {
       setLoadingOlder(false)
     }
@@ -352,27 +422,34 @@ export function MessagesPage() {
 
     // Send attached image if present.
     if (selectedFile) {
+      const rid = activeRoomId
+      const ownerUserId = currentUserIdRef.current
       setUploadingImage(true)
       try {
-        const dto = await api.uploadChatImage(activeRoomId, selectedFile)
+        const dto = await api.uploadChatImage(rid, selectedFile)
+        if (currentUserIdRef.current !== ownerUserId) return
         if (dto) {
           stickToBottomRef.current = true
-          setThreadState((prev) => prev && prev.roomId === activeRoomId
-            ? {
-                ...prev,
-                messages: mergeChatMessages(prev.messages, [dto]),
-                total: prev.total + 1,
-              }
-            : prev)
+          if (activeRoomIdRef.current === rid) {
+            setThreadState((prev) => prev && prev.roomId === rid
+              ? {
+                  ...prev,
+                  messages: mergeChatMessages(prev.messages, [dto]),
+                  total: prev.total + 1,
+                }
+              : prev)
+          }
           setRooms((prev) => prev.map((room) => (
-            room.roomId === activeRoomId
+            room.roomId === rid
               ? { ...room, lastMessage: '[Image]', lastAt: dto.createdAt }
               : room
           )))
         }
         clearSelectedFile()
       } catch (err) {
-        setSendErrorState({ roomId: activeRoomId, message: err instanceof Error ? err.message : 'Image upload failed.' })
+        if (currentUserIdRef.current === ownerUserId) {
+          setSendErrorState({ roomId: rid, message: err instanceof Error ? err.message : 'Image upload failed.' })
+        }
         return
       } finally {
         setUploadingImage(false)
@@ -726,7 +803,7 @@ export function MessagesPage() {
                           className="input chat-composer-input"
                           rows={1}
                           maxLength={2000}
-                          placeholder="Write a message..."
+                          placeholder="Message..."
                           disabled={connState === 'session_expired' || connState === 'forbidden'}
                           value={draft}
                           onChange={(event) => setDraft(event.target.value)}

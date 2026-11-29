@@ -1,3 +1,4 @@
+import { deferred } from './deferred.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
@@ -165,4 +166,77 @@ test('request, safety, and admin API client helpers encode CSRF and payloads acc
     ],
   )
   assert.equal(JSON.parse(writes[3]?.body ?? '{}').status, 'TEMP_BLOCKED')
+})
+
+test('confirmed logout leaves fresh CSRF acquisition to the next mutation', async () => {
+  const calls: string[] = []
+  const submittedTokens: Array<string | null> = []
+  let csrfReads = 0
+  const client = createApiClient(async (path, init) => {
+    calls.push(String(path))
+    if (path === '/api/csrf') {
+      csrfReads += 1
+      return Response.json({ headerName: 'X-XSRF-TOKEN', token: 'tok-' + csrfReads })
+    }
+    submittedTokens.push(new Headers(init?.headers).get('X-XSRF-TOKEN'))
+    return Response.json({ ok: true }, { status: 200 })
+  })
+  await client.logout()
+  assert.deepEqual(calls, ['/api/csrf', '/logout'])
+
+  await client.login({ email: 'next@example.invalid', password: 'synthetic' })
+  await client.signup({ name: 'Synthetic', email: 'other@example.invalid', password: 'synthetic' })
+  assert.deepEqual(calls.slice(2), [
+    '/api/csrf', '/api/auth/login', '/api/csrf',
+    '/api/csrf', '/api/auth/signup', '/api/csrf',
+  ])
+  assert.deepEqual(submittedTokens, ['tok-1', 'tok-2', 'tok-4'])
+})
+
+test('logout rejects a failed server response without replay', async () => {
+  const failedCalls: string[] = []
+  const clientFail = createApiClient(async (path) => {
+    failedCalls.push(String(path))
+    if (path === '/api/csrf') return Response.json({ headerName: 'X-XSRF-TOKEN', token: 'tok' })
+    return Response.json({ message: 'Logout error' }, { status: 500 })
+  })
+  await assert.rejects(
+    clientFail.logout(),
+    (err) => err instanceof ApiError && err.status === 500,
+  )
+  assert.deepEqual(failedCalls, ['/api/csrf', '/logout'])
+})
+
+test('only the owning protected request can expire the session', async () => {
+  const response = deferred<Response>()
+  let generation = 1
+  let invalidations = 0
+  const client = createApiClient(async () => response.promise, () => {
+    const owner = generation
+    return { isCurrent: () => generation === owner, expire: () => { invalidations += 1 } }
+  })
+  const old = client.chatRooms()
+  generation += 1
+  response.resolve(Response.json({}, { status: 401 }))
+  await assert.rejects(old, { name: 'AbortError' })
+  assert.equal(invalidations, 0)
+  await assert.rejects(client.currentUser(), (error) => error instanceof ApiError && error.status === 401)
+  assert.equal(invalidations, 0)
+  await assert.rejects(client.chatRooms(), (error) => error instanceof ApiError && error.status === 401)
+  assert.equal(invalidations, 1)
+})
+
+test('a pending CSRF read cannot send an older mutation with the new session', async () => {
+  const csrf = deferred<Response>()
+  const sent: string[] = []
+  let current = true
+  const client = createApiClient(async path => {
+    sent.push(String(path))
+    return csrf.promise
+  }, () => ({ isCurrent: () => current, expire: () => assert.fail('Unexpected expiry') }))
+  const update = client.updateMyProfile({ phone: '0770000000' })
+  current = false
+  csrf.resolve(Response.json({ headerName: 'X-XSRF-TOKEN', token: 'fixture' }))
+  await assert.rejects(update, { name: 'AbortError' })
+  assert.deepEqual(sent, ['/api/csrf'])
 })

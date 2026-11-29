@@ -8,7 +8,7 @@ import {
   normalizePreferences,
   SCALE_FIELDS,
 } from '../lib/preferences'
-import { useSession } from '../lib/session'
+import { LogoutFeedback, useSession } from '../lib/session'
 
 const QUICK_SCALES = SCALE_FIELDS.slice(0, 2) // Sleep schedule & cleanliness
 
@@ -134,7 +134,7 @@ export function OnboardingPage() {
         </Link>
         <div className="btn-row">
           <Link to="/dashboard" className="btn btn--ghost btn--sm">Skip to dashboard</Link>
-          <Button type="button" kind="secondary" size="sm" onClick={() => void session.logout().then(() => navigate('/signin'))}>
+          <Button type="button" kind="secondary" size="sm" onClick={() => void session.logout()}>
             Sign out
           </Button>
         </div>
@@ -150,6 +150,7 @@ export function OnboardingPage() {
             </p>
           </div>
 
+          <LogoutFeedback dismissible />
           {errorBanner && (
             <StatusBanner kind="danger">
               <p>{errorBanner}</p>

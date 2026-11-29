@@ -1,5 +1,5 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { Link } from 'react-router'
 import { AppShell } from '../components/AppShell'
 import { Avatar, Button, Field, SkeletonCard, StatusBanner } from '../components/ui'
 import { api, ApiError, isSafeProfileUrl, type MyProfile } from '../lib/api'
@@ -10,7 +10,16 @@ const ACCEPTED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 
 export function ProfilePage() {
   const session = useSession()
-  const navigate = useNavigate()
+  const currentUserId = session.status === 'authenticated' ? session.user.userId : 0
+  return <ProfileEditor key={currentUserId} currentUserId={currentUserId} />
+}
+
+function ProfileEditor({ currentUserId }: { currentUserId: number }) {
+  const session = useSession()
+  const currentUserIdRef = useRef(currentUserId)
+  useEffect(() => {
+    currentUserIdRef.current = currentUserId
+  }, [currentUserId])
 
   const [profile, setProfile] = useState<MyProfile | null>(null)
   const [name, setName] = useState('')
@@ -53,25 +62,26 @@ export function ProfilePage() {
   }
 
   useEffect(() => {
+    const ownerUserId = currentUserId
     const controller = new AbortController()
     async function load() {
       try {
         const dto = await api.myProfile(controller.signal)
-        if (!controller.signal.aborted) syncFromDto(dto)
+        if (!controller.signal.aborted && currentUserIdRef.current === ownerUserId) {
+          syncFromDto(dto)
+        }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return
-        if (err instanceof ApiError && err.status === 401) {
-          navigate('/signin', { replace: true })
-          return
-        }
+        if (currentUserIdRef.current !== ownerUserId) return
+        if (err instanceof ApiError && err.status === 401) return
         setErrorBanner(err instanceof Error ? err.message : 'Unable to load your profile.')
       } finally {
-        if (!controller.signal.aborted) setLoading(false)
+        if (!controller.signal.aborted && currentUserIdRef.current === ownerUserId) setLoading(false)
       }
     }
     void load()
     return () => controller.abort()
-  }, [navigate])
+  }, [currentUserId])
 
   async function handlePhotoUpload(
     event: ChangeEvent<HTMLInputElement>,
@@ -93,21 +103,25 @@ export function ProfilePage() {
       return
     }
 
+    const ownerUserId = currentUserIdRef.current
     const setBusy = kind === 'profile' ? setUploadingAvatar : setUploadingCover
     setBusy(true)
     try {
       const result = kind === 'profile'
         ? await api.uploadProfilePhoto(file)
         : await api.uploadCoverPhoto(file)
+      if (currentUserIdRef.current !== ownerUserId) return
       if (result?.url) {
         setProfile((prev) => prev ? {
           ...prev,
           ...(kind === 'profile' ? { profilePhotoPath: result.url } : { coverPhotoPath: result.url }),
         } : prev)
         await session.refresh()
+        if (currentUserIdRef.current !== ownerUserId) return
         setSuccessBanner(kind === 'profile' ? 'Profile photo updated.' : 'Cover photo updated.')
       }
     } catch (err) {
+      if (currentUserIdRef.current !== ownerUserId) return
       setErrorBanner(err instanceof Error ? err.message : 'Photo upload failed.')
     } finally {
       setBusy(false)
@@ -145,6 +159,7 @@ export function ProfilePage() {
       return
     }
 
+    const ownerUserId = currentUserIdRef.current
     setSaving(true)
     setErrorBanner(null)
     setSuccessBanner(null)
@@ -165,12 +180,15 @@ export function ProfilePage() {
         facebookUrl: facebookUrl.trim(),
         instagramUrl: instagramUrl.trim(),
       })
+      if (currentUserIdRef.current !== ownerUserId) return
       if (updated) {
         syncFromDto(updated)
       }
       await session.refresh()
+      if (currentUserIdRef.current !== ownerUserId) return
       setSuccessBanner('Profile saved.')
     } catch (err) {
+      if (currentUserIdRef.current !== ownerUserId) return
       if (err instanceof ApiError && err.fieldErrors) {
         setFieldErrors(err.fieldErrors)
       }

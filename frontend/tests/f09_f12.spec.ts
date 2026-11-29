@@ -1,3 +1,4 @@
+import { deferred } from './deferred.ts'
 import { expect, test, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 
@@ -17,6 +18,8 @@ async function setupFullMockStack(
     approvedAdmin?: boolean
     sessionStatus?: 200 | 401
     rejectNextWs?: boolean
+    holdMessagesFetch?: Promise<void>
+    holdConnected?: Promise<void>
   } = {},
 ) {
   let authed = (opts.sessionStatus ?? 200) === 200
@@ -175,8 +178,10 @@ async function setupFullMockStack(
 
   let wsConnections = 0
   let wsClosedCleanly = 0
-  let activeWs: { close: (opts?: { code?: number; reason?: string }) => void } | null = null
+  let activeWs: { send: (data: string | Buffer) => void; close: (opts?: { code?: number; reason?: string }) => void } | null = null
+  let activeSubId = 'sub-0'
   const subscribedDestinations: string[] = []
+  const unsubscribedIds: string[] = []
 
   await page.routeWebSocket(/\/ws\/websocket$/, (ws) => {
     wsConnections += 1
@@ -189,12 +194,20 @@ async function setupFullMockStack(
     ws.onMessage((raw) => {
       const text = typeof raw === 'string' ? raw : raw.toString('utf8')
       if (text.startsWith('CONNECT') || text.startsWith('STOMP')) {
-        ws.send(stompFrame('CONNECTED', { version: '1.2', 'heart-beat': '0,0' }))
+        void Promise.resolve(opts.holdConnected).then(() => {
+          ws.send(stompFrame('CONNECTED', { version: '1.2', 'heart-beat': '0,0' }))
+        })
       } else if (text.startsWith('SUBSCRIBE')) {
         const destMatch = /destination:([^\n]+)/.exec(text)
         const idMatch = /id:([^\n]+)/.exec(text)
-        if (idMatch?.[1]) subId = idMatch[1]
+        if (idMatch?.[1]) {
+          subId = idMatch[1]
+          activeSubId = subId
+        }
         if (destMatch?.[1]) subscribedDestinations.push(destMatch[1])
+      } else if (text.startsWith('UNSUBSCRIBE')) {
+        const id = /id:([^\n]+)/.exec(text)?.[1]
+        if (id) unsubscribedIds.push(id)
       } else if (text.startsWith('SEND')) {
         const destMatch = /destination:\/app\/chat\.send\/(\d+)/.exec(text)
         const roomId = Number(destMatch?.[1] ?? '0')
@@ -286,6 +299,9 @@ async function setupFullMockStack(
     if (p === '/api/chat/rooms') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rooms) })
 
     if (/^\/api\/chat\/rooms\/\d+\/messages$/.test(p)) {
+      if (opts.holdMessagesFetch) {
+        await opts.holdMessagesFetch
+      }
       const roomId = Number(p.split('/')[4])
       const pg = Number(url.searchParams.get('page') ?? '0')
       const sz = Number(url.searchParams.get('size') ?? '30')
@@ -416,7 +432,31 @@ async function setupFullMockStack(
   return {
     expireSession: () => { authed = false },
     closeActiveWs: () => { activeWs?.close({ code: 1008, reason: 'Session expired' }) },
-    getWsStats: () => ({ wsConnections, wsClosedCleanly, subscribedDestinations }),
+    pushServerMessage: (roomId: number, content: string, id = 8888) => {
+      const dto = {
+        id,
+        roomId,
+        senderUserId: 24,
+        senderName: 'Achini Jayawardena',
+        type: 'TEXT',
+        content,
+        attachmentUrl: null,
+        createdAt: new Date().toISOString(),
+      }
+      activeWs?.send(
+        stompFrame(
+          'MESSAGE',
+          {
+            subscription: activeSubId,
+            destination: `/topic/rooms/${roomId}`,
+            'message-id': `m-${id}`,
+            'content-type': 'application/json',
+          },
+          JSON.stringify(dto),
+        ),
+      )
+    },
+    getWsStats: () => ({ wsConnections, wsClosedCleanly, subscribedDestinations, unsubscribedIds }),
   }
 }
 
@@ -541,15 +581,26 @@ for (const mode of ['light', 'dark'] as const) {
 
 test('F10 handles 401 session expiry on STOMP interruption without infinite reconnects', async ({ page }) => {
   const stack = await setupFullMockStack(page)
+  await page.addInitScript(() => {
+    const writes: string[] = []
+    Object.assign(window, { sessionRoutes: writes })
+    const original = history.replaceState.bind(history)
+    history.replaceState = (...args) => {
+      original(...args)
+      if (location.pathname === '/welcome/signin') writes.push(location.pathname)
+    }
+  })
   await page.goto('/welcome/messages/501')
   await expect(page.getByText('Live', { exact: true })).toBeVisible()
   const connectionsBefore = stack.getWsStats().wsConnections
   stack.expireSession()
   stack.closeActiveWs()
   await expect(page.getByText(/Your session expired/i)).toBeVisible({ timeout: 5000 })
-  await expect(page.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', '/welcome/signin?next=%2Fmessages')
+  await expect(page).toHaveURL(/\/welcome\/signin\?next=%2Fmessages%2F501$/)
+  await expect(page.getByRole('log', { name: 'Chat messages' })).toHaveCount(0)
   await page.waitForTimeout(300)
   expect(stack.getWsStats().wsConnections).toBe(connectionsBefore)
+  expect(await page.evaluate(() => Reflect.get(window, 'sessionRoutes'))).toEqual(['/welcome/signin'])
 })
 
 const MOBILE_THREAD_VIEWPORTS = [
@@ -588,3 +639,98 @@ for (const [width, height] of MOBILE_THREAD_VIEWPORTS) {
     await expect(page.getByRole('heading', { name: 'Conversations (1)' })).toBeVisible()
   })
 }
+
+test('T05-01 buffers and merges STOMP frames arriving during delayed initial room history load', async ({ page }) => {
+  let releaseHistory!: () => void
+  const holdMessagesFetch = new Promise<void>((resolve) => {
+    releaseHistory = resolve
+  })
+  const stack = await setupFullMockStack(page, { holdMessagesFetch })
+
+  await page.goto('/welcome/messages/501')
+  await expect.poll(() => stack.getWsStats().subscribedDestinations).toContain('/topic/rooms/501')
+  stack.pushServerMessage(501, 'Arrived before initial HTTP resolved!', 8888)
+  releaseHistory()
+
+  const log = page.getByRole('log', { name: 'Chat messages' })
+  await expect(log.getByText('Older message one')).toBeVisible()
+  await expect(log.getByText('Arrived before initial HTTP resolved!')).toBeVisible()
+  expect(await log.getByText('Arrived before initial HTTP resolved!').count()).toBe(1)
+})
+
+for (const mode of ['light', 'dark'] as const) {
+  test(`T06-01 320x568 composer keeps concise placeholder unclipped in ${mode} mode`, async ({ page }) => {
+    await setupFullMockStack(page)
+    await page.emulateMedia({ colorScheme: mode, reducedMotion: 'reduce' })
+    await page.setViewportSize({ width: 320, height: 568 })
+    await page.goto('/welcome/messages/501')
+
+    const textarea = page.locator('#chat-message-input')
+    await expect(textarea).toBeVisible()
+    await expect(textarea).toHaveAttribute('aria-label', 'Message text')
+    await expect(textarea).toHaveAttribute('placeholder', 'Message...')
+
+    const metrics = await textarea.evaluate((el) => ({
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      overflowDoc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }))
+    expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.clientHeight)
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth)
+    expect(metrics.overflowDoc).toBe(0)
+  })
+}
+
+test('mobile inbox releases its subscription across Back, Forward, and reconnect', async ({ page }) => {
+  const stack = await setupFullMockStack(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/welcome/messages')
+  await page.getByRole('link', { name: /Nimali Fernando/ }).click()
+  await expect.poll(() => stack.getWsStats().subscribedDestinations.length).toBe(1)
+  await page.goBack()
+  await expect.poll(() => stack.getWsStats().unsubscribedIds.length).toBe(1)
+  await page.goForward()
+  await expect.poll(() => stack.getWsStats().subscribedDestinations.length).toBe(2)
+  await page.getByRole('link', { name: 'Back to conversations' }).click()
+  await expect.poll(() => stack.getWsStats().unsubscribedIds.length).toBe(2)
+  const count = stack.getWsStats().wsConnections
+  stack.closeActiveWs()
+  await expect.poll(() => stack.getWsStats().wsConnections).toBe(count + 1)
+  expect(stack.getWsStats().subscribedDestinations).toEqual(['/topic/rooms/501', '/topic/rooms/501'])
+})
+
+test('a delayed STOMP connection does not subscribe to a room already left', async ({ page }) => {
+  const connected = deferred<void>()
+  const stack = await setupFullMockStack(page, { holdConnected: connected.promise })
+  await page.addInitScript(() => {
+    const NativeWebSocket = window.WebSocket
+    window.WebSocket = class extends NativeWebSocket {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols)
+        this.addEventListener('message', event => {
+          if (typeof event.data === 'string' && event.data.startsWith('CONNECTED\n')) {
+            queueMicrotask(() => { document.documentElement.dataset.stompConnected = 'true' })
+          }
+        })
+      }
+    }
+  })
+  try {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/welcome/messages/501')
+    await page.getByRole('link', { name: 'Back to conversations' }).click()
+    await expect(page).toHaveURL(/\/welcome\/messages$/)
+    await expect(page.locator('[data-mobile-mode]')).toHaveAttribute('data-mobile-mode', 'list')
+    connected.resolve()
+    await expect(page.locator('html')).toHaveAttribute('data-stomp-connected', 'true')
+    expect(stack.getWsStats().subscribedDestinations).toEqual([])
+    await page.getByRole('link', { name: /Nimali Fernando/ }).click()
+    await expect(page.getByText('Live', { exact: true })).toBeVisible()
+    await expect.poll(() => stack.getWsStats().subscribedDestinations.length).toBe(1)
+    expect(stack.getWsStats().unsubscribedIds).toHaveLength(0)
+  } finally {
+    connected.resolve()
+  }
+})

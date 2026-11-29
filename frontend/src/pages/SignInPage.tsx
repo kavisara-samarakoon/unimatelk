@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 import { BrandWordmark, Button, Field, StatusBanner } from '../components/ui'
 import { api, ApiError } from '../lib/api'
-import { useSession } from '../lib/session'
+import { LogoutFeedback, useSession } from '../lib/session'
 import { useTheme, type ThemePreference } from '../lib/theme'
 
 function sanitizeNextPath(raw: string | null): string {
@@ -30,7 +30,7 @@ export function SignInPage() {
     document.title = 'Sign in — UniMateLK'
   }, [])
 
-  if (session.status === 'authenticated') {
+  if (session.status === 'authenticated' && !session.logoutError) {
     return <Navigate to={nextPath} replace />
   }
 
@@ -49,8 +49,7 @@ export function SignInPage() {
     setConflictSession(false)
 
     try {
-      await api.login({ email: trimmedEmail, password })
-      const user = await session.refresh()
+      const user = await session.authenticate(() => api.login({ email: trimmedEmail, password }))
       if (user) {
         navigate(nextPath, { replace: true })
       }
@@ -74,16 +73,6 @@ export function SignInPage() {
     }
   }
 
-  async function handleSignOutConflict() {
-    setSubmitting(true)
-    try {
-      await session.logout()
-      setConflictSession(false)
-      setErrorBanner(null)
-    } finally {
-      setSubmitting(false)
-    }
-  }
 
   return (
     <div className="auth-shell">
@@ -121,6 +110,11 @@ export function SignInPage() {
             </StatusBanner>
           )}
 
+          <LogoutFeedback />
+          {session.status === 'anonymous' && session.error && (
+            <StatusBanner kind="warning"><p>{session.error}</p></StatusBanner>
+          )}
+
           {errorBanner && (
             <StatusBanner kind={conflictSession ? 'warning' : 'danger'}>
               <p>{errorBanner}</p>
@@ -130,7 +124,12 @@ export function SignInPage() {
                     type="button"
                     kind="secondary"
                     size="sm"
-                    onClick={() => void handleSignOutConflict()}
+                    onClick={() => void session.logout().then((confirmed) => {
+                      if (confirmed) {
+                        setConflictSession(false)
+                        setErrorBanner(null)
+                      }
+                    })}
                     loading={submitting}
                   >
                     Sign out active session

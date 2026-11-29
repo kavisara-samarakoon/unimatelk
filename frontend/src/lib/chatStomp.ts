@@ -54,12 +54,12 @@ export type ChatTransportCallbacks = {
   userId: number
   onStateChange: (state: StompConnectionState, detail?: string) => void
   onMessage: (message: ChatMessageDto) => void
-  verifySession: () => Promise<200 | 401 | 403>
+  verifySession: () => Promise<200 | 401 | 403 | null>
   webSocketFactory?: () => WebSocket
 }
 
 export type ChatTransportHandle = {
-  subscribeRoom: (roomId: number) => void
+  setRoom: (roomId: number | null) => void
   sendText: (roomId: number, content: string) => void
   reconnect: () => void
   disconnect: () => Promise<void>
@@ -69,6 +69,8 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
   let disposed = false
   let activeRoomId: number | null = null
   let subscription: StompSubscription | null = null
+  let subscriptionGeneration = 0
+  let interruptedClient: Client | null = null
   let reconnectAttempts = 0
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let client: Client | null = null
@@ -81,6 +83,7 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
   }
 
   function clearSubscription() {
+    subscriptionGeneration++
     if (subscription) {
       try {
         subscription.unsubscribe()
@@ -92,10 +95,10 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
   }
 
   function bindSubscription(stompClient: Client, roomId: number) {
-    clearSubscription()
-    if (!Number.isInteger(roomId) || roomId <= 0 || !stompClient.connected) return
+    if (!stompClient.connected || interruptedClient === stompClient) return
+    const generation = subscriptionGeneration
     subscription = stompClient.subscribe(`/topic/rooms/${roomId}`, (frame: IMessage) => {
-      if (disposed || activeRoomId !== roomId) return
+      if (disposed || client !== stompClient || activeRoomId !== roomId || generation !== subscriptionGeneration) return
       try {
         const parsed = JSON.parse(frame.body) as ChatMessageDto
         if (parsed && typeof parsed.id === 'number' && parsed.roomId === roomId) {
@@ -128,23 +131,26 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
       onStompError: (frame) => {
         if (disposed || client !== nextClient) return
         const msg = frame.headers['message'] || 'Messaging access denied or unavailable.'
-        void handleConnectionInterruption(msg)
+        void handleConnectionInterruption(nextClient, msg)
       },
       onWebSocketClose: () => {
         if (disposed || client !== nextClient) return
-        void handleConnectionInterruption()
+        void handleConnectionInterruption(nextClient)
       },
     })
 
     client = nextClient
+    interruptedClient = null
     nextClient.activate()
   }
 
-  async function handleConnectionInterruption(reason?: string) {
-    if (disposed) return
+  async function handleConnectionInterruption(source: Client, reason?: string) {
+    if (disposed || client !== source || interruptedClient === source) return
+    interruptedClient = source
     clearSubscription()
     const authStatus = await callbacks.verifySession()
-    if (disposed) return
+    if (disposed || client !== source) return
+    void source.deactivate()
 
     if (authStatus === 401) {
       callbacks.onStateChange('session_expired', 'Your session expired. Sign in again to resume chat.')
@@ -175,18 +181,20 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
   buildAndActivateClient()
 
   return {
-    subscribeRoom(roomId: number) {
-      if (disposed) return
-      activeRoomId = roomId
-      if (client && client.connected) {
-        bindSubscription(client, roomId)
+    setRoom(roomId: number | null) {
+      if (disposed || roomId === activeRoomId) return
+      if (roomId !== null && (!Number.isSafeInteger(roomId) || roomId <= 0)) {
+        throw new Error('Select a valid conversation room.')
       }
+      clearSubscription()
+      activeRoomId = roomId
+      if (client && roomId !== null) bindSubscription(client, roomId)
     },
     sendText(roomId: number, content: string) {
-      if (disposed || !client || !client.connected) {
+      if (disposed || !client || !client.connected || interruptedClient === client) {
         throw new Error('Live connection is not ready yet.')
       }
-      if (!Number.isInteger(roomId) || roomId <= 0) {
+      if (activeRoomId !== roomId) {
         throw new Error('Select a valid conversation room.')
       }
       const trimmed = content.trim()
@@ -214,6 +222,7 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
     },
     async disconnect() {
       disposed = true
+      activeRoomId = null
       clearRetryTimer()
       clearSubscription()
       const current = client
