@@ -312,21 +312,57 @@ class PreferenceAndProfileValidationTest {
         p.setPhone("0779999999");
         p.setFacebookUrl("https://fb.example/other");
         p.setInstagramUrl("https://ig.example/other");
+        p.setContactVisible(true);
         when(profiles.findByUserId(22L)).thenReturn(Optional.of(p));
+        when(profiles.findByUserId(11L)).thenAnswer(inv -> {
+            Profile self = new Profile();
+            self.setUser(student);
+            self.setPhone("0770001111");
+            self.setContactVisible(false);
+            return Optional.of(self);
+        });
 
-        // Unmatched active user: sees profile, NOT contact info
+        // Owner always sees own contact details regardless of contactVisible opt-out
+        mvc.perform(get("/api/profiles/11").with(studentAuth()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contactVisible").value(true))
+                .andExpect(jsonPath("$.phone").value("0770001111"));
+
+        // Unmatched active user: even when target enabled contactVisible, sees profile WITHOUT contact info
         mvc.perform(get("/api/profiles/22").with(studentAuth()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.contactVisible").value(false))
                 .andExpect(jsonPath("$.phone").doesNotExist())
-                .andExpect(jsonPath("$.facebookUrl").doesNotExist());
+                .andExpect(jsonPath("$.facebookUrl").doesNotExist())
+                .andExpect(jsonPath("$.instagramUrl").doesNotExist());
 
-        // Matched active user: sees contact info
+        // Matched active user with contactVisible=false: contact info MUST remain suppressed
+        p.setContactVisible(false);
         when(matchRequests.isMatched(student, other)).thenReturn(true);
         mvc.perform(get("/api/profiles/22").with(studentAuth()))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contactVisible").value(false))
+                .andExpect(jsonPath("$.phone").doesNotExist())
+                .andExpect(jsonPath("$.facebookUrl").doesNotExist())
+                .andExpect(jsonPath("$.instagramUrl").doesNotExist());
+
+        // Matched active user with contactVisible=true: sees contact info
+        p.setContactVisible(true);
+        mvc.perform(get("/api/profiles/22").with(studentAuth()))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.contactVisible").value(true))
-                .andExpect(jsonPath("$.phone").value("0779999999"));
+                .andExpect(jsonPath("$.phone").value("0779999999"))
+                .andExpect(jsonPath("$.facebookUrl").value("https://fb.example/other"))
+                .andExpect(jsonPath("$.instagramUrl").value("https://ig.example/other"));
+
+        // Matched active user after owner toggles contactVisible back to false: hidden again immediately
+        p.setContactVisible(false);
+        mvc.perform(get("/api/profiles/22").with(studentAuth()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contactVisible").value(false))
+                .andExpect(jsonPath("$.phone").doesNotExist())
+                .andExpect(jsonPath("$.facebookUrl").doesNotExist())
+                .andExpect(jsonPath("$.instagramUrl").doesNotExist());
 
         // Blocked user (even if previously matched): hidden from student
         when(matchRequests.isBlocked(student, other)).thenReturn(true);

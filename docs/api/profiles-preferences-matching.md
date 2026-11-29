@@ -116,7 +116,7 @@ This document defines the verified backend contract for the React + TypeScript f
 - **Auth**: Authenticated `ACTIVE` user.
 - **Privacy & Visibility Rules**:
   - Returns `400 Bad Request` (`{ "message": "Profile not found" }`) if profile does not exist, or (for non-self, non-approved-admin viewers) if the target user is not `ACTIVE` or is mutually blocked.
-  - `contactVisible` (`true`/`false`) and private contact fields (`phone`, `facebookUrl`, `instagramUrl`) are returned **only** when viewing your own profile, having an `ACCEPTED` match request with the target user, or being an approved administrator.
+  - `contactVisible` (`true`/`false`) and private contact fields (`phone`, `facebookUrl`, `instagramUrl`) are returned **only** when viewing your own profile, being an approved administrator, or having an `ACCEPTED` match request with a user who has enabled `contactVisible = true` (opt-out is strictly enforced server-side).
 - **Response (`200 OK`)**: `PublicProfile` DTO (`userId`, `name`, `campus`, `degree`, `yearOfStudy`, `gender`, `genderPreference`, `moveInMonth`, `bio`, `profilePhotoPath`, `coverPhotoPath`, `contactVisible`, plus gated contact fields).
 
 #### `GET /api/users/{id}` (Lightweight summary)

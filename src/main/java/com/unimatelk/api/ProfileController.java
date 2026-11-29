@@ -45,6 +45,9 @@ public class ProfileController {
         p.setPhone(incoming.phone() == null ? null : incoming.phone().trim());
         p.setFacebookUrl(incoming.facebookUrl() == null ? null : incoming.facebookUrl().trim());
         p.setInstagramUrl(incoming.instagramUrl() == null ? null : incoming.instagramUrl().trim());
+        if (incoming.contactVisible() != null) {
+            p.setContactVisible(incoming.contactVisible());
+        }
 
         return profileService.save(p);
     }

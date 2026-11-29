@@ -52,6 +52,9 @@ public class Profile {
     @Column(name = "cover_photo_path", length = 500)
     private String coverPhotoPath;
 
+    @Column(name = "contact_visible", nullable = false)
+    private boolean contactVisible = false;
+
     public Long getId() { return id; }
 
     public AppUser getUser() { return user; }
@@ -92,4 +95,7 @@ public class Profile {
 
     public String getCoverPhotoPath() { return coverPhotoPath; }
     public void setCoverPhotoPath(String coverPhotoPath) { this.coverPhotoPath = coverPhotoPath; }
+
+    public boolean isContactVisible() { return contactVisible; }
+    public void setContactVisible(boolean contactVisible) { this.contactVisible = contactVisible; }
 }

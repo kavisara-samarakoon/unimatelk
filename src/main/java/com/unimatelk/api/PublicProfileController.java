@@ -26,11 +26,11 @@ public class PublicProfileController {
     }
 
     /**
-     * Day 8: View another user's profile.
+     * View another user's profile.
      * Contact details are only visible if:
      *  - it's your own profile, OR
      *  - you are an approved administrator, OR
-     *  - you have an ACCEPTED match request (chat unlocked)
+     *  - you have an ACCEPTED match request (chat unlocked) AND the owner enabled contactVisible
      */
     @GetMapping("/{userId}")
     public ProfileDtos.PublicProfile get(
@@ -51,7 +51,7 @@ public class PublicProfileController {
 
         boolean matched = !isMe && matchRequestService.isMatched(me, p.getUser());
 
-        boolean showContact = isMe || matched || isAdmin;
+        boolean showContact = isMe || isAdmin || (matched && p.isContactVisible());
 
         return new ProfileDtos.PublicProfile(
                 p.getUser().getId(),

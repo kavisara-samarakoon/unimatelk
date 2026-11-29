@@ -3,10 +3,12 @@ package com.unimatelk.integration;
 import com.jayway.jsonpath.JsonPath;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.Block;
+import com.unimatelk.domain.MatchRequest;
 import com.unimatelk.domain.Preference;
 import com.unimatelk.domain.Profile;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.repo.BlockRepository;
+import com.unimatelk.repo.MatchRequestRepository;
 import com.unimatelk.repo.PreferenceRepository;
 import com.unimatelk.repo.ProfileRepository;
 import com.unimatelk.service.PreferenceService;
@@ -65,6 +67,7 @@ class B02MySqlIntegrationTest {
     @Autowired ProfileRepository profiles;
     @Autowired PreferenceRepository prefs;
     @Autowired BlockRepository blocks;
+    @Autowired MatchRequestRepository matchRequests;
     @Autowired ProfileService profileService;
     @Autowired PreferenceService preferenceService;
     @Autowired PlatformTransactionManager txManager;
@@ -288,6 +291,40 @@ class B02MySqlIntegrationTest {
                 .andExpect(status().isBadRequest());
 
         // Privacy: A sees B's public profile WITHOUT private contact fields before matching
+        mvc.perform(get("/api/profiles/" + userB.getId()).session(sessionA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contactVisible").value(false))
+                .andExpect(jsonPath("$.phone").doesNotExist());
+
+        // Even with an ACCEPTED match, B's contact details stay suppressed when contactVisible=false
+        MatchRequest req = new MatchRequest();
+        req.setFromUser(userA);
+        req.setToUser(userB);
+        req.setStatus("ACCEPTED");
+        matchRequests.save(req);
+
+        mvc.perform(get("/api/profiles/" + userB.getId()).session(sessionA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contactVisible").value(false))
+                .andExpect(jsonPath("$.phone").doesNotExist());
+
+        // Enabling contactVisible on B exposes B's contact details to accepted match A,
+        // and disabling it again immediately re-hides them.
+        mvc.perform(put("/api/my/profile").session(sessionB).with(csrf()).contentType(APPLICATION_JSON)
+                        .content("{\"campus\":\"Moratuwa\",\"degree\":\"Computer Science\",\"yearOfStudy\":2,\"gender\":\"MALE\",\"genderPreference\":\"ANY\",\"bio\":\"Quiet roommate\",\"phone\":\"0779998877\",\"contactVisible\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contactVisible").value(true));
+
+        mvc.perform(get("/api/profiles/" + userB.getId()).session(sessionA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contactVisible").value(true))
+                .andExpect(jsonPath("$.phone").value("0779998877"));
+
+        mvc.perform(put("/api/my/profile").session(sessionB).with(csrf()).contentType(APPLICATION_JSON)
+                        .content("{\"campus\":\"Moratuwa\",\"degree\":\"Computer Science\",\"yearOfStudy\":2,\"gender\":\"MALE\",\"genderPreference\":\"ANY\",\"bio\":\"Quiet roommate\",\"phone\":\"0779998877\",\"contactVisible\":false}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.contactVisible").value(false));
+
         mvc.perform(get("/api/profiles/" + userB.getId()).session(sessionA))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.contactVisible").value(false))
