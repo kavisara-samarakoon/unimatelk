@@ -3,6 +3,12 @@ import { apiFetch, initCsrf } from "./api.js";
 function el(id) { return document.getElementById(id); }
 function setMsg(text) { el("msg").textContent = text || ""; }
 
+function requestLabel(purpose) {
+    if (purpose === "ROOMMATE") return "Roommate request";
+    if (purpose === "SOCIAL") return "Friend request";
+    return "Older request";
+}
+
 function escapeHtml(str) {
     return String(str || "")
         .replaceAll("&", "&amp;")
@@ -31,10 +37,11 @@ async function load() {
                 div.className = "card";
                 div.innerHTML = `
                     <strong>${escapeHtml(r.fromName)}</strong>
-                    <div class="muted">Request ID: ${r.id}</div>
+                    <div class="muted">${requestLabel(r.purpose)}</div>
+                    ${r.purpose ? "" : '<div class="muted">Decline this older request and ask the sender to send a new one.</div>'}
                     <div style="margin-top:10px; display:flex; gap:10px; flex-wrap:wrap;">
                         <a class="btn secondary" href="/user.html?id=${r.fromUserId}">View</a>
-                        <button class="btn" data-accept="${r.id}">Accept</button>
+                        ${r.purpose ? `<button class="btn" data-accept="${r.id}">Accept</button>` : ""}
                         <button class="btn secondary" data-reject="${r.id}">Reject</button>
                     </div>
                 `;
@@ -50,7 +57,7 @@ async function load() {
                 div.className = "card";
                 div.innerHTML = `
                     <strong>To: ${escapeHtml(r.toName)}</strong>
-                    <div class="muted">Request ID: ${r.id}</div>
+                    <div class="muted">${requestLabel(r.purpose)}</div>
                     <div style="margin-top:10px; display:flex; gap:10px; flex-wrap:wrap;">
                         <a class="btn secondary" href="/user.html?id=${r.toUserId}">View</a>
                         <button class="btn secondary" data-cancel="${r.id}">Cancel</button>

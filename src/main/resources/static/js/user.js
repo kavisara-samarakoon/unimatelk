@@ -77,13 +77,25 @@ async function loadUser(userId) {
     setToast("User loaded.", "success");
 }
 
-async function sendMatchRequest(userId) {
-    if (!confirm("Send match request?")) return;
+async function sendFriendRequest(userId) {
+    if (!confirm("Send friend request?")) return;
+    const button = el("matchBtn");
+    button.disabled = true;
     try {
-        await apiFetch(`/api/match/request/${userId}`, { method: "POST" });
-        setToast("Match request sent.", "success");
+        const request = await apiFetch(`/api/requests/${encodeURIComponent(userId)}`, {
+            method: "POST",
+            body: { purpose: "SOCIAL" }
+        });
+        if (request.status === "ACCEPTED") {
+            setToast("You are already connected.", "success");
+        } else if (request.fromUserId === Number(userId)) {
+            setToast("This student already sent you a friend request. Open Requests to respond.", "success");
+        } else {
+            setToast("Friend request sent.", "success");
+        }
     } catch (e) {
-        setToast(e?.message || "Failed to send match request", "error");
+        button.disabled = false;
+        setToast(e?.message || "Failed to send friend request", "error");
     }
 }
 
@@ -142,7 +154,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         return;
     }
 
-    el("matchBtn").addEventListener("click", () => sendMatchRequest(userId));
+    el("matchBtn").addEventListener("click", () => sendFriendRequest(userId));
     el("blockBtn").addEventListener("click", () => blockUser(userId));
     el("reportBtn").addEventListener("click", () => reportUser(userId));
 });

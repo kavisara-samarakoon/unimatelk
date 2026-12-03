@@ -1,9 +1,11 @@
 package com.unimatelk.service;
 
 import com.unimatelk.domain.AppUser;
+import com.unimatelk.domain.ConnectionPurpose;
 import com.unimatelk.domain.MatchRequest;
 import com.unimatelk.repo.BlockRepository;
 import com.unimatelk.repo.MatchRequestRepository;
+import com.unimatelk.repo.ProfileRepository;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,17 +19,20 @@ public class MatchRequestService {
     private final BlockRepository blocks;
     private final ChatService chat;
     private final UserPairLocks pairs;
+    private final ProfileRepository profiles;
 
     public MatchRequestService(MatchRequestRepository requests, BlockRepository blocks, ChatService chat,
-                               UserPairLocks pairs) {
+                               UserPairLocks pairs, ProfileRepository profiles) {
         this.requests = requests;
         this.blocks = blocks;
         this.chat = chat;
         this.pairs = pairs;
+        this.profiles = profiles;
     }
 
     @Transactional
-    public MatchRequest create(AppUser from, Long toUserId) {
+    public MatchRequest create(AppUser from, Long toUserId, ConnectionPurpose purpose) {
+        if (purpose == null) throw new IllegalArgumentException("Request purpose must be ROOMMATE or SOCIAL");
         if (toUserId == null || toUserId <= 0) throw new IllegalArgumentException("User id is required");
         if (from.getId().equals(toUserId)) throw new IllegalArgumentException("You cannot match with yourself");
 
@@ -36,12 +41,17 @@ public class MatchRequestService {
         requireActiveActor(pair.first(), version);
         requireAvailable(pair);
         var rows = requests.lockBetween(from.getId(), toUserId);
+        if (purpose == ConnectionPurpose.ROOMMATE) requireRoommateEligibility(from.getId(), toUserId);
         for (String status : List.of("ACCEPTED", "PENDING")) {
             for (MatchRequest row : rows) {
-                if (status.equals(row.getStatus())) return row;
+                if (!status.equals(row.getStatus())) continue;
+                if (row.getPurpose() == purpose) return row;
+                if ("ACCEPTED".equals(status)) throw new IllegalArgumentException("You are already connected");
+                throw new IllegalArgumentException("A different request is already pending for this connection");
             }
         }
-        var existing = rows.stream().filter(row -> row.getFromUser().getId().equals(from.getId())).findFirst();
+        var existing = rows.stream().filter(row -> row.getPurpose() == purpose
+                && row.getFromUser().getId().equals(from.getId())).findFirst();
         if (existing.isPresent()) {
             var row = existing.get();
             if (!List.of("CANCELLED", "REJECTED").contains(row.getStatus())) {
@@ -50,11 +60,7 @@ public class MatchRequestService {
             return update(row, "PENDING");
         }
 
-        var row = new MatchRequest();
-        row.setFromUser(pair.first().user());
-        row.setToUser(pair.second().user());
-        row.setStatus("PENDING");
-        return requests.save(row);
+        return requests.save(new MatchRequest(pair.first().user(), pair.second().user(), purpose));
     }
 
     public List<MatchRequest> incoming(AppUser me) {
@@ -98,6 +104,12 @@ public class MatchRequestService {
         if (!"PENDING".equals(row.getStatus())) throw new IllegalArgumentException("Request is not pending");
 
         if ("ACCEPTED".equals(status)) {
+            if (row.getPurpose() == null) {
+                throw new IllegalArgumentException("This older request has no purpose. Decline it or ask the sender to cancel and send a new request.");
+            }
+            if (row.getPurpose() == ConnectionPurpose.ROOMMATE) {
+                requireRoommateEligibility(owners.getFromId(), owners.getToId());
+            }
             var prior = rows.stream().filter(candidate -> "ACCEPTED".equals(candidate.getStatus())).findFirst();
             // Normalize reciprocal pending rows left by the old flow without removing historical data.
             rows.stream().filter(candidate -> candidate != row && "PENDING".equals(candidate.getStatus()))
@@ -115,6 +127,15 @@ public class MatchRequestService {
         row.setStatus(status);
         row.setUpdatedAt(Instant.now());
         return requests.save(row);
+    }
+
+    private void requireRoommateEligibility(long first, long second) {
+        // Keep the locking order consistent with the user pair and hold both profile locks through commit.
+        String low = RoommateEligibility.declaredGender(profiles.lockDeclaredGender(Math.min(first, second)).orElse(null));
+        String high = RoommateEligibility.declaredGender(profiles.lockDeclaredGender(Math.max(first, second)).orElse(null));
+        if (!RoommateEligibility.allows(low, high)) {
+            throw new IllegalArgumentException("Roommate requests require both students to declare the same eligible gender");
+        }
     }
 
     private boolean available(AppUser me, AppUser other) {

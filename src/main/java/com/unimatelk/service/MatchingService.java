@@ -8,6 +8,7 @@ import com.unimatelk.repo.BlockRepository;
 import com.unimatelk.repo.PreferenceRepository;
 import com.unimatelk.repo.ProfileRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -25,12 +26,12 @@ public class MatchingService {
         this.blockRepo = blockRepo;
     }
 
+    @Transactional(readOnly = true)
     public MatchDtos.FeedResponse getFeed(
             AppUser me,
             String campus,
             String degree,
             Integer year,
-            String genderPref,
             String keyword,
             int page,
             int size
@@ -39,13 +40,16 @@ public class MatchingService {
         if (page < 0) page = 0;
         if (size <= 0 || size > 50) size = 10;
 
+        Profile myProfile = profileRepo.findByUser(me).orElse(null);
+        String gender = roommateGender(myProfile);
+        if (gender == null) return new MatchDtos.FeedResponse(List.of(), page, size, 0);
+
         // block filtering: users I blocked + users who blocked me
         Set<Long> blockedIds = new HashSet<>();
         blockedIds.addAll(blockRepo.findBlockedIdsByBlocker(me));
         blockedIds.addAll(blockRepo.findBlockerIdsWhoBlocked(me));
 
-        Profile myProfile = profileRepo.findByUser(me).orElse(null);
-        String defaultCampus = myProfile != null ? myProfile.getCampus() : null;
+        String defaultCampus = myProfile.getCampus();
         String effectiveCampus = (campus != null && !campus.isBlank()) ? campus : defaultCampus;
 
         Preference myPref = prefRepo.findByUser(me).orElse(null);
@@ -60,9 +64,9 @@ public class MatchingService {
                 .filter(p -> degree == null || degree.isBlank() ||
                         (p.getDegree() != null && p.getDegree().toLowerCase().contains(degree.trim().toLowerCase())))
                 .filter(p -> year == null || Objects.equals(p.getYearOfStudy(), year))
-                .filter(p -> genderCompatible(myProfile, p, genderPref))
+                .filter(p -> RoommateEligibility.allows(gender, roommateGender(p)))
                 .filter(p -> keyword == null || keyword.isBlank() || matchesKeyword(p, keyword))
-                .map(p -> toCard(p, myProfile, myPref))
+                .map(p -> toCard(p, myPref))
                 .sorted(Comparator.comparingInt(MatchDtos.MatchCard::matchPercent).reversed()
                         .thenComparing(MatchDtos.MatchCard::userId, Comparator.nullsLast(Comparator.naturalOrder())))
                 .collect(Collectors.toList());
@@ -75,9 +79,14 @@ public class MatchingService {
         return new MatchDtos.FeedResponse(items, page, size, total);
     }
 
-    public MatchDtos.ExplainResponse explain(AppUser me, Profile otherProfile) {
-        if (otherProfile == null || otherProfile.getUser() == null
-                || Objects.equals(otherProfile.getUser().getId(), me.getId())
+    @Transactional(readOnly = true)
+    public MatchDtos.ExplainResponse explain(AppUser me, Long userId) {
+        if (Objects.equals(userId, me.getId())) throw new IllegalArgumentException("Profile not found");
+
+        String gender = roommateGender(profileRepo.findByUser(me).orElse(null));
+        Profile otherProfile = profileRepo.findByUserId(userId).orElse(null);
+        if (!RoommateEligibility.allows(gender, roommateGender(otherProfile))
+                || otherProfile.getUser() == null
                 || !"ACTIVE".equals(otherProfile.getUser().getStatus())
                 || blockRepo.existsEitherDirection(me, otherProfile.getUser())) {
             throw new IllegalArgumentException("Profile not found");
@@ -95,29 +104,11 @@ public class MatchingService {
                 || (p.getCampus() != null && p.getCampus().toLowerCase().contains(k));
     }
 
-    private boolean genderCompatible(Profile myProfile, Profile other, String overrideMyGenderPref) {
-        String myGender = myProfile != null ? myProfile.getGender() : null;
-        String myGenderPref = (overrideMyGenderPref != null && !overrideMyGenderPref.isBlank())
-                ? overrideMyGenderPref
-                : (myProfile != null ? myProfile.getGenderPreference() : null);
-
-        // Rule:
-        //  - other.gender must match my gender preference
-        //  - my.gender must match other's gender preference
-        boolean ok1 = prefers(myGenderPref, other.getGender());
-        boolean ok2 = prefers(other.getGenderPreference(), myGender);
-        return ok1 && ok2;
+    private static String roommateGender(Profile profile) {
+        return profile == null ? null : RoommateEligibility.declaredGender(profile.getGender());
     }
 
-    private boolean prefers(String genderPref, String candidateGender) {
-        if (genderPref == null || genderPref.isBlank()) return true;
-        String gp = genderPref.trim().toLowerCase();
-        if (gp.equals("any") || gp.equals("all")) return true;
-        if (candidateGender == null) return false;
-        return candidateGender.trim().equalsIgnoreCase(genderPref.trim());
-    }
-
-    private MatchDtos.MatchCard toCard(Profile p, Profile myProfile, Preference myPref) {
+    private MatchDtos.MatchCard toCard(Profile p, Preference myPref) {
         Preference otherPref = prefRepo.findByUser(p.getUser()).orElse(null);
         MatchResult r = computeScore(myPref, otherPref);
         return new MatchDtos.MatchCard(

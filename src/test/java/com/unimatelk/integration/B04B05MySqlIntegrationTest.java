@@ -130,7 +130,9 @@ class B04B05MySqlIntegrationTest {
                     .andExpect(status().isOk());
         }
 
-        MvcResult reqRes = mvc.perform(post("/api/requests/" + bobId).session(alice).with(csrf())).andExpect(status().isOk()).andReturn();
+        MvcResult reqRes = mvc.perform(post("/api/requests/" + bobId).session(alice).with(csrf())
+                        .contentType(APPLICATION_JSON).content("{\"purpose\":\"SOCIAL\"}"))
+                .andExpect(status().isOk()).andReturn();
         long reqId = JsonPath.<Number>read(reqRes.getResponse().getContentAsString(), "$.id").longValue();
         mvc.perform(post("/api/requests/" + reqId + "/accept").session(bob).with(csrf())).andExpect(status().isOk());
 

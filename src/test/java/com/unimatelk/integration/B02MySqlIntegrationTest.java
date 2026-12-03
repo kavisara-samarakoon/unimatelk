@@ -3,6 +3,7 @@ package com.unimatelk.integration;
 import com.jayway.jsonpath.JsonPath;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.Block;
+import com.unimatelk.domain.ConnectionPurpose;
 import com.unimatelk.domain.MatchRequest;
 import com.unimatelk.domain.Preference;
 import com.unimatelk.domain.Profile;
@@ -11,6 +12,7 @@ import com.unimatelk.repo.BlockRepository;
 import com.unimatelk.repo.MatchRequestRepository;
 import com.unimatelk.repo.PreferenceRepository;
 import com.unimatelk.repo.ProfileRepository;
+import com.unimatelk.service.MatchRequestService;
 import com.unimatelk.service.PreferenceService;
 import com.unimatelk.service.ProfileService;
 import com.unimatelk.support.UploadTestSupport;
@@ -25,12 +27,14 @@ import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -40,9 +44,11 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
@@ -68,6 +74,7 @@ class B02MySqlIntegrationTest {
     @Autowired PreferenceRepository prefs;
     @Autowired BlockRepository blocks;
     @Autowired MatchRequestRepository matchRequests;
+    @Autowired MatchRequestService matchRequestService;
     @Autowired ProfileService profileService;
     @Autowired PreferenceService preferenceService;
     @Autowired PlatformTransactionManager txManager;
@@ -297,9 +304,7 @@ class B02MySqlIntegrationTest {
                 .andExpect(jsonPath("$.phone").doesNotExist());
 
         // Even with an ACCEPTED match, B's contact details stay suppressed when contactVisible=false
-        MatchRequest req = new MatchRequest();
-        req.setFromUser(userA);
-        req.setToUser(userB);
+        MatchRequest req = new MatchRequest(userA, userB, ConnectionPurpose.SOCIAL);
         req.setStatus("ACCEPTED");
         matchRequests.save(req);
 
@@ -457,6 +462,303 @@ class B02MySqlIntegrationTest {
         assertNotNull(saved.getCoverPhotoPath());
         mvc.perform(get(saved.getProfilePhotoPath()).session(session)).andExpect(status().isOk());
         mvc.perform(get(saved.getCoverPhotoPath()).session(session)).andExpect(status().isOk());
+    }
+
+    @Test
+    void roommateEndpointsIgnoreLegacyOverridesAndKeepSocialConnectionsIndependent() throws Exception {
+        var male = roommateStudent("male", "MALE", "FEMALE");
+        var malePeer = roommateStudent("male-peer", "MALE", "FEMALE");
+        var female = roommateStudent("female", "FEMALE", "ANY");
+        var femalePeer = roommateStudent("female-peer", "FEMALE", "MALE");
+        var other = roommateStudent("other", "OTHER", "ANY");
+        var incomplete = roommateStudent("incomplete", "", "ANY");
+
+        mvc.perform(get("/api/matches/feed").session(male.session()).param("genderPref", "FEMALE").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].userId").value(malePeer.id()));
+        mvc.perform(get("/api/matches/feed").session(female.session()).param("genderPref", "ANY"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].userId").value(femalePeer.id()));
+        for (var excluded : List.of(other, incomplete)) {
+            mvc.perform(get("/api/matches/feed").session(excluded.session()))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+            mvc.perform(get("/api/matches/explain/{id}", excluded.id()).session(male.session())).andExpect(status().isBadRequest());
+        }
+        mvc.perform(get("/api/matches/explain/{id}", female.id()).session(male.session())).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/matches/explain/{id}", male.id()).session(female.session())).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/matches/explain/{id}", malePeer.id()).session(male.session())).andExpect(status().isOk());
+
+        long requestId = sendConnection(male, malePeer, "SOCIAL");
+        mvc.perform(put("/api/profile/me").session(malePeer.session()).with(csrf()).contentType(APPLICATION_JSON)
+                        .content("{\"campus\":\"FU02 Synthetic\",\"gender\":\"FEMALE\",\"genderPreference\":\"ANY\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/matches/explain/{id}", malePeer.id()).session(male.session())).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/requests/{id}/accept", requestId).session(female.session()).with(csrf()))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/requests/{id}/accept", requestId).session(malePeer.session()).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.purpose").value("SOCIAL"));
+        mvc.perform(get("/api/friends").session(male.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].id", hasItem(malePeer.id().intValue())));
+        mvc.perform(get("/api/chat/rooms").session(male.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].otherUserId", hasItem(malePeer.id().intValue())));
+        assertEquals("ACCEPTED", matchRequests.findById(requestId).orElseThrow().getStatus());
+    }
+
+    @Test
+    void matchingUsesCommittedGenderDuringAndAfterAConcurrentProfileUpdate() throws Exception {
+        var male = roommateStudent("reader", "MALE", "ANY");
+        var peer = roommateStudent("writer", "MALE", "ANY");
+        CountDownLatch updated = new CountDownLatch(1);
+        CountDownLatch allowCommit = new CountDownLatch(1);
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            var writer = executor.submit(() -> new TransactionTemplate(txManager).executeWithoutResult(tx -> {
+                try {
+                    mvc.perform(put("/api/my/profile").session(peer.session()).with(csrf()).contentType(APPLICATION_JSON)
+                                    .content("{\"gender\":\"FEMALE\"}"))
+                            .andExpect(status().isOk()).andExpect(jsonPath("$.gender").value("FEMALE"));
+                    updated.countDown();
+                    assertTrue(allowCommit.await(15, TimeUnit.SECONDS));
+                } catch (Exception ex) {
+                    throw new AssertionError(ex);
+                }
+            }));
+            try {
+                assertTrue(updated.await(15, TimeUnit.SECONDS));
+                mvc.perform(get("/api/matches/feed").session(male.session()))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1));
+                mvc.perform(get("/api/matches/explain/{id}", peer.id()).session(male.session())).andExpect(status().isOk());
+            } finally {
+                allowCommit.countDown();
+            }
+            writer.get(15, TimeUnit.SECONDS);
+        }
+        mvc.perform(get("/api/matches/feed").session(male.session()).param("genderPref", "ANY"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+        mvc.perform(get("/api/matches/explain/{id}", peer.id()).session(male.session())).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void requestsValidatePurposeAndKeepSocialAndRoommateAuthorizationDistinct() throws Exception {
+        var male = roommateStudent("typed-male", "MALE", "ANY");
+        var malePeer = roommateStudent("typed-male-peer", "male", "FEMALE");
+        var female = roommateStudent("typed-female", "FEMALE", "MALE");
+        var femalePeer = roommateStudent("typed-female-peer", "FEMALE", "ANY");
+        var blank = roommateStudent("typed-blank", "", "ANY");
+        var other = roommateStudent("typed-unsupported", "OTHER", "ANY");
+        var missing = new RoommateStudent(null, signupAndLogin("typed-missing@example.invalid", "No profile"));
+        mvc.perform(post("/api/requests/{id}", female.id()).session(male.session()).with(csrf()))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/requests/{id}?purpose=SOCIAL", female.id()).session(male.session()).with(csrf()))
+                .andExpect(status().isBadRequest());
+        for (String value : List.of("null", "0", "true", "\"FRIEND\"", "\"social\"", "\" ROOMMATE\"")) {
+            mvc.perform(post("/api/requests/{id}", female.id()).session(male.session()).with(csrf())
+                            .contentType(APPLICATION_JSON).content("{\"purpose\":" + value + "}"))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(post("/api/requests/{id}", female.id()).session(male.session())
+                        .contentType(APPLICATION_JSON).content("{\"purpose\":\"SOCIAL\"}"))
+                .andExpect(status().isForbidden());
+        for (var peer : List.of(female, blank, other)) {
+            mvc.perform(connectionRequest(male, peer, "ROOMMATE")).andExpect(status().isBadRequest());
+            mvc.perform(connectionRequest(peer, male, "ROOMMATE")).andExpect(status().isBadRequest());
+        }
+        mvc.perform(connectionRequest(missing, male, "ROOMMATE")).andExpect(status().isBadRequest());
+
+        long maleRequest = sendConnection(male, malePeer, "ROOMMATE");
+        assertEquals(maleRequest, sendConnection(malePeer, male, "ROOMMATE"));
+        mvc.perform(connectionRequest(male, malePeer, "SOCIAL")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/requests/incoming").session(malePeer.session()))
+                .andExpect(jsonPath("$[0].purpose").value("ROOMMATE"));
+        mvc.perform(get("/api/requests/outgoing").session(male.session()))
+                .andExpect(jsonPath("$[0].purpose").value("ROOMMATE"));
+        acceptConnection(malePeer, maleRequest, "ROOMMATE");
+        mvc.perform(connectionRequest(malePeer, male, "SOCIAL")).andExpect(status().isBadRequest());
+        long femaleRequest = sendConnection(female, femalePeer, "ROOMMATE");
+        acceptConnection(femalePeer, femaleRequest, "ROOMMATE");
+        assertEquals(ConnectionPurpose.ROOMMATE, matchRequests.findById(femaleRequest).orElseThrow().getPurpose());
+
+        long social = sendConnection(male, female, "SOCIAL");
+        mvc.perform(get("/api/chat/rooms").session(male.session()))
+                .andExpect(jsonPath("$[*].otherUserId", not(hasItem(female.id().intValue()))));
+        mvc.perform(post("/api/requests/{id}/accept", social).session(other.session()).with(csrf()))
+                .andExpect(status().isForbidden());
+        acceptConnection(female, social, "SOCIAL");
+        mvc.perform(get("/api/chat/rooms").session(male.session()))
+                .andExpect(jsonPath("$[*].otherUserId", hasItem(female.id().intValue())));
+        mvc.perform(get("/api/matches/explain/{id}", female.id()).session(male.session()))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/matches/feed").session(male.session()))
+                .andExpect(jsonPath("$.items[*].userId", not(hasItem(female.id().intValue()))));
+        assertEquals(ConnectionPurpose.SOCIAL, matchRequests.findById(social).orElseThrow().getPurpose());
+
+        jdbc.update("UPDATE users SET status = 'BANNED' WHERE id = ?", other.id());
+        mvc.perform(connectionRequest(male, other, "SOCIAL")).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/safety/block/{id}", femalePeer.id()).session(male.session()).with(csrf()))
+                .andExpect(status().isOk());
+        mvc.perform(connectionRequest(femalePeer, male, "SOCIAL")).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void historicalPairsKeepTheirIntentAndCanReplaceClosedUntypedRequests() throws Exception {
+        var sender = roommateStudent("old-sender", "MALE", "ANY");
+        var recipient = roommateStudent("old-recipient", "FEMALE", "ANY");
+        jdbc.update("INSERT INTO match_requests (from_user_id, to_user_id, status) VALUES (?, ?, 'PENDING')",
+                sender.id(), recipient.id());
+        long historical = jdbc.queryForObject(
+                "SELECT id FROM match_requests WHERE from_user_id = ? AND to_user_id = ?",
+                Long.class, sender.id(), recipient.id());
+        mvc.perform(get("/api/requests/incoming").session(recipient.session()))
+                .andExpect(jsonPath("$[0].id").value(historical)).andExpect(jsonPath("$[0].purpose").doesNotExist());
+        mvc.perform(post("/api/requests/{id}/accept", historical).session(recipient.session()).with(csrf())
+                        .contentType(APPLICATION_JSON).content("{\"purpose\":\"SOCIAL\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(connectionRequest(sender, recipient, "SOCIAL")).andExpect(status().isBadRequest());
+        mvc.perform(delete("/api/requests/{id}", historical).session(sender.session()).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
+        long replacement = sendConnection(sender, recipient, "SOCIAL");
+        assertNotEquals(historical, replacement);
+        assertNull(matchRequests.findById(historical).orElseThrow().getPurpose());
+        acceptConnection(recipient, replacement, "SOCIAL");
+    }
+
+    @Test
+    void roommateCreationAndAcceptanceReadCurrentGenderInsideAnEarlierMysqlSnapshot() throws Exception {
+        var sender = roommateStudent("race-sender", "MALE", "ANY");
+        var recipient = roommateStudent("race-recipient", "MALE", "ANY");
+        var later = roommateStudent("race-later", "MALE", "ANY");
+        long pending = sendConnection(sender, recipient, "ROOMMATE");
+        var from = users.findById(sender.id()).orElseThrow();
+        var to = users.findById(recipient.id()).orElseThrow();
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            // Join the synthetic outer snapshot directly. The HTTP retry boundary owns its own transactions.
+            afterConcurrentGenderCommit(executor, recipient, () -> assertEquals(
+                    "Roommate requests require both students to declare the same eligible gender",
+                    assertThrows(IllegalArgumentException.class, () -> matchRequestService.accept(to, pending)).getMessage()));
+            afterConcurrentGenderCommit(executor, later, () -> assertThrows(IllegalArgumentException.class,
+                    () -> matchRequestService.create(from, later.id(), ConnectionPurpose.ROOMMATE)));
+        }
+        var row = matchRequests.findById(pending).orElseThrow();
+        assertEquals("PENDING", row.getStatus());
+        assertEquals(ConnectionPurpose.ROOMMATE, row.getPurpose());
+        mvc.perform(get("/api/chat/rooms").session(sender.session())).andExpect(jsonPath("$").isEmpty());
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM match_requests WHERE from_user_id = ? AND to_user_id = ?",
+                Integer.class, sender.id(), later.id()));
+    }
+
+    @Test
+    void roommateCreationAndAcceptanceHoldBothProfileLocksThroughCommit() throws Exception {
+        var sender = roommateStudent("lock-sender", "MALE", "ANY");
+        var recipient = roommateStudent("lock-recipient", "MALE", "ANY");
+        var from = users.findById(sender.id()).orElseThrow();
+        var to = users.findById(recipient.id()).orElseThrow();
+        try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
+            var id = new AtomicLong();
+            withProfileLocksHeld(executor, sender, recipient, () -> {
+                var created = matchRequestService.create(from, recipient.id(), ConnectionPurpose.ROOMMATE);
+                assertEquals("PENDING", created.getStatus());
+                assertEquals(ConnectionPurpose.ROOMMATE, created.getPurpose());
+                id.set(created.getId());
+            });
+            withProfileLocksHeld(executor, sender, recipient, () -> {
+                var accepted = matchRequestService.accept(to, id.get());
+                assertEquals("ACCEPTED", accepted.getStatus());
+                assertEquals(ConnectionPurpose.ROOMMATE, accepted.getPurpose());
+            });
+            assertEquals("ACCEPTED", matchRequests.findById(id.get()).orElseThrow().getStatus());
+        }
+    }
+
+    private void withProfileLocksHeld(ExecutorService executor, RoommateStudent first, RoommateStudent second,
+                                      TestAction action) throws Exception {
+        var locked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var operation = executor.submit(() -> new TransactionTemplate(txManager).executeWithoutResult(tx -> {
+            try {
+                action.run();
+                locked.countDown();
+                assertTrue(release.await(15, TimeUnit.SECONDS));
+            } catch (Exception ex) {
+                throw new AssertionError(ex);
+            }
+        }));
+        try {
+            assertTrue(locked.await(15, TimeUnit.SECONDS));
+            for (var student : List.of(first, second)) {
+                var error = assertThrows(DataAccessException.class, () -> jdbc.queryForObject(
+                        "SELECT gender FROM profiles WHERE user_id = ? FOR UPDATE NOWAIT", String.class, student.id()));
+                var mysql = assertInstanceOf(SQLException.class, error.getCause());
+                assertEquals(3572, mysql.getErrorCode());
+            }
+        } finally {
+            release.countDown();
+        }
+        operation.get(15, TimeUnit.SECONDS);
+    }
+
+    private void afterConcurrentGenderCommit(ExecutorService executor, RoommateStudent target, TestAction action)
+            throws Exception {
+        var readSnapshot = new CountDownLatch(1);
+        var committed = new CountDownLatch(1);
+        var operation = executor.submit(() -> new TransactionTemplate(txManager).executeWithoutResult(tx -> {
+            try {
+                assertEquals("MALE", jdbc.queryForObject("SELECT gender FROM profiles WHERE user_id = ?", String.class, target.id()));
+                readSnapshot.countDown();
+                assertTrue(committed.await(15, TimeUnit.SECONDS));
+                assertEquals("MALE", jdbc.queryForObject("SELECT gender FROM profiles WHERE user_id = ?", String.class, target.id()));
+                action.run();
+                tx.setRollbackOnly();
+            } catch (Exception ex) {
+                throw new AssertionError(ex);
+            }
+        }));
+        try {
+            assertTrue(readSnapshot.await(15, TimeUnit.SECONDS));
+            mvc.perform(put("/api/my/profile").session(target.session()).with(csrf()).contentType(APPLICATION_JSON)
+                            .content("{\"gender\":\"FEMALE\"}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.gender").value("FEMALE"));
+        } finally {
+            committed.countDown();
+        }
+        operation.get(15, TimeUnit.SECONDS);
+    }
+
+    @FunctionalInterface
+    private interface TestAction {
+        void run() throws Exception;
+    }
+
+    private MockHttpServletRequestBuilder connectionRequest(
+            RoommateStudent from, RoommateStudent to, String purpose) {
+        return post("/api/requests/{id}", to.id()).session(from.session()).with(csrf()).contentType(APPLICATION_JSON)
+                .content("{\"purpose\":\"" + purpose + "\"}");
+    }
+
+    private long sendConnection(RoommateStudent from, RoommateStudent to, String purpose) throws Exception {
+        String response = mvc.perform(connectionRequest(from, to, purpose))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.purpose").value(purpose)).andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(response, "$.id")).longValue();
+    }
+
+    private void acceptConnection(RoommateStudent recipient, long id, String purpose) throws Exception {
+        mvc.perform(post("/api/requests/{id}/accept", id).session(recipient.session()).with(csrf()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.purpose").value(purpose));
+    }
+
+    private record RoommateStudent(Long id, MockHttpSession session) {}
+
+    private RoommateStudent roommateStudent(String label, String gender, String preference) throws Exception {
+        String email = "synthetic-" + label + "-" + System.nanoTime() + "@example.invalid";
+        var session = signupAndLogin(email, label);
+        mvc.perform(put("/api/my/profile").session(session).with(csrf()).contentType(APPLICATION_JSON)
+                        .content("""
+                                {"campus":"FU02 Synthetic","degree":"Computing","gender":"%s","genderPreference":"%s"}
+                                """.formatted(gender, preference)))
+                .andExpect(status().isOk());
+        return new RoommateStudent(users.findByEmail(email).orElseThrow().getId(), session);
     }
 
     private int countRows(String table, Long userId) {

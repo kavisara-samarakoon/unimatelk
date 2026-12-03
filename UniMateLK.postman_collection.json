@@ -98,12 +98,26 @@
       }
     },
     {
-      "name": "Send Match Request (to userId)",
+      "name": "Send Roommate Request (to userId)",
       "request": {
         "method": "POST",
         "header": [
-          { "key": "X-XSRF-TOKEN", "value": "<copy XSRF-TOKEN cookie here>" }
+          { "key": "X-XSRF-TOKEN", "value": "<copy XSRF-TOKEN cookie here>" },
+          { "key": "Content-Type", "value": "application/json" }
         ],
+        "body": { "mode": "raw", "raw": "{\"purpose\":\"ROOMMATE\"}" },
+        "url": "{{baseUrl}}/api/requests/{{userId}}"
+      }
+    },
+    {
+      "name": "Send Friend Request (to userId)",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "X-XSRF-TOKEN", "value": "<copy XSRF-TOKEN cookie here>" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": { "mode": "raw", "raw": "{\"purpose\":\"SOCIAL\"}" },
         "url": "{{baseUrl}}/api/requests/{{userId}}"
       }
     },

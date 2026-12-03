@@ -1,6 +1,7 @@
 import { deferred } from './deferred.ts'
 import { expect, test, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
+import type { ConnectionPurpose } from '../src/lib/api'
 
 const ONE_BY_ONE_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
@@ -77,6 +78,7 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
     fromPicture: null
     toUserId: number
     toName: string
+    purpose: ConnectionPurpose
     status: 'PENDING'
     createdAt: string
   }[] = []
@@ -311,6 +313,7 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
     if (path.startsWith('/api/requests/') && req.method() === 'POST') {
       const id = Number(path.split('/').pop())
       const candidate = allCandidates.find((c) => c.userId === id)
+      const { purpose } = req.postDataJSON() as { purpose: ConnectionPurpose }
       const created = {
         id: outgoing.length + 50,
         fromUserId: user.userId,
@@ -318,6 +321,7 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
         fromPicture: null,
         toUserId: id,
         toName: candidate?.name ?? 'Peer',
+        purpose,
         status: 'PENDING' as const,
         createdAt: new Date().toISOString(),
       }
@@ -483,12 +487,25 @@ test('F08 discovery filters, Why matched modal, send request, pagination, and F0
   await expect(dialog).toContainText('Similar sleep schedule')
   await dialog.getByRole('button', { name: /Close/ }).click()
 
-  await page.getByRole('button', { name: 'Send request' }).click()
+  const roommateRequest = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/requests/24'))
+  await page.getByRole('button', { name: 'Send roommate request' }).click()
+  expect((await roommateRequest).postDataJSON()).toEqual({ purpose: 'ROOMMATE' })
   await expect(page.getByText('Requested', { exact: true })).toBeVisible()
 
   await page.getByRole('link', { name: 'View profile' }).click()
   await expect(page).toHaveURL(/\/welcome\/people\/24$/)
   await expect(page.getByText(/Contact details are hidden/i)).toBeVisible()
+})
+
+test('student profiles send explicit friend requests and Requests labels the purpose', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.goto('/welcome/people/24')
+  const friendRequest = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/requests/24'))
+  await page.getByRole('button', { name: 'Send friend request' }).click()
+  expect((await friendRequest).postDataJSON()).toEqual({ purpose: 'SOCIAL' })
+  await expect(page.getByText('Request pending', { exact: true })).toBeVisible()
+  await page.goto('/welcome/requests')
+  await expect(page.getByText(/^Friend request · Sent/)).toBeVisible()
 })
 
 const VIEWPORTS = [
@@ -1090,4 +1107,17 @@ test('FU01 shell theme changes apply immediately and carry from Dashboard to Pro
   await expect(page.getByRole('button', { name: 'Switch to dark theme' })).toBeVisible()
   await page.getByRole('button', { name: 'Switch to dark theme' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+})
+
+test('FU02 removes roommate gender overrides from profile and discovery', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.goto('/welcome/profile')
+  await expect(page.getByLabel('Gender', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Preferred roommate gender')).toHaveCount(0)
+
+  const feed = page.waitForRequest(request => new URL(request.url()).pathname === '/api/matches/feed')
+  await page.goto('/welcome/discover?genderPref=ANY')
+  expect(new URL((await feed).url()).searchParams.has('genderPref')).toBe(false)
+  await expect(page.getByText('Roommate recommendations are limited to students of the same gender.')).toBeVisible()
+  await expect(page.getByLabel('Gender filter')).toHaveCount(0)
 })

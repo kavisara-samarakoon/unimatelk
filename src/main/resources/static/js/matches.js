@@ -17,7 +17,6 @@ function buildParams(options = {}) {
     const campus = el("campus").value.trim();
     const degree = el("degree").value.trim();
     const year = el("year").value.trim();
-    const genderPref = el("genderPref").value.trim();
     const keyword = el("keyword").value.trim();
 
     const relaxedCampus = options.relaxedCampus === true;
@@ -25,7 +24,6 @@ function buildParams(options = {}) {
     // keep these exactly as before
     if (degree) params.set("degree", degree);
     if (year) params.set("year", year);
-    if (genderPref) params.set("genderPref", genderPref);
 
     // normal mode = use campus as backend campus filter
     // relaxed mode = do not force exact campus matching
@@ -59,13 +57,14 @@ function escapeHtml(str) {
 async function fetchMatchBundle(relaxedCampus = false) {
     const query = buildParams({ relaxedCampus });
 
-    const [feed, outgoing, rooms] = await Promise.all([
+    const [feed, outgoing, incoming, rooms] = await Promise.all([
         apiFetch(`/api/matches/feed?${query}`),
         apiFetch(`/api/requests/outgoing`).catch(() => []),
+        apiFetch(`/api/requests/incoming`).catch(() => []),
         apiFetch(`/api/chat/rooms`).catch(() => [])
     ]);
 
-    return { feed, outgoing, rooms };
+    return { feed, outgoing, incoming, rooms };
 }
 
 async function load() {
@@ -76,7 +75,7 @@ async function load() {
         const campusValue = el("campus").value.trim();
 
         // 1) first try normal filter logic
-        let { feed, outgoing, rooms } = await fetchMatchBundle(false);
+        let { feed, outgoing, incoming, rooms } = await fetchMatchBundle(false);
 
         // 2) if no results and campus was entered, retry with relaxed campus search
         let usedRelaxedCampus = false;
@@ -86,12 +85,14 @@ async function load() {
             if (relaxedResult.feed.items.length > 0) {
                 feed = relaxedResult.feed;
                 outgoing = relaxedResult.outgoing;
+                incoming = relaxedResult.incoming;
                 rooms = relaxedResult.rooms;
                 usedRelaxedCampus = true;
             }
         }
 
         const outgoingByUser = new Map(outgoing.map(r => [r.toUserId, r]));
+        const incomingByUser = new Set(incoming.map(r => r.fromUserId));
         const roomByUser = new Map(
             rooms
                 .filter(r => r.otherUserId != null)
@@ -128,10 +129,12 @@ async function load() {
 
             if (roomId) {
                 actionsHtml += ` <a class="btn ghost" href="/chat.html?room=${roomId}">Open Chat</a>`;
+            } else if (incomingByUser.has(m.userId)) {
+                actionsHtml += ` <a class="btn secondary" href="/requests.html">Respond to Request</a>`;
             } else if (outgoingReq && outgoingReq.status === "PENDING") {
                 actionsHtml += ` <span class="badge">Request Pending</span>`;
             } else {
-                actionsHtml += ` <button class="btn" data-request="${m.userId}">Request Match</button>`;
+                actionsHtml += ` <button class="btn" data-request="${m.userId}">Send Roommate Request</button>`;
             }
 
             card.innerHTML = `
@@ -168,9 +171,14 @@ async function load() {
                 btn.disabled = true;
 
                 try {
-                    await apiFetch(`/api/requests/${toId}`, { method: "POST" });
-                    setMsg("Match request sent.");
+                    const request = await apiFetch(`/api/requests/${toId}`, {
+                        method: "POST",
+                        body: { purpose: "ROOMMATE" }
+                    });
                     await load();
+                    if (request.status === "PENDING" && request.fromUserId !== Number(toId)) {
+                        setMsg("Roommate request sent.");
+                    }
                 } catch (e) {
                     setMsg(e?.message || "Failed to send request");
                 } finally {

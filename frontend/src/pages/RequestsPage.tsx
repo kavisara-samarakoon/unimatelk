@@ -5,6 +5,11 @@ import { Avatar, Button, EmptyState, SkeletonCard, StatusBanner } from '../compo
 import { api, ApiError, type MatchRequestDto } from '../lib/api'
 import { safeAvatarUrl } from '../lib/media'
 
+function requestLabel(purpose: MatchRequestDto['purpose']) {
+  if (purpose === 'ROOMMATE') return 'Roommate request'
+  if (purpose === 'SOCIAL') return 'Friend request'
+  return 'Older request'
+}
 type AcceptedShortcut = {
   peerId: number
   peerName: string
@@ -45,7 +50,7 @@ export function RequestsPage() {
         navigate('/signin?next=%2Frequests', { replace: true })
         return
       }
-      setError(err instanceof Error ? err.message : 'Unable to load roommate requests.')
+      setError(err instanceof Error ? err.message : 'Unable to load connection requests.')
     } finally {
       if (!signal?.aborted) setLoading(false)
     }
@@ -69,7 +74,7 @@ export function RequestsPage() {
           navigate('/signin?next=%2Frequests', { replace: true })
           return
         }
-        setError(err instanceof Error ? err.message : 'Unable to load roommate requests.')
+        setError(err instanceof Error ? err.message : 'Unable to load connection requests.')
         setLoading(false)
       },
     )
@@ -97,7 +102,7 @@ export function RequestsPage() {
         peerName: req.fromName,
         roomId: room ? room.roomId : null,
       })
-      setFeedback(`Accepted roommate request from ${req.fromName}.`)
+      setFeedback(`Accepted ${requestLabel(req.purpose).toLowerCase()} from ${req.fromName}.`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not accept request.')
       await loadAll()
@@ -115,7 +120,7 @@ export function RequestsPage() {
     try {
       await api.rejectMatchRequest(req.id)
       setIncoming((prev) => prev.filter((item) => item.id !== req.id))
-      setFeedback(`Declined roommate request from ${req.fromName}.`)
+      setFeedback(`Declined ${requestLabel(req.purpose).toLowerCase()} from ${req.fromName}.`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not reject request.')
       await loadAll()
@@ -145,7 +150,7 @@ export function RequestsPage() {
   return (
     <AppShell
       eyebrow="Connections"
-      title="Roommate requests"
+      title="Connection requests"
       subtitle="Accept or decline incoming requests and manage your pending invitations."
       actions={
         <>
@@ -199,7 +204,7 @@ export function RequestsPage() {
               {incoming.length === 0 ? (
                 <EmptyState
                   title="No incoming requests"
-                  description="New roommate requests from compatible students will appear here."
+                  description="New roommate and friend requests will appear here."
                 />
               ) : (
                 <div className="app-stack-sm">
@@ -213,20 +218,18 @@ export function RequestsPage() {
                             <Avatar src={avatar} name={req.fromName} size="md" />
                             <div>
                               <h3 className="match-card-name">{req.fromName}</h3>
-                              <p className="app-caption">Sent {formatDate(req.createdAt)}</p>
+                              <p className="app-caption">{requestLabel(req.purpose)} · Sent {formatDate(req.createdAt)}</p>
                             </div>
                           </div>
                           <span className="badge badge--warm">{req.status}</span>
                         </div>
+                        {!req.purpose && <p className="app-muted">Decline this older request and ask the sender to send a new one.</p>}
                         <div className="btn-row">
-                          <Button
-                            type="button"
-                            size="sm"
-                            loading={busy}
-                            onClick={() => void handleAccept(req)}
-                          >
-                            Accept
-                          </Button>
+                          {req.purpose && (
+                            <Button type="button" size="sm" loading={busy} onClick={() => void handleAccept(req)}>
+                              Accept
+                            </Button>
+                          )}
                           <Button
                             type="button"
                             kind="secondary"
@@ -259,7 +262,7 @@ export function RequestsPage() {
               {outgoing.length === 0 ? (
                 <EmptyState
                   title="No pending sent requests"
-                  description="Send requests from Discovery when you find a promising roommate match."
+                  description="Send roommate requests from Discovery or friend requests from a student profile."
                   action={<Link to="/discover" className="btn btn--primary btn--sm">Discover matches</Link>}
                 />
               ) : (
@@ -273,11 +276,12 @@ export function RequestsPage() {
                             <Avatar name={req.toName} size="md" />
                             <div>
                               <h3 className="match-card-name">{req.toName}</h3>
-                              <p className="app-caption">Sent {formatDate(req.createdAt)}</p>
+                              <p className="app-caption">{requestLabel(req.purpose)} · Sent {formatDate(req.createdAt)}</p>
                             </div>
                           </div>
                           <span className="badge badge--warm">{req.status}</span>
                         </div>
+                        {!req.purpose && <p className="app-muted">Cancel this older request before sending a new one.</p>}
                         <div className="btn-row">
                           <Button
                             type="button"

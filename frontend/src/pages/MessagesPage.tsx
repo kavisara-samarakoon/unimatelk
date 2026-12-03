@@ -538,7 +538,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
         ) : rooms.length === 0 ? (
           <EmptyState
             title="No conversations yet"
-            description="Accept a roommate request or send a request from Discovery to start messaging."
+            description="Accept a roommate or friend request to start messaging."
             action={
               <div className="btn-row">
                 <Link to="/requests" className="btn btn--secondary btn--sm">View requests</Link>

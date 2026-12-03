@@ -24,7 +24,6 @@ function computeProfilePercent(profile: MyProfile | null): number {
     profile.degree,
     profile.yearOfStudy ? String(profile.yearOfStudy) : '',
     profile.gender,
-    profile.genderPreference,
     profile.moveInMonth,
     profile.bio,
     profile.profilePhotoPath,
@@ -239,7 +238,7 @@ export function DashboardPage() {
                     <span className="badge">{prefsCount}/7</span>
                   </Link>
                   <Link to="/requests" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
-                    <span>Review roommate requests</span>
+                    <span>Review requests</span>
                     <span className="badge">{data.incoming.length} incoming</span>
                   </Link>
                   <Link to="/friends" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
@@ -247,7 +246,7 @@ export function DashboardPage() {
                     <span className="badge">View</span>
                   </Link>
                   <Link to="/messages" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
-                    <span>Open roommate chat</span>
+                    <span>Open chat</span>
                     <span className="badge">{data.rooms.length} rooms</span>
                   </Link>
                   <Link to="/safety" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
@@ -266,7 +265,7 @@ export function DashboardPage() {
               <section className="app-card app-stack-sm" aria-labelledby="dash-inbox-heading">
                 <h2 id="dash-inbox-heading" className="app-h2">Recent conversations</h2>
                 {data.rooms.length === 0 ? (
-                  <p className="app-muted">Accepted roommate requests create private chat rooms automatically.</p>
+                  <p className="app-muted">Accepted roommate and friend requests open private chats.</p>
                 ) : (
                   <ul className="app-stack-sm" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
                     {data.rooms.slice(0, 4).map((room) => (

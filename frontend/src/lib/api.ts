@@ -22,7 +22,6 @@ export type MyProfile = {
   degree?: string | null
   yearOfStudy?: number | null
   gender?: string | null
-  genderPreference?: string | null
   moveInMonth?: string | null
   bio?: string | null
   profilePhotoPath?: string | null
@@ -40,7 +39,6 @@ export type UpsertProfileInput = {
   degree?: string
   yearOfStudy?: number | null
   gender?: string
-  genderPreference?: string
   moveInMonth?: string
   bio?: string
   contactVisible?: boolean | null
@@ -57,7 +55,6 @@ export type PublicProfile = {
   degree?: string | null
   yearOfStudy?: number | null
   gender?: string | null
-  genderPreference?: string | null
   moveInMonth?: string | null
   bio?: string | null
   profilePhotoPath?: string | null
@@ -107,11 +104,12 @@ export type MatchFeedFilters = {
   campus?: string
   degree?: string
   year?: number | string
-  genderPref?: string
   keyword?: string
   page?: number
   size?: number
 }
+
+export type ConnectionPurpose = 'ROOMMATE' | 'SOCIAL'
 
 export type MatchRequestDto = {
   id: number
@@ -120,6 +118,7 @@ export type MatchRequestDto = {
   fromPicture?: string | null
   toUserId: number
   toName: string
+  purpose: ConnectionPurpose | null
   status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'CANCELLED'
   createdAt: string
 }
@@ -455,7 +454,6 @@ export function createApiClient(
         campus: filters.campus,
         degree: filters.degree,
         year: filters.year,
-        genderPref: filters.genderPref,
         keyword: filters.keyword,
         page: filters.page ?? 0,
         size: filters.size ?? 10,
@@ -466,8 +464,8 @@ export function createApiClient(
       read<ExplainMatchResponse>(`/api/matches/explain/${encodeURIComponent(String(userId))}`, signal),
     incomingRequests: (signal?: AbortSignal) => read<MatchRequestDto[]>('/api/requests/incoming', signal),
     outgoingRequests: (signal?: AbortSignal) => read<MatchRequestDto[]>('/api/requests/outgoing', signal),
-    sendMatchRequest: (toUserId: number, signal?: AbortSignal) =>
-      mutate<MatchRequestDto>(`/api/requests/${encodeURIComponent(String(toUserId))}`, 'POST', undefined, signal),
+    sendMatchRequest: (toUserId: number, purpose: ConnectionPurpose, signal?: AbortSignal) =>
+      mutate<MatchRequestDto>(`/api/requests/${encodeURIComponent(String(toUserId))}`, 'POST', { purpose }, signal),
     acceptMatchRequest: (requestId: number, signal?: AbortSignal) =>
       mutate<MatchRequestDto>(`/api/requests/${encodeURIComponent(String(requestId))}/accept`, 'POST', undefined, signal),
     rejectMatchRequest: (requestId: number, signal?: AbortSignal) =>

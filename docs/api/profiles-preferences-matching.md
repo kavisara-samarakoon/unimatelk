@@ -116,7 +116,7 @@ This document defines the verified backend contract for the React + TypeScript f
 - **Auth**: Authenticated `ACTIVE` user.
 - **Privacy & Visibility Rules**:
   - Returns `400 Bad Request` (`{ "message": "Profile not found" }`) if profile does not exist, or (for non-self, non-approved-admin viewers) if the target user is not `ACTIVE` or is mutually blocked.
-  - `contactVisible` (`true`/`false`) and private contact fields (`phone`, `facebookUrl`, `instagramUrl`) are returned **only** when viewing your own profile, being an approved administrator, or having an `ACCEPTED` match request with a user who has enabled `contactVisible = true` (opt-out is strictly enforced server-side).
+  - `contactVisible` (`true`/`false`) and private contact fields (`phone`, `facebookUrl`, `instagramUrl`) are returned **only** when viewing your own profile, being an approved administrator, or having an `ACCEPTED` connection with a user who has enabled `contactVisible = true` (opt-out is strictly enforced server-side).
 - **Response (`200 OK`)**: `PublicProfile` DTO (`userId`, `name`, `campus`, `degree`, `yearOfStudy`, `gender`, `genderPreference`, `moveInMonth`, `bio`, `profilePhotoPath`, `coverPhotoPath`, `contactVisible`, plus gated contact fields).
 
 #### `GET /api/users/{id}` (Lightweight summary)
@@ -134,11 +134,11 @@ This document defines the verified backend contract for the React + TypeScript f
   - `campus` (`string`): Exact case-insensitive match. If omitted/blank, defaults to the caller's saved `profile.campus` (if non-blank).
   - `degree` (`string`): Case-insensitive substring match.
   - `year` (`integer`): Exact `yearOfStudy` match.
-  - `genderPref` (`string`): Overrides caller's saved `genderPreference` for this query (`""`, `"ANY"`, `"ALL"` match any gender; otherwise case-insensitive exact match). Mutual compatibility still requires caller's `gender` to satisfy candidate's `genderPreference`.
+  - `genderPref` (`string`): Deprecated compatibility parameter. The server ignores it and all saved `genderPreference` values when computing eligibility.
   - `keyword` (`string`): Case-insensitive substring match across `name`, `degree`, `bio`, and `campus`.
   - `page` (`int`, default `0`): Zero-based page index (`< 0` clamped to `0`).
   - `size` (`int`, default `10`): Page size (`<= 0` or `> 50` defaults to `10`).
-- **Exclusions**: Automatically excludes self, non-`ACTIVE` users, and mutually blocked users.
+- **Exclusions**: Automatically excludes self, non-`ACTIVE` users, mutually blocked users, and profiles outside the caller's eligible gender. Only declared Male–Male and Female–Female pairs are eligible. A missing profile, blank gender, or unsupported value yields no recommendations. Filtering happens before scoring, total count and pagination.
 - **Ordering**: Sorted deterministically by `matchPercent DESC`, then `userId ASC`.
 - **Response (`200 OK`)**:
   ```json
@@ -168,7 +168,7 @@ This document defines the verified backend contract for the React + TypeScript f
 
 #### `GET /api/matches/explain/{userId}`
 - **Auth**: Authenticated `ACTIVE` user.
-- **Exclusions**: Rejects self, non-`ACTIVE` targets, missing profiles, and mutually blocked users (`400 Bad Request`, `"Profile not found"`).
+- **Exclusions**: Rejects self, non-`ACTIVE` targets, mutually blocked users and any pair that fails the same-gender policy (`400 Bad Request`, `"Profile not found"`).
 - **Response (`200 OK`)**:
   ```json
   {
@@ -181,3 +181,5 @@ This document defines the verified backend contract for the React + TypeScript f
     ]
   }
   ```
+
+Roommate eligibility applies to discovery, explanations, and creation and acceptance of `ROOMMATE` requests. Friend requests use the explicit `SOCIAL` purpose and do not change eligibility. See [Roommate and friend requests](friends-requests-messaging.md#roommate-and-friend-requests).

@@ -66,7 +66,7 @@ export function FriendsPage() {
       ) : friends.length === 0 ? (
         <EmptyState
           title="No connected friends yet"
-          description="Send a roommate request on Discovery or accept an incoming request to unlock direct messaging."
+          description="Accept a roommate or friend request to unlock direct messaging."
           action={
             <div className="btn-row">
               <Link to="/requests" className="btn btn--secondary btn--sm">View requests</Link>

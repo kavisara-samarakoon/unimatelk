@@ -1,9 +1,11 @@
 package com.unimatelk.integration;
 
 import com.unimatelk.domain.AppUser;
+import com.unimatelk.domain.ConnectionPurpose;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.service.ChatService;
 import com.unimatelk.service.MatchRequestService;
+import com.unimatelk.service.MatchRequestTransactions;
 import com.unimatelk.service.SafetyService;
 import com.unimatelk.support.UploadTestSupport;
 import jakarta.servlet.http.HttpServletRequest;
@@ -19,6 +21,7 @@ import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.annotation.DirtiesContext;
@@ -42,6 +45,7 @@ import java.net.http.WebSocket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -49,6 +53,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
@@ -57,7 +62,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.function.Supplier;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -67,12 +72,14 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnabledIfEnvironmentVariable(named = "UNIMATELK_DISPOSABLE_MYSQL_TEST", matches = "true")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class B03MySqlIntegrationTest {
+    private static final Map<String, String> FRIEND_REQUEST = Map.of("purpose", "SOCIAL");
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static Path uploads;
     @LocalServerPort int port;
     @Autowired JdbcTemplate jdbc;
     @Autowired AppUserRepository users;
     @Autowired MatchRequestService requests;
+    @Autowired MatchRequestTransactions matchTransactions;
     @Autowired PlatformTransactionManager transactions;
     @Autowired ChatService chat;
     @Autowired SafetyService safety;
@@ -223,7 +230,7 @@ class B03MySqlIntegrationTest {
         Client first = signup("First");
         Client second = signup("Second");
         Client third = signup("Third");
-        first.call(400, "POST", "/api/requests/" + first.id, null);
+        first.call(400, "POST", "/api/requests/" + first.id, FRIEND_REQUEST);
         long rejected = create(first, second);
         third.call(403, "POST", "/api/requests/" + rejected + "/accept", null);
         first.call(403, "POST", "/api/requests/" + rejected + "/reject", null);
@@ -236,17 +243,17 @@ class B03MySqlIntegrationTest {
         assertEquals(0, second.get("/api/requests/incoming").size());
 
         second.call(200, "POST", "/api/safety/block/" + first.id, null);
-        first.call(400, "POST", "/api/requests/" + second.id, null);
+        first.call(400, "POST", "/api/requests/" + second.id, FRIEND_REQUEST);
         second.call(200, "DELETE", "/api/safety/block/" + first.id, null);
         jdbc.update("update users set status='BANNED' where id=?", second.id);
-        first.call(400, "POST", "/api/requests/" + second.id, null);
+        first.call(400, "POST", "/api/requests/" + second.id, FRIEND_REQUEST);
         jdbc.update("update users set status='ACTIVE' where id=?", second.id);
 
         AppUser a = users.findById(first.id).orElseThrow();
         AppUser b = users.findById(second.id).orElseThrow();
-        var copies = race(() -> requests.create(a, b.getId()).getId(),
-                () -> requests.create(b, a.getId()).getId(),
-                () -> requests.create(a, b.getId()).getId());
+        var copies = race(() -> requests.create(a, b.getId(), ConnectionPurpose.SOCIAL).getId(),
+                () -> requests.create(b, a.getId(), ConnectionPurpose.SOCIAL).getId(),
+                () -> requests.create(a, b.getId(), ConnectionPurpose.SOCIAL).getId());
         assertTrue(copies.stream().allMatch(copies.getFirst()::equals));
         long pending = copies.getFirst();
         long to = jdbc.queryForObject("select to_user_id from match_requests where id=?", Long.class, pending);
@@ -259,7 +266,7 @@ class B03MySqlIntegrationTest {
         assertEquals("PENDING", jdbc.queryForObject("select status from match_requests where id=?", String.class, pending));
         assertEquals(0, first.get("/api/chat/rooms").size());
 
-        Supplier<Boolean> accept = () -> {
+        Callable<Boolean> accept = () -> {
             try {
                 requests.accept(recipient, pending);
                 return true;
@@ -287,6 +294,109 @@ class B03MySqlIntegrationTest {
         safety.unblock(b, a.getId());
         failSendAfterConcurrentChange(tx, a, room,
                 () -> jdbc.update("update users set status='BANNED' where id=?", b.getId()), AccessDeniedException.class);
+    }
+
+    @Test
+    void unrelatedPairsCanSendAndAcceptConcurrentlyOverHttp() throws Exception {
+        for (int round = 0; round < 3; round++) {
+            var senders = new ArrayList<Client>();
+            var recipients = new ArrayList<Client>();
+            for (int pair = 0; pair < 4; pair++) {
+                senders.add(signup("Concurrent sender"));
+                recipients.add(signup("Concurrent recipient"));
+            }
+            long roomsBefore = jdbc.queryForObject("select count(*) from chat_rooms", Long.class);
+            var ids = race(() -> create(senders.get(0), recipients.get(0)),
+                    () -> create(senders.get(1), recipients.get(1)),
+                    () -> create(senders.get(2), recipients.get(2)),
+                    () -> create(senders.get(3), recipients.get(3)));
+            for (int pair = 0; pair < 4; pair++) {
+                var pending = recipients.get(pair).get("/api/requests/incoming");
+                assertEquals(1, pending.size());
+                assertEquals(ids.get(pair).longValue(), pending.get(0).get("id").asLong());
+            }
+            assertEquals(roomsBefore, jdbc.queryForObject("select count(*) from chat_rooms", Long.class));
+
+            var accepted = race(() -> acceptPending(recipients.get(0), ids.get(0)),
+                    () -> acceptPending(recipients.get(1), ids.get(1)),
+                    () -> acceptPending(recipients.get(2), ids.get(2)),
+                    () -> acceptPending(recipients.get(3), ids.get(3)));
+            assertEquals(ids, accepted);
+            for (int pair = 0; pair < 4; pair++) {
+                var sender = senders.get(pair);
+                var recipient = recipients.get(pair);
+                var rooms = sender.get("/api/chat/rooms");
+                assertEquals(1, rooms.size());
+                long room = rooms.get(0).get("roomId").asLong();
+                roomIds.add(room);
+                assertEquals(recipient.id, rooms.get(0).get("otherUserId").asLong());
+                assertEquals(2L, jdbc.queryForObject("select count(*) from chat_members where room_id=?", Long.class, room));
+                assertEquals(1L, jdbc.queryForObject("""
+                        select count(*) from match_requests
+                        where from_user_id in (?,?) and to_user_id in (?,?) and status in ('PENDING','ACCEPTED')
+                        """, Long.class, sender.id, recipient.id, sender.id, recipient.id));
+                assertEquals("ACCEPTED", jdbc.queryForObject("select status from match_requests where id=?",
+                        String.class, ids.get(pair)));
+            }
+            assertEquals(roomsBefore + 4, jdbc.queryForObject("select count(*) from chat_rooms", Long.class));
+        }
+    }
+
+    @Test
+    void retryStartsWithRolledBackMySqlStateAndRechecksEligibility() throws Exception {
+        Client first = signup("Retry sender");
+        Client second = signup("Retry recipient");
+        for (Client client : List.of(first, second)) {
+            client.call(200, "PUT", "/api/my/profile", Map.of("gender", "FEMALE"));
+        }
+        AppUser actor = users.findById(first.id).orElseThrow();
+        var attempts = new AtomicInteger();
+        var failure = assertThrows(IllegalArgumentException.class, () -> matchTransactions.run(() -> {
+            if (attempts.incrementAndGet() == 1) {
+                requests.create(actor, second.id, ConnectionPurpose.ROOMMATE);
+                // Use the observed driver signal to test rollback deterministically against a real database.
+                throw new CannotAcquireLockException("Controlled deadlock signal",
+                        new SQLException("Controlled deadlock signal", "40001", 1213));
+            }
+            assertEquals(0L, jdbc.queryForObject("select count(*) from match_requests where from_user_id=?",
+                    Long.class, first.id));
+            jdbc.update("update profiles set gender='MALE' where user_id=?", second.id);
+            return requests.create(actor, second.id, ConnectionPurpose.ROOMMATE);
+        }));
+        assertTrue(failure.getMessage().contains("same eligible gender"));
+        assertEquals(2, attempts.get());
+        assertEquals(0, first.get("/api/requests/outgoing").size());
+        assertEquals(0, second.get("/api/chat/rooms").size());
+        assertEquals("FEMALE", jdbc.queryForObject("select gender from profiles where user_id=?", String.class, second.id));
+    }
+
+    @Test
+    void simultaneousDifferentPurposesLeaveOnePendingConnection() throws Exception {
+        Client first = signup("Roommate Sender");
+        Client second = signup("Friend Sender");
+        for (Client client : List.of(first, second)) {
+            client.call(200, "PUT", "/api/my/profile", Map.of("gender", "FEMALE"));
+        }
+        AppUser a = users.findById(first.id).orElseThrow();
+        AppUser b = users.findById(second.id).orElseThrow();
+        var created = race(() -> tryCreate(a, b, ConnectionPurpose.ROOMMATE),
+                () -> tryCreate(b, a, ConnectionPurpose.SOCIAL));
+        assertEquals(1, created.stream().filter(Boolean::booleanValue).count());
+        var rows = jdbc.queryForList("SELECT purpose FROM match_requests WHERE from_user_id IN (?, ?) AND to_user_id IN (?, ?)",
+                String.class, first.id, second.id, first.id, second.id);
+        assertEquals(List.of(created.getFirst() ? "ROOMMATE" : "SOCIAL"), rows);
+        assertEquals(0, first.get("/api/chat/rooms").size());
+        assertEquals(0, second.get("/api/chat/rooms").size());
+    }
+
+    private boolean tryCreate(AppUser from, AppUser to, ConnectionPurpose purpose) {
+        try {
+            requests.create(from, to.getId(), purpose);
+            return true;
+        } catch (IllegalArgumentException conflict) {
+            assertEquals("A different request is already pending for this connection", conflict.getMessage());
+            return false;
+        }
     }
 
     private void failSendAfterConcurrentChange(TransactionTemplate tx, AppUser sender, long room,
@@ -319,13 +429,13 @@ class B03MySqlIntegrationTest {
     }
 
     @SafeVarargs
-    private static <T> List<T> race(Supplier<T>... operations) throws Exception {
+    private static <T> List<T> race(Callable<T>... operations) throws Exception {
         var ready = new CountDownLatch(operations.length);
         var begin = new CountDownLatch(1);
         try (var workers = Executors.newFixedThreadPool(operations.length)) {
             var results = new ArrayList<java.util.concurrent.Future<T>>();
             for (var operation : operations) {
-                results.add(workers.submit(() -> { ready.countDown(); await(begin); return operation.get(); }));
+                results.add(workers.submit(() -> { ready.countDown(); await(begin); return operation.call(); }));
             }
             await(ready);
             begin.countDown();
@@ -354,7 +464,13 @@ class B03MySqlIntegrationTest {
     }
 
     private long create(Client from, Client to) throws Exception {
-        return from.call(200, "POST", "/api/requests/" + to.id, null).get("id").asLong();
+        return from.call(200, "POST", "/api/requests/" + to.id, FRIEND_REQUEST).get("id").asLong();
+    }
+
+    private long acceptPending(Client recipient, long requestId) throws Exception {
+        var request = recipient.call(200, "POST", "/api/requests/" + requestId + "/accept", null);
+        assertEquals("ACCEPTED", request.get("status").asString());
+        return request.get("id").asLong();
     }
 
     private long accept(Client from, Client to) throws Exception {

@@ -27,7 +27,6 @@ function OnboardingForm() {
   const [degree, setDegree] = useState('')
   const [yearOfStudy, setYearOfStudy] = useState('1')
   const [gender, setGender] = useState('')
-  const [genderPreference, setGenderPreference] = useState('ANY')
   const [moveInMonth, setMoveInMonth] = useState('')
   const [prefs, setPrefs] = useState(EMPTY_PREFERENCES)
 
@@ -73,7 +72,6 @@ function OnboardingForm() {
         setDegree(profile.degree ?? '')
         setYearOfStudy(String(profile.yearOfStudy ?? 1))
         setGender(profile.gender ?? '')
-        setGenderPreference(profile.genderPreference || 'ANY')
         setMoveInMonth(profile.moveInMonth ?? '')
         setPrefs(normalizePreferences(savedPrefs))
       } catch (error) {
@@ -125,7 +123,6 @@ function OnboardingForm() {
         degree: degree.trim(),
         yearOfStudy: parsedYear,
         gender,
-        genderPreference: genderPreference || 'ANY',
         moveInMonth: moveInMonth.trim() || undefined,
       })
 
@@ -248,20 +245,6 @@ function OnboardingForm() {
                     onChange={(event) => setGender(event.target.value)}
                   >
                     <option value="">Select gender</option>
-                    <option value="MALE">Male</option>
-                    <option value="FEMALE">Female</option>
-                    <option value="OTHER">Other</option>
-                  </select>
-                </Field>
-
-                <Field label="Preferred roommate gender" htmlFor="onb-gender-pref">
-                  <select
-                    id="onb-gender-pref"
-                    className="select"
-                    value={genderPreference}
-                    onChange={(event) => setGenderPreference(event.target.value)}
-                  >
-                    <option value="ANY">Any</option>
                     <option value="MALE">Male</option>
                     <option value="FEMALE">Female</option>
                     <option value="OTHER">Other</option>

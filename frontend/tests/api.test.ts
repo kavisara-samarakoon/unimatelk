@@ -151,6 +151,8 @@ test('request, safety, and admin API client helpers encode CSRF and payloads acc
     if (path === '/api/csrf') return Response.json({ headerName: 'X-XSRF-TOKEN', token: 'tok' })
     return Response.json({ ok: true })
   })
+  await client.sendMatchRequest(18, 'ROOMMATE')
+  await client.sendMatchRequest(19, 'SOCIAL')
   await client.acceptMatchRequest(44)
   await client.cancelMatchRequest(45)
   await client.reportUser(19, { reason: 'Harassment', details: 'Repeated spam' })
@@ -159,13 +161,18 @@ test('request, safety, and admin API client helpers encode CSRF and payloads acc
   assert.deepEqual(
     writes.map((w) => [w.method, w.path]),
     [
+      ['POST', '/api/requests/18'],
+      ['POST', '/api/requests/19'],
       ['POST', '/api/requests/44/accept'],
       ['DELETE', '/api/requests/45'],
       ['POST', '/api/safety/report/19'],
       ['PATCH', '/api/admin/users/19/status'],
     ],
   )
-  assert.equal(JSON.parse(writes[3]?.body ?? '{}').status, 'TEMP_BLOCKED')
+  assert.deepEqual(JSON.parse(writes[0]?.body ?? '{}'), { purpose: 'ROOMMATE' })
+  assert.deepEqual(JSON.parse(writes[1]?.body ?? '{}'), { purpose: 'SOCIAL' })
+  assert.equal(writes[2]?.body, undefined)
+  assert.equal(JSON.parse(writes[5]?.body ?? '{}').status, 'TEMP_BLOCKED')
 })
 
 test('confirmed logout leaves fresh CSRF acquisition to the next mutation', async () => {

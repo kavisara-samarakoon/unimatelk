@@ -6,18 +6,24 @@ Use the routes below for the React client. Each route requires a valid Spring Se
 
 **`GET /api/friends`** returns a list of `{ id, name, email, picture, role, status }`. The `picture` field can be null. A friend is the other participant in an accepted request. Each friend appears once. Accounts hidden by a block in either direction or an inactive status are omitted. There is no separate friend creation or removal endpoint. Blocking via `POST /api/safety/block/{userId}` suppresses the relationship without deleting the accepted request or its messages. `DELETE /api/safety/block/{userId}` removes the caller’s block.
 
-## Match requests
+## Roommate and friend requests
 
 | Route | Behavior |
 | --- | --- |
-| `POST /api/requests/{toUserId}` | Sends a request or returns the existing accepted or pending request for the pair. A reciprocal send leaves the existing request pending for its recipient to explicitly accept. |
+| `POST /api/requests/{toUserId}` | Requires JSON `{"purpose":"ROOMMATE"}` or `{"purpose":"SOCIAL"}`. Sends a request or returns an existing pending or accepted request of the same purpose. A reciprocal send leaves the existing request pending for its recipient to accept. |
 | `GET /api/requests/incoming` | Returns the caller’s pending received requests with available peers. |
 | `GET /api/requests/outgoing` | Returns the caller’s pending sent requests with available peers. |
-| `POST /api/requests/{requestId}/accept` | Only the recipient can accept a pending request. Acceptance and creation or reuse of the pair’s conversation commit together. |
+| `POST /api/requests/{requestId}/accept` | Only the recipient can accept a typed pending request. Omit the body. Only the persisted purpose governs acceptance. Acceptance and creation or reuse of the pair’s conversation commit together. |
 | `POST /api/requests/{requestId}/reject` | Only the recipient can reject a pending request. |
 | `DELETE /api/requests/{requestId}` | Only the sender can cancel a pending request. |
 
-Request responses use `{ id, fromUserId, fromName, fromPicture, toUserId, toName, status, createdAt }`. Status values are `PENDING`, `ACCEPTED`, `REJECTED`, and `CANCELLED`. A subsequent send in the same direction can reopen a rejected or cancelled request. Self-requests, unavailable peers, and invalid transitions return `400`. Actions owned by another participant return `403`. If a repeated accept gets `400` after another device accepted it, refresh friends and rooms.
+Request responses use `{ id, fromUserId, fromName, fromPicture, toUserId, toName, purpose, status, createdAt }`. Status values are `PENDING`, `ACCEPTED`, `REJECTED`, and `CANCELLED`.
+
+- Both participants must declare the same supported gender to create or accept a `ROOMMATE` request. The server checks current profile data at both transitions. `SOCIAL` requests have no gender restriction and use the existing availability, blocking, session and CSRF checks. A friend connection does not confer roommate eligibility.
+- A pair has at most one active connection workflow. Starting another purpose while a request is pending or a connection is accepted returns `400`. A subsequent send in the same direction can reopen a rejected or cancelled request of that same purpose. After a pending request is closed, sending a different purpose creates a separate record and preserves the earlier one.
+- A null purpose means the request predates typed connections. Accepted historical relationships keep existing friendship, messaging and privacy behavior. A historical pending request may be rejected by its recipient or cancelled by its sender. Its acceptance returns `400`. Submit a new explicitly typed request after closing it.
+- Missing or invalid purpose, self-requests, unavailable peers, ineligible roommate requests, and invalid transitions return `400`. Actions owned by another participant return `403`. If a repeated accept gets `400` after another device accepted it, refresh friends and rooms.
+- A request write that remains blocked by database deadlocks after bounded retries returns `503` with a message inviting the caller to try again.
 
 ## Rooms & message history
 

@@ -18,7 +18,6 @@ function FilterBar({
   initialCampus,
   initialDegree,
   initialYear,
-  initialGenderPref,
   initialKeyword,
   myCampus,
   onApply,
@@ -27,14 +26,12 @@ function FilterBar({
   initialCampus: string
   initialDegree: string
   initialYear: string
-  initialGenderPref: string
   initialKeyword: string
   myCampus: string | null
   onApply: (next: {
     campus: string
     degree: string
     year: string
-    genderPref: string
     keyword: string
   }) => void
   onReset: () => void
@@ -42,7 +39,6 @@ function FilterBar({
   const [campusInput, setCampusInput] = useState(initialCampus)
   const [degreeInput, setDegreeInput] = useState(initialDegree)
   const [yearInput, setYearInput] = useState(initialYear)
-  const [genderPrefInput, setGenderPrefInput] = useState(initialGenderPref)
   const [keywordInput, setKeywordInput] = useState(initialKeyword)
   const [mobileOpen, setMobileOpen] = useState(false)
 
@@ -50,7 +46,6 @@ function FilterBar({
     initialCampus,
     initialDegree,
     initialYear,
-    initialGenderPref,
     initialKeyword,
   ].filter((value) => value.trim() !== '').length
 
@@ -61,7 +56,6 @@ function FilterBar({
       campus: campusInput,
       degree: degreeInput,
       year: yearInput,
-      genderPref: genderPrefInput,
       keyword: keywordInput,
     })
   }
@@ -137,21 +131,6 @@ function FilterBar({
           </select>
         </Field>
 
-        <Field label="Gender filter" htmlFor="disc-gender">
-          <select
-            id="disc-gender"
-            className="select"
-            value={genderPrefInput}
-            onChange={(event) => setGenderPrefInput(event.target.value)}
-          >
-            <option value="">Profile default</option>
-            <option value="ANY">Any gender</option>
-            <option value="MALE">Male</option>
-            <option value="FEMALE">Female</option>
-            <option value="OTHER">Other</option>
-          </select>
-        </Field>
-
         <div className="btn-row">
           <Button type="submit" size="sm">Apply</Button>
           <Button type="button" kind="ghost" size="sm" onClick={onReset}>
@@ -170,7 +149,6 @@ export function DiscoverPage() {
   const activeCampus = searchParams.get('campus') ?? ''
   const activeDegree = searchParams.get('degree') ?? ''
   const activeYear = searchParams.get('year') ?? ''
-  const activeGenderPref = searchParams.get('genderPref') ?? ''
   const activeKeyword = searchParams.get('keyword') ?? ''
   const activePage = Math.max(0, Number.parseInt(searchParams.get('page') ?? '0', 10) || 0)
   const queryKey = searchParams.toString()
@@ -224,7 +202,6 @@ export function DiscoverPage() {
         campus: activeCampus || undefined,
         degree: activeDegree || undefined,
         year: activeYear ? Number(activeYear) : undefined,
-        genderPref: activeGenderPref || undefined,
         keyword: activeKeyword || undefined,
         page: activePage,
         size: PAGE_SIZE,
@@ -250,14 +227,13 @@ export function DiscoverPage() {
       },
     )
     return () => controller.abort()
-  }, [activeCampus, activeDegree, activeYear, activeGenderPref, activeKeyword, activePage, queryKey, navigate])
+  }, [activeCampus, activeDegree, activeYear, activeKeyword, activePage, queryKey, navigate])
 
   const applyParams = useCallback(
     (next: {
       campus?: string
       degree?: string
       year?: string
-      genderPref?: string
       keyword?: string
       page?: number
     }) => {
@@ -265,7 +241,6 @@ export function DiscoverPage() {
       if (next.campus?.trim()) params.set('campus', next.campus.trim())
       if (next.degree?.trim()) params.set('degree', next.degree.trim())
       if (next.year?.trim()) params.set('year', next.year.trim())
-      if (next.genderPref?.trim()) params.set('genderPref', next.genderPref.trim())
       if (next.keyword?.trim()) params.set('keyword', next.keyword.trim())
       if (next.page && next.page > 0) params.set('page', String(next.page))
       setSearchParams(params)
@@ -283,13 +258,18 @@ export function DiscoverPage() {
     setActionMessage(null)
     setActionError(null)
     try {
-      const res = await api.sendMatchRequest(candidate.userId)
-      const nextRel: PeerRelation = res?.status === 'ACCEPTED' ? 'CONNECTED' : 'OUTGOING_PENDING'
+      const res = await api.sendMatchRequest(candidate.userId, 'ROOMMATE')
+      if (!res) throw new Error('Could not confirm the roommate request. Refresh Requests to check its status.')
+      const nextRel: PeerRelation = res.status === 'ACCEPTED'
+        ? 'CONNECTED'
+        : res.fromUserId === candidate.userId ? 'INCOMING_PENDING' : 'OUTGOING_PENDING'
       setRelations((prev) => ({ ...prev, [candidate.userId]: nextRel }))
       setActionMessage(
         nextRel === 'CONNECTED'
           ? `Connected with ${candidate.name}. Open Chat to start messaging.`
-          : `Roommate request sent to ${candidate.name}.`,
+          : nextRel === 'INCOMING_PENDING'
+            ? `${candidate.name} already sent you a roommate request.`
+            : `Roommate request sent to ${candidate.name}.`,
       )
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Unable to send roommate request.')
@@ -327,11 +307,7 @@ export function DiscoverPage() {
     <AppShell
       eyebrow="Discovery"
       title="Find compatible roommates"
-      subtitle={
-        myCampus && !activeCampus
-          ? `Filtering within ${myCampus} by default. Enter a campus or adjust filters anytime.`
-          : 'Search verified active students ranked deterministically by lifestyle compatibility.'
-      }
+      subtitle="Roommate recommendations are limited to students of the same gender."
       actions={
         <Link to="/preferences" className="btn btn--secondary btn--sm">Adjust preferences</Link>
       }
@@ -342,7 +318,6 @@ export function DiscoverPage() {
           initialCampus={activeCampus}
           initialDegree={activeDegree}
           initialYear={activeYear}
-          initialGenderPref={activeGenderPref}
           initialKeyword={activeKeyword}
           myCampus={myCampus}
           onApply={(next) => applyParams({ ...next, page: 0 })}
@@ -370,7 +345,7 @@ export function DiscoverPage() {
         ) : !feed || feed.items.length === 0 ? (
           <EmptyState
             title="No matching students found"
-            description="Try clearing a filter, broadening gender preference to Any, or updating your campus in Profile."
+            description="Try clearing a filter or checking your campus and gender in Profile."
             action={
               <div className="btn-row">
                 <Button type="button" kind="secondary" size="sm" onClick={handleClearFilters}>
@@ -448,7 +423,7 @@ export function DiscoverPage() {
                           loading={busy}
                           onClick={() => void handleSendRequest(candidate)}
                         >
-                          {busy ? 'Sending...' : 'Send request'}
+                          {busy ? 'Sending...' : 'Send roommate request'}
                         </Button>
                       )}
                     </div>
@@ -469,7 +444,6 @@ export function DiscoverPage() {
                       campus: activeCampus,
                       degree: activeDegree,
                       year: activeYear,
-                      genderPref: activeGenderPref,
                       keyword: activeKeyword,
                       page: Math.max(0, currentPage - 1),
                     })
@@ -488,7 +462,6 @@ export function DiscoverPage() {
                       campus: activeCampus,
                       degree: activeDegree,
                       year: activeYear,
-                      genderPref: activeGenderPref,
                       keyword: activeKeyword,
                       page: currentPage + 1,
                     })

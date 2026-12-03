@@ -53,7 +53,7 @@ class MatchingServiceTest {
         when(prefRepo.findByUser(oppositeUser)).thenReturn(Optional.of(diffPref));
         when(profileRepo.findAll()).thenReturn(List.of(myProfile, p2, p3));
 
-        MatchDtos.FeedResponse feed = matching.getFeed(me, null, null, null, null, null, 0, 10);
+        MatchDtos.FeedResponse feed = matching.getFeed(me, null, null, null, null, 0, 10);
         assertEquals(2, feed.total());
         assertEquals(2L, feed.items().get(0).userId());
         assertEquals(100, feed.items().get(0).matchPercent());
@@ -89,64 +89,91 @@ class MatchingServiceTest {
         ));
 
         // Missing preferences -> both score identically and must sort deterministically by userId ASC
-        MatchDtos.FeedResponse feed = matching.getFeed(me, null, null, null, null, null, 0, 10);
+        MatchDtos.FeedResponse feed = matching.getFeed(me, null, null, null, null, 0, 10);
         assertEquals(2, feed.total());
         assertEquals(List.of(20L, 30L), feed.items().stream().map(MatchDtos.MatchCard::userId).toList());
         assertTrue(feed.items().get(0).matchPercent() >= 0 && feed.items().get(0).matchPercent() <= 100);
     }
 
     @Test
-    void filtersByCampusDegreeYearGenderPrefAndKeywordAndHandlesEmptyAndOverflowPages() {
-        AppUser femaleAny = user(10L, "Nethmi", "ACTIVE");
-        AppUser femaleFemaleOnly = user(11L, "Kavindi", "ACTIVE");
-        AppUser kandyStudent = user(12L, "Kasun", "ACTIVE");
+    void usesDeclaredGenderBeforeRankingCountingAndPagingAndIgnoresSavedPreferences() {
+        Profile female = profile(user(10L, "Nethmi", "ACTIVE"), "Colombo", "Data Science", 3, "FEMALE", "ANY", "");
+        Profile male = profile(user(11L, "Kasun", "ACTIVE"), "Colombo", "Software Engineering", 2, " male ", "FEMALE", "");
+        Profile anotherMale = profile(user(12L, "Peer", "ACTIVE"), "Colombo", "Software Engineering", 2, "MALE", "ALL", "");
+        Profile other = profile(user(13L, "Other", "ACTIVE"), "Colombo", "Software Engineering", 2, "OTHER", "ANY", "");
+        Profile missing = profile(user(14L, "Missing", "ACTIVE"), "Colombo", "Software Engineering", 2, null, "ANY", "");
+        myProfile.setGenderPreference("FEMALE");
+        when(profileRepo.findAll()).thenReturn(List.of(female, anotherMale, missing, male, myProfile, other));
 
-        Profile p10 = profile(femaleAny, "Colombo", "Data Science", 3, "FEMALE", "ALL", "Reads books");
-        Profile p11 = profile(femaleFemaleOnly, "Colombo", "Software Engineering", 2, "FEMALE", "FEMALE", "Quiet");
-        Profile p12 = profile(kandyStudent, "Peradeniya", "Software Engineering", 2, "MALE", "ANY", "Music");
-
-        when(profileRepo.findAll()).thenReturn(List.of(myProfile, p10, p11, p12));
-
-        // femaleFemaleOnly rejects MALE me; default campus Colombo excludes Peradeniya
-        var defaultFeed = matching.getFeed(me, null, null, null, null, null, 0, 10);
-        assertEquals(List.of(10L), defaultFeed.items().stream().map(MatchDtos.MatchCard::userId).toList());
-
-        // Missing caller profile still respects genderPref filter & candidate's genderPreference
-        when(profileRepo.findByUser(me)).thenReturn(Optional.empty());
-        var noMyProfileFeed = matching.getFeed(me, "Colombo", null, null, "FEMALE", null, 0, 10);
-        assertEquals(List.of(10L), noMyProfileFeed.items().stream().map(MatchDtos.MatchCard::userId).toList());
-
-        // Restore myProfile; explicit campus, degree, year, keyword (matches user name)
-        when(profileRepo.findByUser(me)).thenReturn(Optional.of(myProfile));
-        var kandyFeed = matching.getFeed(me, "Peradeniya", "software", 2, "male", "kasun", -5, 100);
-        assertEquals(0, kandyFeed.page());
-        assertEquals(10, kandyFeed.size());
-        assertEquals(List.of(12L), kandyFeed.items().stream().map(MatchDtos.MatchCard::userId).toList());
-
-        // Huge page number does not overflow
-        var overflow = matching.getFeed(me, null, null, null, null, null, Integer.MAX_VALUE, 10);
+        var first = matching.getFeed(me, null, null, null, null, 0, 1);
+        var second = matching.getFeed(me, null, null, null, null, 1, 1);
+        var overflow = matching.getFeed(me, null, null, null, null, Integer.MAX_VALUE, 1);
+        assertEquals(2, first.total());
+        assertEquals(2, second.total());
+        assertEquals(2, overflow.total());
+        assertEquals(11L, first.items().getFirst().userId());
+        assertEquals(12L, second.items().getFirst().userId());
         assertTrue(overflow.items().isEmpty());
-        assertEquals(1, overflow.total());
+        verify(prefRepo, never()).findByUser(female.getUser());
+        verify(prefRepo, never()).findByUser(other.getUser());
+        verify(prefRepo, never()).findByUser(missing.getUser());
+
+        myProfile.setGender("FEMALE");
+        myProfile.setGenderPreference("MALE");
+        assertEquals(List.of(10L), matching.getFeed(me, null, null, null, null, 0, 10)
+                .items().stream().map(MatchDtos.MatchCard::userId).toList());
+
+        for (String unsupported : java.util.Arrays.asList(null, "", "OTHER", "Unknown")) {
+            myProfile.setGender(unsupported);
+            assertEquals(0, matching.getFeed(me, null, null, null, null, 0, 10).total());
+        }
+        when(profileRepo.findByUser(me)).thenReturn(Optional.empty());
+        assertEquals(0, matching.getFeed(me, "Colombo", null, null, null, 0, 10).total());
+    }
+
+    @Test
+    void keepsOtherSearchFiltersAndNormalizesPagingBounds() {
+        Profile kandyPeer = profile(user(12L, "Kasun", "ACTIVE"), "Peradeniya", "Software Engineering", 2, "MALE", "ANY", "Music");
+        Profile wrongYear = profile(user(13L, "Kasun", "ACTIVE"), "Peradeniya", "Software Engineering", 3, "MALE", "ANY", "Music");
+        Profile wrongDegree = profile(user(14L, "Kasun", "ACTIVE"), "Peradeniya", "Chemistry", 2, "MALE", "ANY", "Music");
+        Profile wrongKeyword = profile(user(15L, "Peer", "ACTIVE"), "Peradeniya", "Software Engineering", 2, "MALE", "ANY", "Music");
+        when(profileRepo.findAll()).thenReturn(List.of(myProfile, kandyPeer, wrongYear, wrongDegree, wrongKeyword));
+
+        assertEquals(0, matching.getFeed(me, null, null, null, null, 0, 10).total());
+        var feed = matching.getFeed(me, "Peradeniya", "software", 2, "kasun", -5, 100);
+        assertEquals(0, feed.page());
+        assertEquals(10, feed.size());
+        assertEquals(List.of(12L), feed.items().stream().map(MatchDtos.MatchCard::userId).toList());
     }
 
     @Test
     void explainRejectsSelfInactiveAndBlockedUsers() {
-        assertThrows(IllegalArgumentException.class, () -> matching.explain(me, myProfile));
+        assertThrows(IllegalArgumentException.class, () -> matching.explain(me, me.getId()));
 
         AppUser blocked = user(20L, "Blocked", "ACTIVE");
         Profile blockedProfile = profile(blocked, "Colombo", "SE", 2, "MALE", "ANY", "");
+        when(profileRepo.findByUserId(blocked.getId())).thenReturn(Optional.of(blockedProfile));
         when(blockRepo.existsEitherDirection(me, blocked)).thenReturn(true);
-        assertThrows(IllegalArgumentException.class, () -> matching.explain(me, blockedProfile));
+        assertThrows(IllegalArgumentException.class, () -> matching.explain(me, blocked.getId()));
 
         AppUser inactive = user(21L, "Banned", "BANNED");
         Profile inactiveProfile = profile(inactive, "Colombo", "SE", 2, "MALE", "ANY", "");
-        assertThrows(IllegalArgumentException.class, () -> matching.explain(me, inactiveProfile));
+        when(profileRepo.findByUserId(inactive.getId())).thenReturn(Optional.of(inactiveProfile));
+        assertThrows(IllegalArgumentException.class, () -> matching.explain(me, inactive.getId()));
 
         AppUser active = user(22L, "Valid", "ACTIVE");
         Profile activeProfile = profile(active, "Colombo", "SE", 2, "MALE", "ANY", "");
-        MatchDtos.ExplainResponse explain = matching.explain(me, activeProfile);
+        when(profileRepo.findByUserId(active.getId())).thenReturn(Optional.of(activeProfile));
+        MatchDtos.ExplainResponse explain = matching.explain(me, active.getId());
         assertEquals(22L, explain.userId());
         assertTrue(explain.matchPercent() >= 0 && explain.matchPercent() <= 100);
+        activeProfile.setGender("FEMALE");
+        assertThrows(IllegalArgumentException.class, () -> matching.explain(me, active.getId()));
+        activeProfile.setGender("OTHER");
+        assertThrows(IllegalArgumentException.class, () -> matching.explain(me, active.getId()));
+        activeProfile.setGender("MALE");
+        myProfile.setGender(null);
+        assertThrows(IllegalArgumentException.class, () -> matching.explain(me, active.getId()));
     }
 
     private static AppUser user(long id, String name, String status) {

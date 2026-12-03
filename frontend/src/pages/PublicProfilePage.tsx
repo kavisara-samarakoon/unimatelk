@@ -100,7 +100,7 @@ export function PublicProfilePage() {
   const roomId = loaded?.id === numericId ? loaded.roomId : null
   const error = !validId
     ? 'Invalid student identifier.'
-    : (actionError ?? (loaded?.id === numericId ? loaded.error : null))
+    : (loaded?.id === numericId ? loaded.error : null)
   const requestStatus = relationOverride[numericId] ?? (loaded?.id === numericId ? loaded.relation : null)
 
   async function handleSendRequest() {
@@ -108,13 +108,16 @@ export function PublicProfilePage() {
     setSendingRequest(true)
     setActionError(null)
     try {
-      const result = await api.sendMatchRequest(profile.userId)
+      const result = await api.sendMatchRequest(profile.userId, 'SOCIAL')
+      if (!result) throw new Error('Could not confirm the friend request. Refresh Requests to check its status.')
       setRelationOverride((prev) => ({
         ...prev,
-        [profile.userId]: result?.status === 'ACCEPTED' ? 'CONNECTED' : 'OUTGOING_PENDING',
+        [profile.userId]: result.status === 'ACCEPTED'
+          ? 'CONNECTED'
+          : result.fromUserId === profile.userId ? 'INCOMING_PENDING' : 'OUTGOING_PENDING',
       }))
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not send roommate request.')
+      setActionError(err instanceof Error ? err.message : 'Could not send friend request.')
     } finally {
       setSendingRequest(false)
     }
@@ -143,6 +146,7 @@ export function PublicProfilePage() {
         </StatusBanner>
       ) : (
         <div className="app-stack">
+          {actionError && <StatusBanner kind="danger"><p>{actionError}</p></StatusBanner>}
           {safetyMessage && (
             <StatusBanner kind={blockedLocally ? 'warning' : 'success'}>
               <p>{safetyMessage}</p>
@@ -204,7 +208,7 @@ export function PublicProfilePage() {
                         loading={sendingRequest}
                         onClick={() => void handleSendRequest()}
                       >
-                        {sendingRequest ? 'Sending...' : 'Send roommate request'}
+                        {sendingRequest ? 'Sending...' : 'Send friend request'}
                       </Button>
                     )}
                     <Button
@@ -237,14 +241,10 @@ export function PublicProfilePage() {
               </div>
             )}
 
-            <div className="app-grid-3">
+            <div className="app-grid-2">
               <div className="stat-card">
                 <span className="stat-label">Gender</span>
                 <span className="field-label">{profile.gender || 'Not specified'}</span>
-              </div>
-              <div className="stat-card">
-                <span className="stat-label">Preferred roommate gender</span>
-                <span className="field-label">{profile.genderPreference || 'ANY'}</span>
               </div>
               <div className="stat-card">
                 <span className="stat-label">Target move-in</span>
@@ -286,7 +286,7 @@ export function PublicProfilePage() {
               </div>
             ) : (
               <p className="app-muted">
-                Contact details are hidden until you share an accepted roommate connection and the student enables sharing.
+                Contact details are hidden until you have an accepted connection and the student enables sharing.
               </p>
             )}
           </section>

@@ -45,6 +45,7 @@ async function setupFullMockStack(
       fromPicture: null,
       toUserId: 11,
       toName: me.name,
+      purpose: 'ROOMMATE',
       status: 'PENDING' as const,
       createdAt: '2026-11-26T10:00:00Z',
     },
@@ -55,8 +56,20 @@ async function setupFullMockStack(
       fromPicture: null,
       toUserId: 11,
       toName: me.name,
+      purpose: 'SOCIAL',
       status: 'PENDING' as const,
       createdAt: '2026-11-26T11:00:00Z',
+    },
+    {
+      id: 103,
+      fromUserId: 27,
+      fromName: 'Historical Sender',
+      fromPicture: null,
+      toUserId: 11,
+      toName: me.name,
+      purpose: null,
+      status: 'PENDING' as const,
+      createdAt: '2026-11-25T11:00:00Z',
     },
   ]
 
@@ -68,6 +81,7 @@ async function setupFullMockStack(
       fromPicture: null,
       toUserId: 26,
       toName: 'Sahan Silva',
+      purpose: 'ROOMMATE',
       status: 'PENDING' as const,
       createdAt: '2026-11-26T12:00:00Z',
     },
@@ -465,12 +479,17 @@ test('F09 friends list, request accept/reject/cancel, and chat shortcut without 
   await page.goto('/welcome/requests')
 
   await expect(page.getByRole('heading', { name: 'Achini Jayawardena' })).toBeVisible()
+  await expect(page.getByText(/^Friend request · Sent/)).toBeVisible()
+  const historical = page.locator('article').filter({ hasText: 'Historical Sender' })
+  await expect(historical.getByText(/^Older request · Sent/)).toBeVisible()
+  await expect(historical.getByRole('button', { name: 'Accept' })).toHaveCount(0)
+  await expect(historical.getByRole('button', { name: 'Reject' })).toBeVisible()
   await page.getByRole('button', { name: 'Accept' }).first().click()
   await expect(page.getByText('Accepted roommate request from Achini Jayawardena.')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Message Achini Jayawardena' })).toHaveAttribute('href', '/welcome/messages/502')
 
   await page.getByRole('button', { name: 'Reject' }).first().click()
-  await expect(page.getByText('Declined roommate request from Dinithi Perera.')).toBeVisible()
+  await expect(page.getByText('Declined friend request from Dinithi Perera.')).toBeVisible()
 
   await page.getByRole('button', { name: 'Cancel request' }).first().click()
   await expect(page.getByText('Cancelled your request to Sahan Silva.')).toBeVisible()

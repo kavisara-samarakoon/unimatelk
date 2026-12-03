@@ -28,7 +28,6 @@ function ProfileEditor({ currentUserId }: { currentUserId: number }) {
   const [degree, setDegree] = useState('')
   const [yearOfStudy, setYearOfStudy] = useState('1')
   const [gender, setGender] = useState('')
-  const [genderPreference, setGenderPreference] = useState('ANY')
   const [moveInMonth, setMoveInMonth] = useState('')
   const [bio, setBio] = useState('')
   const [contactVisible, setContactVisible] = useState(false)
@@ -52,7 +51,6 @@ function ProfileEditor({ currentUserId }: { currentUserId: number }) {
     setDegree(dto.degree ?? '')
     setYearOfStudy(String(dto.yearOfStudy ?? 1))
     setGender(dto.gender ?? '')
-    setGenderPreference(dto.genderPreference || 'ANY')
     setMoveInMonth(dto.moveInMonth ?? '')
     setBio(dto.bio ?? '')
     setContactVisible(Boolean(dto.contactVisible))
@@ -172,7 +170,6 @@ function ProfileEditor({ currentUserId }: { currentUserId: number }) {
         degree: degree.trim(),
         yearOfStudy: parsedYear,
         gender: gender.trim(),
-        genderPreference: genderPreference.trim() || 'ANY',
         moveInMonth: moveInMonth.trim(),
         bio: bio.trim(),
         contactVisible,
@@ -350,20 +347,6 @@ function ProfileEditor({ currentUserId }: { currentUserId: number }) {
                   onChange={(event) => setGender(event.target.value)}
                 >
                   <option value="">Not specified</option>
-                  <option value="MALE">Male</option>
-                  <option value="FEMALE">Female</option>
-                  <option value="OTHER">Other</option>
-                </select>
-              </Field>
-
-              <Field label="Preferred roommate gender" htmlFor="prof-gender-pref">
-                <select
-                  id="prof-gender-pref"
-                  className="select"
-                  value={genderPreference}
-                  onChange={(event) => setGenderPreference(event.target.value)}
-                >
-                  <option value="ANY">Any</option>
                   <option value="MALE">Male</option>
                   <option value="FEMALE">Female</option>
                   <option value="OTHER">Other</option>

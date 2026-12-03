@@ -21,6 +21,8 @@ function goLogin() {
 }
 
 function collectPayload() {
+    const selectedGender = $("gender").value;
+    const storedGender = String(lastLoadedProfile?.gender ?? "").trim().toUpperCase();
     return {
         name: $("fullName")?.value?.trim() || "",
         phone: $("phone")?.value?.trim() || "",
@@ -28,6 +30,7 @@ function collectPayload() {
         faculty: $("faculty")?.value?.trim() || "",
         degree: $("degree")?.value?.trim() || "",
         yearOfStudy: $("year")?.value ? Number($("year").value) : null,
+        gender: selectedGender === "unspecified-legacy" || selectedGender === storedGender ? undefined : selectedGender,
         bio: $("bio")?.value?.trim() || ""
     };
 }
@@ -42,6 +45,15 @@ function fillForm(p) {
     if ($("degree")) $("degree").value = p.degree ?? "";
     if ($("year")) $("year").value = p.yearOfStudy ?? "";
     if ($("bio")) $("bio").value = p.bio ?? "";
+    const gender = $("gender");
+    const value = String(p.gender ?? "").trim().toUpperCase();
+    gender.querySelector('[value="unspecified-legacy"]')?.remove();
+    if (!Array.from(gender.options).some(option => option.value === value)) {
+        gender.add(new Option("Current value", "unspecified-legacy"));
+        gender.value = "unspecified-legacy";
+    } else {
+        gender.value = value;
+    }
 
     if (p.profilePhotoPath && $("avatarPreview")) {
         $("avatarPreview").src = p.profilePhotoPath;
@@ -52,7 +64,7 @@ function setEditMode(on) {
     editMode = on;
 
     // enable/disable inputs
-    const inputs = ["fullName", "phone", "university", "faculty", "degree", "year", "bio"];
+    const inputs = ["fullName", "phone", "university", "faculty", "degree", "year", "gender", "bio"];
     inputs.forEach((id) => {
         const el = $(id);
         if (!el) return;

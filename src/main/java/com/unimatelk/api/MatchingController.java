@@ -1,8 +1,6 @@
 package com.unimatelk.api;
 
 import com.unimatelk.domain.AppUser;
-import com.unimatelk.domain.Profile;
-import com.unimatelk.repo.ProfileRepository;
 import com.unimatelk.service.CurrentUserService;
 import com.unimatelk.service.MatchingService;
 import org.springframework.security.core.Authentication;
@@ -14,12 +12,9 @@ public class MatchingController {
 
     private final CurrentUserService current;
     private final MatchingService matching;
-    private final ProfileRepository profileRepo;
-
-    public MatchingController(CurrentUserService current, MatchingService matching, ProfileRepository profileRepo) {
+    public MatchingController(CurrentUserService current, MatchingService matching) {
         this.current = current;
         this.matching = matching;
-        this.profileRepo = profileRepo;
     }
 
     /**
@@ -31,13 +26,12 @@ public class MatchingController {
             @RequestParam(required = false) String campus,
             @RequestParam(required = false) String degree,
             @RequestParam(required = false) Integer year,
-            @RequestParam(required = false) String genderPref,
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size
     ) {
         AppUser me = current.requireUser(auth);
-        return matching.getFeed(me, campus, degree, year, genderPref, keyword, page, size);
+        return matching.getFeed(me, campus, degree, year, keyword, page, size);
     }
 
     /** Day 6: "Why matched" explanation for a specific user. */
@@ -47,8 +41,6 @@ public class MatchingController {
             @PathVariable Long userId
     ) {
         AppUser me = current.requireUser(auth);
-        Profile other = profileRepo.findByUserId(userId)
-                .orElseThrow(() -> new IllegalArgumentException("Profile not found"));
-        return matching.explain(me, other);
+        return matching.explain(me, userId);
     }
 }

@@ -37,7 +37,7 @@ export function BlockUserDialog({
     <ModalDialog open={open} title={`Block ${userName}?`} onClose={onClose}>
       <div className="app-stack-sm">
         <p className="app-muted">
-          Blocking hides {userName} from your discovery feed, profiles, friend list, match requests, and chat rooms. You can unblock them anytime on the Safety page.
+          Blocking hides {userName} from your discovery feed, profiles, friend list, connection requests, and chat rooms. You can unblock them anytime on the Safety page.
         </p>
         {error && (
           <StatusBanner kind="danger">

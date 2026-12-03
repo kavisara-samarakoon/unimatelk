@@ -28,7 +28,7 @@
                 <div>
                     <h1 class="matches-title">Suggested Matches</h1>
                     <p class="matches-sub">
-                        Find users that fit your profile and lifestyle preferences more accurately.
+                        Roommate recommendations are limited to students of the same gender.
                     </p>
                 </div>
 
@@ -58,16 +58,6 @@
                         <div class="filter-field">
                             <label for="year">Year</label>
                             <input id="year" type="number" placeholder="e.g. 2"/>
-                        </div>
-
-                        <div class="filter-field">
-                            <label for="genderPref">Gender Preference</label>
-                            <select id="genderPref">
-                                <option value="">Any</option>
-                                <option value="MALE">Male</option>
-                                <option value="FEMALE">Female</option>
-                                <option value="OTHER">Other</option>
-                            </select>
                         </div>
 
                         <div class="filter-field wide">
@@ -155,7 +145,7 @@
 
 <script>
     document.getElementById("resetFiltersBtn")?.addEventListener("click", () => {
-        ["campus", "degree", "year", "genderPref", "keyword"].forEach(id => {
+        ["campus", "degree", "year", "keyword"].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.value = "";
         });
