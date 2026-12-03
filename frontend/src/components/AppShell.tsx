@@ -1,217 +1,126 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, NavLink } from 'react-router'
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Link, NavLink, useLocation } from 'react-router'
 import { LogoutFeedback, useSession } from '../lib/session'
+import { safeAvatarUrl } from '../lib/media'
 import { ThemeToggle } from './ThemeToggle'
-import { Avatar, BrandWordmark, Button } from './ui'
+import { Avatar, BrandWordmark } from './ui'
+import { FlowIcon } from './FlowIcon'
+import '../styles/flow-shell.css'
 
-const PRIMARY_NAV = [
-  { to: '/dashboard', label: 'Dashboard' },
-  { to: '/discover', label: 'Discover' },
-  { to: '/friends', label: 'Friends' },
-  { to: '/requests', label: 'Requests' },
-  { to: '/messages', label: 'Messages' },
-  { to: '/profile', label: 'Profile' },
-  { to: '/preferences', label: 'Preferences' },
-  { to: '/safety', label: 'Safety' },
+const primary = [
+  { to: '/dashboard', label: 'Home', icon: 'home' },
+  { to: '/discover', label: 'Discover', icon: 'discover' },
+  { to: '/friends', label: 'Connections', icon: 'people' },
+  { to: '/messages', label: 'Messages', icon: 'chat' },
 ] as const
 
-export function AppShell({
-  title,
-  eyebrow,
-  subtitle,
-  actions,
-  compactHeader = false,
-  mobileThreadMode = false,
-  children,
-}: {
+const account = [
+  { to: '/profile', label: 'My profile' },
+  { to: '/preferences', label: 'Living preferences' },
+  { to: '/safety', label: 'Privacy & safety' },
+] as const
+
+// The shell is mounted by each route. Only the previous indicator position travels between mounts.
+let lastPrimaryIndex = -1
+
+export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = false, mobileThreadMode = false, dashboard = false, children }: {
   title: string
   eyebrow?: string
   subtitle?: string
   actions?: ReactNode
   compactHeader?: boolean
   mobileThreadMode?: boolean
+  dashboard?: boolean
   children: ReactNode
 }) {
   const session = useSession()
-  const [drawerOpen, setDrawerOpen] = useState(false)
-  const menuButtonRef = useRef<HTMLButtonElement>(null)
-  const closeButtonRef = useRef<HTMLButtonElement>(null)
-
   const user = session.status === 'authenticated' ? session.user : null
+  const { pathname } = useLocation()
+  const path = pathname.split('/')[1] ?? ''
+  const index = path === 'dashboard' ? 0 : path === 'discover' || path === 'people' ? 1
+    : path === 'friends' || path === 'requests' ? 2 : path === 'messages' ? 3
+      : ['profile', 'preferences', 'safety', 'admin'].includes(path) ? 4 : -1
+  const [fromIndex] = useState(() => lastPrimaryIndex === -1 ? index : lastPrimaryIndex)
+  const [open, setOpen] = useState(false)
+  const menu = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const you = useRef<HTMLButtonElement>(null)
+  const returnFocus = useRef<HTMLButtonElement | null>(null)
+  const menuId = useId()
+
+  useEffect(() => { lastPrimaryIndex = index }, [index])
+  useEffect(() => { document.title = `${title} — UniMateLK` }, [title])
 
   useEffect(() => {
-    document.title = `${title} — UniMateLK`
-  }, [title])
-
-  useEffect(() => {
-    if (!drawerOpen) return
-    closeButtonRef.current?.focus()
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setDrawerOpen(false)
-        menuButtonRef.current?.focus()
+    if (!open) return
+    menu.current?.querySelector('a')?.focus()
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      setOpen(false)
+      returnFocus.current?.focus()
+    }
+    function dismissOutside(event: PointerEvent | FocusEvent) {
+      if (!(event.target instanceof Node)) return
+      if (!menu.current?.contains(event.target) && !trigger.current?.contains(event.target) && !you.current?.contains(event.target)) {
+        setOpen(false)
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [drawerOpen])
-
-  function closeDrawer(restoreFocus = false) {
-    setDrawerOpen(false)
-    if (restoreFocus) {
-      menuButtonRef.current?.focus()
+    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('pointerdown', dismissOutside)
+    document.addEventListener('focusin', dismissOutside)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('pointerdown', dismissOutside)
+      document.removeEventListener('focusin', dismissOutside)
     }
+  }, [open])
+
+  function toggleAccount(button: HTMLButtonElement) {
+    returnFocus.current = button
+    if (open) button.focus()
+    setOpen(!open)
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell flow-shell${dashboard ? ' flow-shell--home' : ''}${mobileThreadMode ? ' flow-shell--thread' : ''}`}>
       <a className="app-skip" href="#main-content">Skip to main content</a>
-
-      <header className="app-header">
-        <div className="app-header-inner">
-          <div className="app-brand-group">
-            <button
-              ref={menuButtonRef}
-              type="button"
-              className="app-menu-toggle"
-              aria-label="Open navigation menu"
-              aria-expanded={drawerOpen}
-              aria-controls="mobile-app-drawer"
-              onClick={() => setDrawerOpen(true)}
-            >
-              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none">
-                <path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
-              </svg>
-            </button>
-
-            <Link to="/dashboard" className="app-brand">
-              <BrandWordmark />
+      <header className="flow-header">
+        <Link to="/dashboard" className="app-brand flow-brand"><BrandWordmark /></Link>
+        <nav className="flow-nav" aria-label="Application navigation" data-account-current={index === 4}
+          style={{ '--nav-index': index, '--nav-from': fromIndex } as CSSProperties}>
+          {index >= 0 && <span className="flow-nav-indicator" aria-hidden="true" />}
+          {primary.map(({ to, label, icon }, i) => (
+            <Link key={to} to={to} aria-current={i === index ? 'page' : undefined} onClick={() => setOpen(false)}>
+              <FlowIcon name={icon}/><span>{label}</span>
             </Link>
-
-            <nav className="app-nav" aria-label="Application navigation">
-              {PRIMARY_NAV.map((item) => (
-                <NavLink key={item.to} to={item.to} className="app-nav-link">
-                  {item.label}
-                </NavLink>
-              ))}
-              {user?.approvedAdmin && (
-                <NavLink to="/admin" className="app-nav-link">Admin</NavLink>
-              )}
-            </nav>
-          </div>
-
-          <div className="app-header-actions">
-            {user && (
-              <Link to="/profile" className="app-user-chip" title={user.email}>
-                <Avatar src={user.picture} name={user.name} size="sm" />
-                <span className="app-user-chip-name">{user.name}</span>
-              </Link>
-            )}
-            <Button
-              type="button"
-              kind="secondary"
-              size="sm"
-              className="btn--desktop-only"
-              onClick={() => void session.logout()}
-            >
-              Sign out
-            </Button>
-          </div>
+          ))}
+          <button ref={you} className="flow-you" type="button" aria-current={index === 4 ? 'true' : undefined} aria-expanded={open} aria-controls={menuId}
+            onClick={(event) => toggleAccount(event.currentTarget)}><FlowIcon name="person"/><span>You</span></button>
+        </nav>
+        <div className="flow-tools">
+          <ThemeToggle className="flow-theme" />
+          <button ref={trigger} type="button" className="flow-account" aria-label="Account menu"
+            aria-expanded={open} aria-controls={menuId} onClick={(event) => toggleAccount(event.currentTarget)}>
+            <Avatar src={safeAvatarUrl(user?.picture)} name={user?.name ?? 'Account'} size="sm" /><FlowIcon name="down" />
+          </button>
+        </div>
+        <div id={menuId} className="flow-menu" ref={menu} role="group" aria-label="Account options" inert={!open} data-open={open}>
+          {account.map(({ to, label }) => <NavLink key={to} to={to} onClick={() => setOpen(false)}>{label}</NavLink>)}
+          {user?.approvedAdmin && <NavLink to="/admin" onClick={() => setOpen(false)}>Administration</NavLink>}
+          <Link to="/" onClick={() => setOpen(false)}>Landing page</Link>
+          <button type="button" onClick={() => { setOpen(false); returnFocus.current?.focus(); void session.logout() }}>Sign out</button>
         </div>
       </header>
 
-      {drawerOpen && (
-        <div
-          className="app-drawer-backdrop"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) closeDrawer(true)
-          }}
-        >
-          <aside
-            id="mobile-app-drawer"
-            className="app-drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Mobile navigation"
-          >
-            <div className="app-drawer-head">
-              <span className="app-brand">
-                <BrandWordmark />
-              </span>
-              <button
-                ref={closeButtonRef}
-                type="button"
-                className="btn btn--ghost btn--sm"
-                aria-label="Close navigation menu"
-                onClick={() => closeDrawer(true)}
-              >
-                Close
-              </button>
-            </div>
-
-            {user && (
-              <div className="match-card-person">
-                <Avatar src={user.picture} name={user.name} size="sm" />
-                <div>
-                  <div className="field-label">{user.name}</div>
-                  <div className="app-caption">{user.email}</div>
-                </div>
-              </div>
-            )}
-
-            <p className="app-drawer-section-label">Workspace</p>
-            <nav className="app-drawer-nav" aria-label="Mobile workspace links">
-              {PRIMARY_NAV.map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  className="app-nav-link"
-                  onClick={() => closeDrawer(false)}
-                >
-                  {item.label}
-                </NavLink>
-              ))}
-              {user?.approvedAdmin && (
-                <NavLink
-                  to="/admin"
-                  className="app-nav-link"
-                  onClick={() => closeDrawer(false)}
-                >
-                  Admin
-                </NavLink>
-              )}
-            </nav>
-
-            <hr className="app-drawer-divider" />
-            <ThemeToggle className="btn btn--secondary app-theme-toggle" />
-
-            <Button
-              type="button"
-              kind="secondary"
-              fullWidth
-              onClick={() => void session.logout()}
-            >
-              Sign out
-            </Button>
-          </aside>
-        </div>
-      )}
-
-      <main
-        id="main-content"
-        className={
-          mobileThreadMode
-            ? 'app-main app-main--mobile-thread'
-            : compactHeader
-              ? 'app-main app-main--compact'
-              : 'app-main'
-        }
-        tabIndex={-1}
-        inert={drawerOpen}
-      >
-        {mobileThreadMode ? (
-          <h1 className="app-sr-only">{title}</h1>
-        ) : (
+      <main id="main-content" className={dashboard ? 'flow-main' : mobileThreadMode
+        ? 'app-main app-main--mobile-thread' : compactHeader ? 'app-main app-main--compact' : 'app-main'} tabIndex={-1}>
+        {index === 2 && (
+          <nav className="flow-connections" aria-label="Connections pages">
+            <NavLink to="/friends">Friends</NavLink><NavLink to="/requests">Requests</NavLink>
+          </nav>
+        )}
+        {mobileThreadMode ? <h1 className="app-sr-only">{title}</h1> : !dashboard && (
           <div className={compactHeader ? 'app-page-head app-page-head--compact' : 'app-page-head'}>
             <div>
               {eyebrow && <p className="app-eyebrow">{eyebrow}</p>}
@@ -224,16 +133,6 @@ export function AppShell({
         <LogoutFeedback dismissible />
         {children}
       </main>
-
-      {!mobileThreadMode && (
-        <footer className="app-footer" inert={drawerOpen}>
-          <span>UniMateLK Student Roommate Finder</span>
-          <div className="btn-row">
-            <Link to="/" className="app-nav-link">Landing page</Link>
-            <ThemeToggle className="btn btn--secondary app-theme-toggle" />
-          </div>
-        </footer>
-      )}
     </div>
   )
 }

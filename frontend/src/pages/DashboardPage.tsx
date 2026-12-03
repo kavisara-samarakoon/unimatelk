@@ -1,291 +1,232 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState, type CSSProperties } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { AppShell } from '../components/AppShell'
-import { Avatar, EmptyState, SkeletonCard, StatusBanner } from '../components/ui'
-import {
-  api,
-  ApiError,
-  countConfiguredPreferences,
-  isProfileOnboardingComplete,
-  type ChatRoomCard,
-  type MatchCard,
-  type MatchRequestDto,
-  type MyProfile,
-  type PreferencesDto,
-} from '../lib/api'
+import { FlowIcon } from '../components/FlowIcon'
+import { Avatar } from '../components/ui'
+import { api, ApiError, type ChatRoomCard, type MatchCard, type MyProfile } from '../lib/api'
+import { safeAvatarUrl } from '../lib/media'
 import { useSession } from '../lib/session'
+import { useTheme } from '../lib/theme'
+import '../styles/flow-dashboard.css'
 
-function computeProfilePercent(profile: MyProfile | null): number {
-  if (!profile) return 0
-  const checks = [
-    profile.name,
-    profile.campus,
-    profile.faculty,
-    profile.degree,
-    profile.yearOfStudy ? String(profile.yearOfStudy) : '',
-    profile.gender,
-    profile.moveInMonth,
-    profile.bio,
-    profile.profilePhotoPath,
-  ]
-  const filled = checks.filter((item) => Boolean(item && String(item).trim())).length
-  return Math.round((filled / checks.length) * 100)
+function profileCompletion(profile: MyProfile) {
+  const fields = [profile.name, profile.campus, profile.faculty, profile.degree, profile.yearOfStudy,
+    profile.gender, profile.moveInMonth, profile.bio, profile.profilePhotoPath]
+  return Math.round(100 * fields.filter(value => value && String(value).trim()).length / fields.length)
 }
 
-type DashboardData = {
-  profile: MyProfile
-  prefs: PreferencesDto
-  matches: MatchCard[]
-  matchTotal: number
-  incoming: MatchRequestDto[]
-  outgoing: MatchRequestDto[]
-  rooms: ChatRoomCard[]
+type Summary = {
+  profile?: MyProfile
+  matches?: MatchCard[]
+  incoming?: number
+  outgoing?: number
+  rooms?: ChatRoomCard[]
+  failed: boolean
+}
+
+function LibraryArt() {
+  const theme = useTheme()
+  const base = import.meta.env.BASE_URL + 'coastal-library/library-' + theme
+  const wide = theme === 'light' ? 1671 : 1672
+  const srcSet = (extension: string) => [768, 1280, wide].map(width => `${base}-${width}.${extension} ${width}w`).join(', ')
+  return <div className="flow-library" aria-hidden="true">
+    <picture>
+      <source type="image/avif" srcSet={srcSet('avif')} sizes="100vw"/>
+      <source type="image/webp" srcSet={srcSet('webp')} sizes="100vw"/>
+      <img alt="" width={wide} height={941}
+        fetchPriority="high" decoding="async"/>
+    </picture>
+  </div>
+}
+
+function GlassWave() {
+  const id = useId()
+  const desktop = 'M-3 374C143 277 272 276 408 310S666 372 817 343C942 318 956 200 1040 112 1122 33 1280 22 1406 34c109 6 199 40 272 109'
+  const mobile = 'M-3 244C186 70 405 105 632 133S898 93 1095 49c191-43 373-24 582 74'
+  const desktopLayer = 'M-5 385C156 325 310 332 498 350c252 27 450-34 668-71 207-35 377-39 512 3'
+  const mobileLayer = 'M-4 348C430 260 782 387 1059 301c244-76 414-58 618-25'
+  return <div className="flow-wave" aria-hidden="true">
+    <svg viewBox="0 0 1672 388" preserveAspectRatio="none" focusable="false">
+      <defs>
+        <linearGradient id={id + '-fill'} gradientUnits="userSpaceOnUse" x2="0" y2="388">
+          <stop stopColor="var(--wave-crest)"/>
+          <stop offset=".52" stopColor="var(--wave-mid)"/>
+          <stop offset=".98" stopColor="var(--wave-base)"/>
+        </linearGradient>
+        <linearGradient id={id + '-layer'} gradientUnits="userSpaceOnUse" x1="0" y1="250" x2="0" y2="388">
+          <stop stopColor="var(--wave-layer)"/><stop offset=".98" stopColor="var(--wave-layer)" stopOpacity="0"/>
+        </linearGradient>
+        <linearGradient id={id + '-edge'}>
+          <stop stopColor="var(--wave-edge)" stopOpacity=".26"/>
+          <stop offset=".53" stopColor="var(--wave-glint)"/>
+          <stop offset=".76" stopColor="var(--wave-edge)" stopOpacity=".58"/>
+          <stop offset="1" stopColor="var(--wave-edge)" stopOpacity=".16"/>
+        </linearGradient>
+        <linearGradient id={id + '-glow'}>
+          <stop stopColor="var(--wave-peach)" stopOpacity="0"/>
+          <stop offset=".51" stopColor="var(--wave-peach)" stopOpacity=".25"/>
+          <stop offset=".64" stopColor="var(--wave-peach)" stopOpacity=".11"/>
+          <stop offset="1" stopColor="var(--wave-peach)" stopOpacity="0"/>
+        </linearGradient>
+        <radialGradient id={id + '-reflection'} cx=".68" cy=".55" r=".52" gradientTransform="translate(0 .15) scale(1 .66)">
+          <stop stopColor="var(--wave-peach)" stopOpacity=".22"/>
+          <stop offset=".46" stopColor="var(--wave-peach)" stopOpacity=".08"/>
+          <stop offset="1" stopColor="var(--wave-peach)" stopOpacity="0"/>
+        </radialGradient>
+      </defs>
+      {([[desktop, desktopLayer, 'flow-wave-desktop'], [mobile, mobileLayer, 'flow-wave-mobile']] as const).map(([rim, layer, className]) => (
+        <g key={className} className={className}>
+          <path d={rim + 'V390H-5Z'} fill={`url(#${id}-fill)`}/>
+          <path d={rim + 'V390H-5Z'} fill={`url(#${id}-reflection)`}/>
+          <path d={layer + 'V390H-5Z'} fill={`url(#${id}-layer)`}/>
+          <path d={rim} fill="none" stroke={`url(#${id}-glow)`} strokeWidth="7" vectorEffect="non-scaling-stroke"/>
+          <path d={rim} fill="none" stroke={`url(#${id}-edge)`} strokeWidth="1.15" vectorEffect="non-scaling-stroke"/>
+        </g>
+      ))}
+    </svg>
+  </div>
+}
+
+function GlassUndercurrent() {
+  const id = useId()
+  const edge = 'M0 124C249 143 431 159 602 142c180-17 325-83 490-107 164-25 315 8 580 54'
+  return <svg className="flow-undercurrent" aria-hidden="true" focusable="false" viewBox="0 0 1672 160" preserveAspectRatio="none">
+    <defs>
+      <linearGradient id={id}>
+        <stop offset=".31" stopColor="var(--wave-peach)" stopOpacity="0"/>
+        <stop offset=".64" stopColor="var(--wave-peach)" stopOpacity=".38"/>
+        <stop offset=".78" stopColor="var(--wave-peach)" stopOpacity=".12"/>
+        <stop offset="1" stopColor="var(--wave-peach)" stopOpacity="0"/>
+      </linearGradient>
+    </defs>
+    <path d={edge + 'v75H0Z'} fill={`url(#${id})`} opacity=".44"/>
+    <path d={edge} fill="none" stroke={`url(#${id})`} strokeWidth="5" opacity=".26" vectorEffect="non-scaling-stroke"/>
+    <path d={edge} fill="none" stroke={`url(#${id})`} strokeWidth="1.1" vectorEffect="non-scaling-stroke"/>
+  </svg>
+}
+
+function ProfileReadiness({ profile, pending }: { profile?: MyProfile; pending: boolean }) {
+  const progress = profile ? profileCompletion(profile) : undefined
+  const complete = progress === 100
+  return <section className="flow-readiness" aria-label="Profile readiness">
+    <div className="flow-ring" role={progress === undefined ? undefined : 'progressbar'}
+      aria-label={progress === undefined ? undefined : 'Profile completion'} aria-valuenow={progress}>
+      <svg viewBox="0 0 112 112" aria-hidden="true" focusable="false">
+        <circle cx="56" cy="56" r="48" className="flow-ring-track"/>
+        {progress !== undefined && <circle cx="56" cy="56" r="48" pathLength="100"
+          className="flow-ring-value" style={{ '--ring-left': 100 - progress } as CSSProperties}/>}
+      </svg>
+      <span aria-hidden="true">{progress === undefined ? '—' : `${progress}%`}</span>
+    </div>
+    <div>
+      <h2>{complete ? 'Profile complete' : 'Complete your profile'}</h2>
+      <p>{pending ? 'Checking your profile…' : progress === undefined ? 'Profile completion is unavailable.'
+        : complete ? 'Keep your details up to date.' : 'Add a few more details to get better roommate matches.'}</p>
+    </div>
+    {!pending && <Link className="flow-round-action" to="/profile" aria-label="Edit profile"><FlowIcon name="arrow"/></Link>}
+  </section>
 }
 
 export function DashboardPage() {
   const session = useSession()
-  const navigate = useNavigate()
-  const [data, setData] = useState<DashboardData | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
   const user = session.status === 'authenticated' ? session.user : null
+  return <Dashboard key={user?.userId} firstName={user?.name.trim().split(/\s+/)[0]} />
+}
+
+function Dashboard({ firstName }: { firstName?: string }) {
+  const navigate = useNavigate()
+  const [summary, setSummary] = useState<Summary | null>(null)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
-    async function load() {
-      try {
-        const [profile, prefs, feed, incoming, outgoing, rooms] = await Promise.all([
-          api.myProfile(controller.signal),
-          api.myPreferences(controller.signal),
-          api.matchFeed({ page: 0, size: 3 }, controller.signal),
-          api.incomingRequests(controller.signal),
-          api.outgoingRequests(controller.signal),
-          api.chatRooms(controller.signal),
-        ])
-        if (controller.signal.aborted) return
-        setData({
-          profile,
-          prefs,
-          matches: feed.items,
-          matchTotal: feed.total,
-          incoming,
-          outgoing,
-          rooms,
-        })
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return
-        if (err instanceof ApiError && err.status === 401) {
-          navigate('/signin', { replace: true })
-          return
-        }
-        setError(err instanceof Error ? err.message : 'Unable to load dashboard summary.')
-      } finally {
-        if (!controller.signal.aborted) setLoading(false)
+    const signal = controller.signal
+    void Promise.allSettled([
+      api.myProfile(signal), api.matchFeed({ page: 0, size: 3 }, signal),
+      api.incomingRequests(signal), api.outgoingRequests(signal), api.chatRooms(signal),
+    ] as const).then(results => {
+      if (signal.aborted) return
+      if (results.some(result => result.status === 'rejected' && result.reason instanceof ApiError && result.reason.status === 401)) {
+        navigate('/signin', { replace: true })
+        return
       }
-    }
-    void load()
+      const [profile, matches, incoming, outgoing, rooms] = results
+      setSummary({
+        profile: profile.status === 'fulfilled' ? profile.value : undefined,
+        matches: matches.status === 'fulfilled' ? matches.value.items.slice(0, 3) : undefined,
+        incoming: incoming.status === 'fulfilled' ? incoming.value.length : undefined,
+        outgoing: outgoing.status === 'fulfilled' ? outgoing.value.length : undefined,
+        rooms: rooms.status === 'fulfilled' ? rooms.value : undefined,
+        failed: results.some(result => result.status === 'rejected'),
+      })
+    })
     return () => controller.abort()
-  }, [navigate])
+  }, [attempt, navigate])
 
-  const profilePct = computeProfilePercent(data?.profile ?? null)
-  const prefsCount = countConfiguredPreferences(data?.prefs)
-  const onboardingReady = isProfileOnboardingComplete(data?.profile)
+  const requestsKnown = summary?.incoming !== undefined && summary.outgoing !== undefined
+  const requestText = requestsKnown
+    ? (summary.incoming || summary.outgoing ? `${summary.incoming} incoming · ${summary.outgoing} sent` : 'No pending requests')
+    : summary ? 'Request counts unavailable' : 'Checking requests…'
+  const roomCount = summary?.rooms?.length
+  const roomText = roomCount === undefined ? (summary ? 'Conversation count unavailable' : 'Checking conversations…')
+    : roomCount === 0 ? 'No conversations yet' : `${roomCount} ${roomCount === 1 ? 'conversation' : 'conversations'}`
+  const gender = summary?.profile?.gender?.trim().toUpperCase()
+  const hasMatchingGender = gender === 'MALE' || gender === 'FEMALE'
 
   return (
-    <AppShell
-      eyebrow="Student Workspace"
-      title={user ? `Welcome back, ${user.name}` : 'Dashboard'}
-      subtitle="Track profile readiness, lifestyle preferences, and your top roommate matches."
-      actions={
-        <>
-          <Link to="/discover" className="btn btn--primary btn--sm">Discover matches</Link>
-          <Link to="/profile" className="btn btn--secondary btn--sm">Edit profile</Link>
-        </>
-      }
-    >
-      {loading ? (
-        <div className="app-stack">
-          <SkeletonCard />
-          <SkeletonCard />
+    <AppShell dashboard title={firstName ? `Welcome back, ${firstName}` : 'Dashboard'}>
+      <LibraryArt />
+      <div className="flow-dashboard">
+        <div className="flow-hero">
+          <div className="flow-welcome">
+            <p>Welcome back{firstName ? ',' : ''}</p>
+            <h1 aria-label={firstName ? `Welcome back, ${firstName}` : 'Dashboard'}>{firstName || 'Student'}<span aria-hidden="true">.</span></h1>
+            <div className="flow-intro">Find compatible roommates, build new connections, and make campus life more enjoyable.</div>
+            <Link to="/discover" className="flow-discover"><FlowIcon name="discover"/>Discover roommates<FlowIcon name="arrow"/></Link>
+          </div>
+          <ProfileReadiness profile={summary?.profile} pending={!summary}/>
         </div>
-      ) : error || !data ? (
-        <StatusBanner kind="danger" title="Could not load dashboard">
-          <p>{error ?? 'Unexpected empty response.'}</p>
-        </StatusBanner>
-      ) : (
-        <div className="app-stack">
-          {!onboardingReady && (
-            <StatusBanner kind="warning" title="Complete your profile for accurate matching">
-              <p>
-                Add your campus, degree, and gender so UniMateLK can show compatible roommates in your area.
-              </p>
-              <div className="btn-row" style={{ marginTop: '0.35rem' }}>
-                <Link to="/onboarding" className="btn btn--primary btn--sm">Complete setup</Link>
-                <Link to="/profile" className="btn btn--secondary btn--sm">Open full profile</Link>
+        <div className="flow-lower">
+          <GlassWave />
+          <GlassUndercurrent />
+          <div className="flow-lower-inner">
+            <section aria-labelledby="flow-suggestions-title" className="flow-recommendations">
+              <div className="flow-section-title">
+                <span className="flow-icon-tile"><FlowIcon name="people"/></span>
+                <div><h2 id="flow-suggestions-title">Roommate suggestions</h2><p>Students you’re likely to live well with.</p></div>
+                {!!summary?.matches?.length && <Link to="/discover" className="flow-view-all">View all <FlowIcon name="arrow"/></Link>}
               </div>
-            </StatusBanner>
-          )}
-
-          <section aria-label="Workspace summary" className="app-grid-stats">
-            <div className="stat-card">
-              <span className="stat-label">Profile completion</span>
-              <span className="stat-value">{profilePct}%</span>
-              <div className="progress-track" aria-hidden="true">
-                <div className="progress-fill" style={{ width: `${profilePct}%` }} />
-              </div>
-            </div>
-
-            <div className="stat-card">
-              <span className="stat-label">Lifestyle habits</span>
-              <span className="stat-value">{prefsCount}/7</span>
-              <span className="stat-meta">Preferences configured</span>
-            </div>
-
-            <div className="stat-card">
-              <span className="stat-label">Pending requests</span>
-              <span className="stat-value">{data.incoming.length + data.outgoing.length}</span>
-              <span className="stat-meta">
-                {data.incoming.length} incoming, {data.outgoing.length} outgoing
-              </span>
-            </div>
-
-            <div className="stat-card">
-              <span className="stat-label">Active chats</span>
-              <span className="stat-value">{data.rooms.length}</span>
-              <span className="stat-meta">{data.matchTotal} potential matches</span>
-            </div>
-          </section>
-
-          <div className="app-split">
-            <section className="app-card app-stack-sm" aria-labelledby="dash-matches-heading">
-              <div className="app-page-head" style={{ marginBottom: '0.25rem' }}>
-                <div>
-                  <h2 id="dash-matches-heading" className="app-h2">Top roommate matches</h2>
-                  <p className="app-muted">
-                    {data.matchTotal > 0
-                      ? `Showing top ${data.matches.length} of ${data.matchTotal} compatible students.`
-                      : 'No compatible matches found with your current filters yet.'}
-                  </p>
-                </div>
-                <Link to="/discover" className="btn btn--ghost btn--sm">View all</Link>
-              </div>
-
-              {data.matches.length === 0 ? (
-                <EmptyState
-                  title="No match previews yet"
-                  description={
-                    onboardingReady
-                      ? 'Update your lifestyle preferences or broaden filters on Discover.'
-                      : 'Finish your campus and gender details first to unlock your feed.'
-                  }
-                  action={
-                    <Link to={onboardingReady ? '/discover' : '/onboarding'} className="btn btn--primary btn--sm">
-                      {onboardingReady ? 'Browse Discovery' : 'Complete setup'}
-                    </Link>
-                  }
-                />
-              ) : (
-                <div className="app-stack-sm">
-                  {data.matches.map((candidate) => (
-                    <article key={candidate.userId} className="app-card app-card--muted app-stack-sm" style={{ padding: '0.85rem' }}>
-                      <div className="match-card-head">
-                        <div className="match-card-person">
-                          <Avatar src={candidate.profilePhotoPath} name={candidate.name} size="md" />
-                          <div>
-                            <h3 className="match-card-name">{candidate.name}</h3>
-                            <p className="app-muted">
-                              {[
-                                candidate.campus,
-                                candidate.degree,
-                                candidate.yearOfStudy ? `Year ${candidate.yearOfStudy}` : null,
-                              ]
-                                .filter(Boolean)
-                                .join(' · ') || 'Campus details pending'}
-                            </p>
-                          </div>
-                        </div>
-                        <span className="badge badge--accent">{candidate.matchPercent}% match</span>
-                      </div>
-                      {candidate.whyMatched.length > 0 && (
-                        <ul className="match-reasons">
-                          {candidate.whyMatched.slice(0, 3).map((reason) => (
-                            <li key={reason}>{reason}</li>
-                          ))}
-                        </ul>
-                      )}
-                      <div className="btn-row">
-                        <Link to={`/people/${candidate.userId}`} className="btn btn--secondary btn--sm">
-                          View profile
-                        </Link>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              )}
+              {summary?.matches?.length ? <ul className="flow-peers">
+                {summary.matches.map(peer => (
+                  <li key={peer.userId}><Link className="flow-peer" to={`/people/${peer.userId}`}>
+                    <Avatar src={safeAvatarUrl(peer.profilePhotoPath)} name={peer.name} size="lg"/>
+                    <div><h3>{peer.name}</h3>
+                      <p>{[peer.campus, peer.yearOfStudy && `Year ${peer.yearOfStudy}`].filter(Boolean).join(' · ')}</p>
+                      {Number.isFinite(peer.matchPercent) && <span className="flow-match">{peer.matchPercent}% match</span>}
+                    </div>
+                  </Link></li>
+                ))}
+              </ul> : <div className="flow-suggestion-state">
+                {!summary ? <p role="status">Loading roommate suggestions…</p>
+                  : !summary.matches ? <p>Suggestions are unavailable right now.</p>
+                  : summary.profile && !hasMatchingGender ? <p>Roommate suggestions require a supported declared gender. <Link to="/profile">Review your profile</Link></p>
+                  : <p>No roommate suggestions yet.</p>}
+              </div>}
             </section>
-
-            <aside className="app-stack" aria-label="Shortcuts and conversations">
-              <section className="app-card app-stack-sm" aria-labelledby="dash-actions-heading">
-                <h2 id="dash-actions-heading" className="app-h2">Quick actions</h2>
-                <div className="app-stack-sm">
-                  <Link to="/profile" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
-                    <span>Edit profile &amp; photos</span>
-                    <span className="badge">{profilePct}%</span>
-                  </Link>
-                  <Link to="/preferences" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
-                    <span>Tune roommate preferences</span>
-                    <span className="badge">{prefsCount}/7</span>
-                  </Link>
-                  <Link to="/requests" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
-                    <span>Review requests</span>
-                    <span className="badge">{data.incoming.length} incoming</span>
-                  </Link>
-                  <Link to="/friends" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
-                    <span>Friends directory</span>
-                    <span className="badge">View</span>
-                  </Link>
-                  <Link to="/messages" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
-                    <span>Open chat</span>
-                    <span className="badge">{data.rooms.length} rooms</span>
-                  </Link>
-                  <Link to="/safety" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
-                    <span>Safety &amp; blocked users</span>
-                    <span className="badge">Manage</span>
-                  </Link>
-                  {user?.approvedAdmin && (
-                    <Link to="/admin" className="btn btn--secondary btn--full" style={{ justifyContent: 'space-between' }}>
-                      <span>Moderation &amp; Admin</span>
-                      <span className="badge badge--warm">Admin</span>
-                    </Link>
-                  )}
-                </div>
-              </section>
-
-              <section className="app-card app-stack-sm" aria-labelledby="dash-inbox-heading">
-                <h2 id="dash-inbox-heading" className="app-h2">Recent conversations</h2>
-                {data.rooms.length === 0 ? (
-                  <p className="app-muted">Accepted roommate and friend requests open private chats.</p>
-                ) : (
-                  <ul className="app-stack-sm" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-                    {data.rooms.slice(0, 4).map((room) => (
-                      <li key={room.roomId}>
-                        <Link to={`/messages/${room.roomId}`} className="match-card-person" style={{ textDecoration: 'none' }}>
-                          <Avatar src={room.otherPicture} name={room.otherName} size="sm" />
-                          <div style={{ minWidth: 0 }}>
-                            <div className="field-label">{room.otherName}</div>
-                            <div className="app-caption">{room.lastMessage ?? 'No messages yet'}</div>
-                          </div>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            </aside>
+            <section className="flow-activity" aria-labelledby="flow-activity-title">
+              <div className="flow-section-title">
+                <span className="flow-icon-tile"><FlowIcon name="activity"/></span>
+                <div><h2 id="flow-activity-title">Your activity</h2><p>Keep up with your connections and chats.</p></div>
+              </div>
+              <div className="flow-activity-list">
+                <Link to="/requests"><span className="flow-muted-tile"><FlowIcon name="people"/></span><span><strong>Connection requests</strong><small>{requestText}</small></span><FlowIcon name="chevron"/></Link>
+                <Link to="/messages"><span className="flow-muted-tile"><FlowIcon name="chat"/></span><span><strong>Recent conversations</strong><small>{roomText}</small></span><FlowIcon name="chevron"/></Link>
+              </div>
+            </section>
+            {summary?.failed && <div className="flow-load-error" role="status">Some dashboard details could not load. <button type="button" onClick={() => setAttempt(n => n + 1)}>Retry</button></div>}
           </div>
         </div>
-      )}
+      </div>
     </AppShell>
   )
 }

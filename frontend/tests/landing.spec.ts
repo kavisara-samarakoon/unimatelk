@@ -93,6 +93,7 @@ test('returning to the homepage within a signed-in session offers the dashboard'
     return route.fulfill({ json: path === '/api/matches/feed' ? { items: [] } : [] })
   })
   await page.goto('/welcome/dashboard')
+  await page.getByRole('button', { name: 'Account menu' }).click()
   await page.getByRole('link', { name: 'Landing page' }).click()
   await expect(page.getByRole('banner').getByRole('link', { name: 'Open dashboard' })).toHaveAttribute('href', '/welcome/dashboard')
   await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0)

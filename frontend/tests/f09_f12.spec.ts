@@ -494,7 +494,7 @@ test('F09 friends list, request accept/reject/cancel, and chat shortcut without 
   await page.getByRole('button', { name: 'Cancel request' }).first().click()
   await expect(page.getByText('Cancelled your request to Sahan Silva.')).toBeVisible()
 
-  await page.getByRole('navigation', { name: 'Application navigation' }).getByRole('link', { name: 'Friends', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Connections pages' }).getByRole('link', { name: 'Friends', exact: true }).click()
   await expect(page).toHaveURL(/\/welcome\/friends$/)
   await expect(page.getByRole('heading', { name: 'Nimali Fernando' })).toBeVisible()
   await expect(page.getByRole('button', { name: /Unfriend/i })).toHaveCount(0)
@@ -534,7 +534,8 @@ test('F10 real-time STOMP text send, deduplicated private image sharing, mobile 
 
   // Logout cleanly closes STOMP connection without reconnect storm
   await page.setViewportSize({ width: 1280, height: 800 })
-  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: 'Account menu' }).click()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   await expect(page).toHaveURL(/\/welcome\/signin$/)
   expect(stack.getWsStats().wsClosedCleanly).toBeGreaterThanOrEqual(1)
 })

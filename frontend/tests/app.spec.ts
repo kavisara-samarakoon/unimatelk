@@ -386,7 +386,7 @@ test('F04 auth guard, sign-in errors, disabled recovery honesty, signup byte lim
   await page.getByRole('button', { name: 'Save and continue' }).click()
 
   await expect(page).toHaveURL(/\/welcome\/dashboard$/)
-  await expect(page.getByRole('heading', { name: /Welcome back, Nethmi Silva/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /Welcome back, Nethmi/ })).toBeVisible()
 })
 
 test('F04 handles 409 session conflict and 403 restricted sign-in', async ({ page }) => {
@@ -401,27 +401,34 @@ test('F04 handles 409 session conflict and 403 restricted sign-in', async ({ pag
   await expect(page).toHaveURL(/\/welcome\/dashboard$/)
 })
 
-test('F05 dashboard navigation, React route handoffs, strict approvedAdmin gate, and mobile drawer', async ({ page }) => {
+test('F05 application navigation, approved admin gate and mobile account focus', async ({ page }) => {
   await setupMockBackend(page, { authenticated: true, approvedAdmin: false })
   await page.goto('/welcome/dashboard')
-  await expect(page.getByRole('link', { name: 'Requests', exact: true })).toHaveAttribute('href', '/welcome/requests')
-  await expect(page.getByRole('link', { name: 'Friends', exact: true })).toHaveAttribute('href', '/welcome/friends')
-  await expect(page.getByRole('link', { name: 'Messages', exact: true })).toHaveAttribute('href', '/welcome/messages')
-  await expect(page.getByRole('link', { name: 'Safety', exact: true })).toHaveAttribute('href', '/welcome/safety')
-  await expect(page.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0)
+  const nav = page.getByRole('navigation', { name: 'Application navigation' })
+  await expect(nav.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(nav.getByRole('link', { name: 'Messages', exact: true })).toHaveAttribute('href', '/welcome/messages')
+  await nav.getByRole('link', { name: 'Connections', exact: true }).click()
+  const connections = page.getByRole('navigation', { name: 'Connections pages' })
+  await expect(connections.getByRole('link', { name: 'Friends', exact: true })).toHaveAttribute('href', '/welcome/friends')
+  await expect(connections.getByRole('link', { name: 'Requests', exact: true })).toHaveAttribute('href', '/welcome/requests')
+  await page.getByRole('button', { name: 'Account menu' }).click()
+  await expect(page.getByRole('link', { name: 'Privacy & safety' })).toHaveAttribute('href', '/welcome/safety')
+  await expect(page.getByRole('link', { name: 'Administration', exact: true })).toHaveCount(0)
 
   await setupMockBackend(page, { authenticated: true, approvedAdmin: true })
   await page.reload()
-  await expect(page.getByRole('link', { name: 'Admin', exact: true })).toHaveAttribute('href', '/welcome/admin')
+  await page.getByRole('button', { name: 'Account menu' }).click()
+  await expect(page.getByRole('link', { name: 'Administration', exact: true })).toHaveAttribute('href', '/welcome/admin')
+  await page.keyboard.press('Escape')
 
   await page.setViewportSize({ width: 390, height: 844 })
-  const menuBtn = page.getByRole('button', { name: 'Open navigation menu' })
-  await menuBtn.click()
-  await expect(page.getByRole('dialog', { name: 'Mobile navigation' })).toBeVisible()
-  await expect(page.locator('#main-content')).toHaveAttribute('inert', '')
+  const you = nav.getByRole('button', { name: 'You', exact: true })
+  await you.click()
+  await expect(page.getByRole('link', { name: 'My profile' })).toBeFocused()
+  await expect(you).toHaveAttribute('aria-expanded', 'true')
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog', { name: 'Mobile navigation' })).toHaveCount(0)
-  await expect(menuBtn).toBeFocused()
+  await expect(page.getByRole('group', { name: 'Account options' })).toHaveCount(0)
+  await expect(you).toBeFocused()
 })
 
 test('F06 profile edit, safe URL validation, PNG photo uploads, and F07 nullable preferences', async ({ page }) => {
@@ -452,7 +459,8 @@ test('F06 profile edit, safe URL validation, PNG photo uploads, and F07 nullable
   await expect(page.getByText('Cover photo updated.')).toBeVisible()
 
   // F07 Preferences
-  await page.getByRole('link', { name: 'Preferences' }).click()
+  await page.getByRole('button', { name: 'Account menu' }).click()
+  await page.getByRole('link', { name: 'Living preferences', exact: true }).click()
   await expect(page).toHaveURL(/\/welcome\/preferences$/)
   await expect(page.getByText('5/7 configured')).toBeVisible()
   await expect(page.getByRole('group', { name: 'Noise tolerance' }).getByRole('button', { name: 'Not set' })).toHaveAttribute('aria-pressed', 'true')
@@ -522,7 +530,7 @@ for (const [width, height] of VIEWPORTS) {
 
     const metrics = await page.evaluate(() => {
       const h1 = document.querySelector('h1')
-      const h2 = document.querySelector('h2')
+      const h2 = document.querySelector('#flow-suggestions-title')
       const body = document.body
       return {
         headerCount: document.querySelectorAll('header').length,
@@ -539,15 +547,15 @@ for (const [width, height] of VIEWPORTS) {
     expect(metrics.bodySize).toBeGreaterThanOrEqual(14)
     expect(metrics.bodySize).toBeLessThanOrEqual(16)
     if (width < 640) {
-      expect(metrics.h1Size).toBeGreaterThanOrEqual(24)
-      expect(metrics.h1Size).toBeLessThanOrEqual(28)
+      expect(metrics.h1Size).toBeGreaterThanOrEqual(38)
+      expect(metrics.h1Size).toBeLessThanOrEqual(57)
       expect(metrics.h2Size).toBeGreaterThanOrEqual(18)
       expect(metrics.h2Size).toBeLessThanOrEqual(22)
     } else if (width >= 1024) {
-      expect(metrics.h1Size).toBeGreaterThanOrEqual(28)
-      expect(metrics.h1Size).toBeLessThanOrEqual(36)
-      expect(metrics.h2Size).toBeGreaterThanOrEqual(20)
-      expect(metrics.h2Size).toBeLessThanOrEqual(24)
+      expect(metrics.h1Size).toBeGreaterThanOrEqual(52)
+      expect(metrics.h1Size).toBeLessThanOrEqual(86)
+      expect(metrics.h2Size).toBeGreaterThanOrEqual(18)
+      expect(metrics.h2Size).toBeLessThanOrEqual(28)
     }
   })
 }
@@ -718,6 +726,7 @@ test('T04-02 & T04-03 session logout stays truthful on failure/ambiguity and rej
   await page.goto('/welcome/dashboard')
   await expect(page.getByRole('heading', { name: 'Welcome back, Kavi' })).toBeVisible()
   scenario = { logoutStatus: 500, postLogoutMeStatus: 200 }
+  await page.getByRole('button', { name: 'Account menu' }).click()
   await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('session is still active')
   await expect(page).toHaveURL(/\/welcome\/dashboard$/)
@@ -733,6 +742,7 @@ test('T04-02 & T04-03 session logout stays truthful on failure/ambiguity and rej
   scenario = { logoutStatus: 'abort', postLogoutMeStatus: 200 }
   await page.goto('/welcome/dashboard')
   await expect(page.getByRole('heading', { name: 'Welcome back, Kavi' })).toBeVisible()
+  await page.getByRole('button', { name: 'Account menu' }).click()
   await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('session is still active')
   await expect(page).toHaveURL(/\/welcome\/dashboard$/)
@@ -760,6 +770,7 @@ test('T04-02 & T04-03 session logout stays truthful on failure/ambiguity and rej
   await page.goto('/welcome/dashboard')
   await expect(page.getByRole('heading', { name: 'Welcome back, Kavi' })).toBeVisible()
   scenario = { logoutStatus: 500, postLogoutMeStatus: 401 }
+  await page.getByRole('button', { name: 'Account menu' }).click()
   await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   await expect(page).toHaveURL(/\/welcome\/signin$/)
 
@@ -770,6 +781,7 @@ test('T04-02 & T04-03 session logout stays truthful on failure/ambiguity and rej
   await expect(page.getByRole('heading', { name: 'Welcome back, Kavi' })).toBeVisible()
   scenario = { logoutStatus: 200, postLogoutMeStatus: 401, postLogoutCsrfStatus: 500 }
   try {
+    await page.getByRole('button', { name: 'Account menu' }).click()
     await page.getByRole('button', { name: 'Sign out', exact: true }).click()
     await expect(page).toHaveURL(/\/welcome\/signin$/)
     expect(postLogoutCsrfReads).toBe(0)
@@ -785,8 +797,9 @@ test('T04-02 & T04-03 session logout stays truthful on failure/ambiguity and rej
   scenario = { logoutStatus: 200, postLogoutMeStatus: 200, delayedPreLogoutMe: true }
   await page.getByRole('button', { name: 'Save profile' }).click()
   // Wait briefly for PUT /api/my/profile to start delayed refresh /api/me, then sign out
-  await expect(page.getByText('Sign out')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible()
   await page.waitForTimeout(100)
+  await page.getByRole('button', { name: 'Account menu' }).click()
   await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   await expect(page).toHaveURL(/\/welcome\/signin$/)
   releaseDelayedMe()
@@ -818,6 +831,7 @@ test('overlapping logout actions submit one server request', async ({ page }) =>
   })
   try {
     await page.goto('/welcome/dashboard')
+    await page.getByRole('button', { name: 'Account menu' }).click()
     await page.getByRole('button', { name: 'Sign out', exact: true }).evaluate((button: HTMLButtonElement) => {
       button.click()
       button.click()
@@ -869,6 +883,7 @@ for (const outcome of ['success', 'reconcile'] as const) {
     try {
       await page.getByRole('button', { name: 'Save profile' }).click()
       await writeStarted.promise
+      await page.getByRole('button', { name: 'Account menu' }).click()
       await page.getByRole('button', { name: 'Sign out', exact: true }).click()
       await logoutStarted.promise
       if (outcome === 'reconcile') {
@@ -1103,7 +1118,8 @@ test('FU01 shell theme changes apply immediately and carry from Dashboard to Pro
   await page.goto('/welcome/dashboard')
   await page.getByRole('button', { name: 'Switch to light theme' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
-  await page.getByRole('navigation', { name: 'Application navigation' }).getByRole('link', { name: 'Profile', exact: true }).click()
+  await page.getByRole('button', { name: 'Account menu' }).click()
+  await page.getByRole('link', { name: 'My profile', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Switch to dark theme' })).toBeVisible()
   await page.getByRole('button', { name: 'Switch to dark theme' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
@@ -1120,4 +1136,14 @@ test('FU02 removes roommate gender overrides from profile and discovery', async 
   expect(new URL((await feed).url()).searchParams.has('genderPref')).toBe(false)
   await expect(page.getByText('Roommate recommendations are limited to students of the same gender.')).toBeVisible()
   await expect(page.getByLabel('Gender filter')).toHaveCount(0)
+})
+
+test('UXR-03 keeps available dashboard activity visible when recommendations fail', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.route('**/api/matches/feed?*', route => route.fulfill({ status: 503, json: { message: 'Unavailable' } }))
+  await page.goto('/welcome/dashboard')
+  await expect(page.getByText('Suggestions are unavailable right now.')).toBeVisible()
+  await expect(page.getByRole('progressbar', { name: 'Profile completion' })).toBeVisible()
+  await expect(page.getByRole('link', { name: /Connection requests/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
 })
