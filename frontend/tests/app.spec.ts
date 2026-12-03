@@ -1,7 +1,7 @@
 import { deferred } from './deferred.ts'
 import { expect, test, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import type { ConnectionPurpose } from '../src/lib/api'
+import type { ConnectionPurpose, MatchRequestDto } from '../src/lib/api'
 
 const ONE_BY_ONE_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
@@ -411,7 +411,8 @@ test('F05 application navigation, approved admin gate and mobile account focus',
   await nav.getByRole('link', { name: 'Connections', exact: true }).click()
   const connections = page.getByRole('navigation', { name: 'Connections pages' })
   await expect(connections.getByRole('link', { name: 'Friends', exact: true })).toHaveAttribute('href', '/welcome/friends')
-  await expect(connections.getByRole('link', { name: 'Requests', exact: true })).toHaveAttribute('href', '/welcome/requests')
+  await expect(connections.getByRole('link', { name: 'Incoming', exact: true })).toHaveAttribute('href', '/welcome/requests')
+  await expect(connections.getByRole('link', { name: 'Sent', exact: true })).toHaveAttribute('href', '/welcome/requests?view=sent')
   await page.getByRole('button', { name: 'Account menu' }).click()
   await expect(page.getByRole('link', { name: 'Privacy & safety' })).toHaveAttribute('href', '/welcome/safety')
   await expect(page.getByRole('link', { name: 'Administration', exact: true })).toHaveCount(0)
@@ -514,7 +515,135 @@ test('student profiles send explicit friend requests and Requests labels the pur
   expect((await friendRequest).postDataJSON()).toEqual({ purpose: 'SOCIAL' })
   await expect(page.getByText('Request pending', { exact: true })).toBeVisible()
   await page.goto('/welcome/requests')
-  await expect(page.getByText(/^Friend request · Sent/)).toBeVisible()
+  await page.getByRole('link', { name: 'Sent', exact: true }).click()
+  const sent = page.getByRole('article').filter({ hasText: 'Achini Jayawardena' })
+  await expect(sent.getByText('Friend request', { exact: true })).toBeVisible()
+  await expect(sent.getByText(/^Sent /)).toBeVisible()
+})
+
+function circleRequest(id: number, name: string, purpose: MatchRequestDto['purpose']): MatchRequestDto {
+  return { id, fromUserId: id + 20, fromName: name, toUserId: 11, toName: 'Kasun Perera', purpose,
+    status: 'PENDING', createdAt: '2026-11-20T12:00:00Z' }
+}
+
+test('Social Circle shows supported friend data, chat access, and navigable request views', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.route('**/api/friends', route => route.fulfill({ json: [{ id: 24, name: 'Connected Student', status: 'ACTIVE' }] }))
+  await page.route('**/api/chat/rooms', route => route.fulfill({ json: [{ roomId: 41, otherUserId: 24 }] }))
+  await page.route('**/api/requests/incoming', route => route.fulfill({ json: [circleRequest(2, 'Historical Student', null)] }))
+  await page.goto('/welcome/friends')
+  const nav = page.getByRole('navigation', { name: 'Connections pages' })
+  await expect(page.getByRole('heading', { name: 'Friends · 1' })).toBeVisible()
+  await expect(page.getByText('Connection', { exact: true })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Connected Student', exact: true })).toHaveAttribute('href', '/welcome/people/24')
+  await expect(page.getByRole('link', { name: 'Open chat with Connected Student' })).toHaveAttribute('href', '/welcome/messages/41')
+  await nav.getByRole('link', { name: 'Incoming' }).click()
+  await expect(page.getByText('Older request', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Accept' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Decline' })).toBeVisible()
+  await expect(page.getByRole('link', { name: /Open chat/ })).toHaveCount(0)
+  await nav.getByRole('link', { name: 'Sent' }).click()
+  await expect(nav.getByRole('link', { name: 'Sent' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('heading', { name: 'No pending requests.' })).toBeVisible()
+  await page.reload()
+  await expect(nav.getByRole('link', { name: 'Sent' })).toHaveAttribute('aria-current', 'page')
+  await page.goBack()
+  await expect(nav.getByRole('link', { name: 'Incoming' })).toHaveAttribute('aria-current', 'page')
+})
+
+test('Social Circle waits for confirmed accept and guards duplicate actions', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const item = circleRequest(3, 'Roommate Student', 'ROOMMATE')
+  let confirmed = false
+  let writes = 0
+  const response = deferred<void>()
+  const started = deferred<void>()
+  await page.route('**/api/requests/incoming', route => route.fulfill({ json: confirmed ? [] : [item] }))
+  await page.route('**/api/requests/3/accept', async route => {
+    writes++
+    started.resolve()
+    await response.promise
+    confirmed = true
+    await route.fulfill({ json: { ...item, status: 'ACCEPTED' } })
+  })
+  await page.route('**/api/chat/rooms', route => route.fulfill({ json: [{ roomId: 42, otherUserId: item.fromUserId }] }))
+  try {
+    await page.goto('/welcome/requests')
+    const accept = page.getByRole('button', { name: 'Accept', exact: true })
+    await accept.focus()
+    await accept.press('Enter')
+    await started.promise
+    const accepting = page.getByRole('button', { name: 'Accepting…' })
+    await expect(accepting).toBeDisabled()
+    await accepting.press('Enter')
+    await expect(page.getByText(/Accepted roommate request/)).toHaveCount(0)
+    response.resolve()
+    await expect(page.getByText(/Accepted roommate request from Roommate Student/)).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Message Roommate Student' })).toHaveAttribute('href', '/welcome/messages/42')
+    await expect(page.getByRole('heading', { name: /^Incoming requests/ })).toBeFocused()
+    expect(writes).toBe(1)
+  } finally {
+    response.resolve()
+  }
+})
+
+test('Social Circle reconciles a failed cancel without replaying the write', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const sent = { ...circleRequest(4, 'Kasun Perera', 'SOCIAL'), fromUserId: 11, toUserId: 24, toName: 'Sent Student' }
+  let reads = 0
+  let writes = 0
+  const release = deferred<void>()
+  await page.route('**/api/requests/outgoing', async route => {
+    if (++reads > 1) await release.promise
+    await route.fulfill({ json: [sent] })
+  })
+  await page.route('**/api/requests/4', async route => {
+    writes++
+    expect(route.request().method()).toBe('DELETE')
+    await route.fulfill({ status: 503, json: { message: 'Temporary failure' } })
+  })
+  try {
+    await page.goto('/welcome/requests?view=sent')
+    const cancel = page.getByRole('button', { name: 'Cancel request' })
+    await cancel.click()
+    await expect(page.getByRole('alert')).toContainText('couldn’t confirm')
+    await expect(cancel).toBeDisabled()
+    await expect(page.getByText('Awaiting response')).toBeVisible()
+    release.resolve()
+    await expect(cancel).toBeEnabled()
+    expect(writes).toBe(1)
+    expect(reads).toBe(2)
+  } finally {
+    release.resolve()
+  }
+})
+
+test('Social Circle keeps stale reads out of the active view and retries list errors', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const before = deferred<void>()
+  const release = deferred<void>()
+  let fail = true
+  await page.route('**/api/requests/incoming', async route => {
+    before.resolve()
+    await release.promise
+    await route.fulfill({ json: [circleRequest(5, 'Obsolete Student', 'SOCIAL')] }).catch(() => undefined)
+  })
+  await page.route('**/api/requests/outgoing', route => fail ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: [] }))
+  try {
+    await page.goto('/welcome/requests')
+    await before.promise
+    await expect(page.getByRole('status')).toHaveText('Loading connections…')
+    await page.getByRole('link', { name: 'Sent', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Couldn’t load your connections.' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'No pending requests.' })).toHaveCount(0)
+    release.resolve()
+    fail = false
+    await page.getByRole('button', { name: 'Retry' }).click()
+    await expect(page.getByRole('heading', { name: 'No pending requests.' })).toBeVisible()
+    await expect(page.getByText('Obsolete Student')).toHaveCount(0)
+  } finally {
+    release.resolve()
+  }
 })
 
 const VIEWPORTS = [

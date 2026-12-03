@@ -479,18 +479,22 @@ test('F09 friends list, request accept/reject/cancel, and chat shortcut without 
   await page.goto('/welcome/requests')
 
   await expect(page.getByRole('heading', { name: 'Achini Jayawardena' })).toBeVisible()
-  await expect(page.getByText(/^Friend request · Sent/)).toBeVisible()
+  const social = page.getByRole('article').filter({ hasText: 'Dinithi Perera' })
+  await expect(social.getByText('Friend request', { exact: true })).toBeVisible()
+  await expect(social.getByText(/^Sent /)).toBeVisible()
   const historical = page.locator('article').filter({ hasText: 'Historical Sender' })
-  await expect(historical.getByText(/^Older request · Sent/)).toBeVisible()
+  await expect(historical.getByText('Older request', { exact: true })).toBeVisible()
+  await expect(historical.getByText(/^Sent /)).toBeVisible()
   await expect(historical.getByRole('button', { name: 'Accept' })).toHaveCount(0)
-  await expect(historical.getByRole('button', { name: 'Reject' })).toBeVisible()
+  await expect(historical.getByRole('button', { name: 'Decline' })).toBeVisible()
   await page.getByRole('button', { name: 'Accept' }).first().click()
   await expect(page.getByText('Accepted roommate request from Achini Jayawardena.')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Message Achini Jayawardena' })).toHaveAttribute('href', '/welcome/messages/502')
 
-  await page.getByRole('button', { name: 'Reject' }).first().click()
+  await social.getByRole('button', { name: 'Decline' }).click()
   await expect(page.getByText('Declined friend request from Dinithi Perera.')).toBeVisible()
 
+  await page.getByRole('navigation', { name: 'Connections pages' }).getByRole('link', { name: 'Sent', exact: true }).click()
   await page.getByRole('button', { name: 'Cancel request' }).first().click()
   await expect(page.getByText('Cancelled your request to Sahan Silva.')).toBeVisible()
 

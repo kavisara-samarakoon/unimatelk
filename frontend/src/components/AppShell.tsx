@@ -116,11 +116,6 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
 
       <main id="main-content" className={dashboard ? 'flow-main' : mobileThreadMode
         ? 'app-main app-main--mobile-thread' : compactHeader ? 'app-main app-main--compact' : 'app-main'} tabIndex={-1}>
-        {index === 2 && (
-          <nav className="flow-connections" aria-label="Connections pages">
-            <NavLink to="/friends">Friends</NavLink><NavLink to="/requests">Requests</NavLink>
-          </nav>
-        )}
         {mobileThreadMode ? <h1 className="app-sr-only">{title}</h1> : !dashboard && !hidePageHeading && (
           <div className={compactHeader ? 'app-page-head app-page-head--compact' : 'app-page-head'}>
             <div>
