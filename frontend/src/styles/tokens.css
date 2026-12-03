@@ -45,3 +45,70 @@
 }
 
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 5px; }
+
+/* Coastal Aurora V2 materials are opt-in for the public homepage. */
+.coast {
+  --coast-midnight: #08111e;
+  --coast-navy: #0f1f36;
+  --coast-ocean-ink: #142d49;
+  --coast-ocean: #153c60;
+  --coast-peach: #f3b9a4;
+  --coast-cream: #f7f4ec;
+  --coast-pearl: #fff;
+
+  --coast-ink: var(--coast-ocean-ink);
+  --coast-copy: #294761;
+  --coast-accent: #984224;
+  --coast-paper: var(--coast-cream);
+  --coast-art-base: #a5cbe4;
+  --coast-glass-fallback: #eaf1f3;
+  --coast-glass-surface: rgb(246 250 248 / 72%);
+  --coast-glass-edge: rgb(255 255 255 / 85%);
+  --coast-glass-depth: inset 0 1px 0 rgb(255 255 255 / 62%), 0 12px 32px rgb(15 39 57 / 12%);
+  --coast-divider: rgb(21 60 96 / 22%);
+  --coast-icon-surface: #c2dcea;
+  --coast-icon-warm: #f9d5c6;
+  --coast-invite-surface: #f1e7da;
+  --coast-wave-accent: #f6d1bb;
+  --coast-wave-middle: #f8ede0;
+  --coast-wave-edge: #f5e4d0;
+  --coast-wave-line: rgb(255 255 255 / 82%);
+  --coast-space-1: .25rem;
+  --coast-space-2: .5rem;
+  --coast-space-3: .75rem;
+  --coast-space-4: 1rem;
+  --coast-space-6: 1.5rem;
+  --coast-space-8: 2rem;
+  --coast-space-12: 3rem;
+  --coast-space-16: 4rem;
+  --coast-radius: 1.5rem;
+  --coast-pill: 99rem;
+  --coast-hero-type: clamp(2.75rem, min(4.1vw, 8.75svh), 4.15rem);
+  --coast-body-type: clamp(.9375rem, 1.14vw, 1.125rem);
+  --coast-control-type: .9375rem;
+  --coast-side: clamp(1rem, 4.1vw, 5rem);
+  --coast-max: 99rem;
+  --coast-nav-height: clamp(3.75rem, 8.2svh, 4.65rem);
+  --coast-nav-top: max(clamp(.75rem, 2.65svh, 1.7rem), env(safe-area-inset-top));
+  --coast-material-time: 310ms;
+}
+
+:root[data-theme="dark"] .coast {
+  --coast-ink: var(--coast-cream);
+  --coast-copy: #e0e9ee;
+  --coast-accent: var(--coast-peach);
+  --coast-paper: var(--coast-midnight);
+  --coast-art-base: #102e46;
+  --coast-glass-fallback: #203c52;
+  --coast-glass-surface: rgb(16 39 59 / 68%);
+  --coast-glass-edge: rgb(220 238 251 / 37%);
+  --coast-glass-depth: inset 0 1px 0 rgb(255 255 255 / 18%), 0 16px 38px rgb(4 17 29 / 26%);
+  --coast-divider: rgb(203 224 239 / 25%);
+  --coast-icon-surface: #28516a;
+  --coast-icon-warm: #634c4c;
+  --coast-invite-surface: #172c40;
+  --coast-wave-accent: #a38780;
+  --coast-wave-middle: #173d55;
+  --coast-wave-edge: #264e63;
+  --coast-wave-line: rgb(227 227 219 / 48%);
+}

@@ -1,97 +1,221 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
+import { ThemeToggle } from '../components/ThemeToggle'
 import { Action } from '../components/Action'
+import { BrandWordmark } from '../components/ui'
+import { useSession } from '../lib/session'
 import { useTheme } from '../lib/theme'
 import { useEntrance } from '../motion/useEntrance'
 
-const desktop = '(min-width: 761px)'
+const desktop = '(min-width: 56rem)'
+const imageSizes = '(max-width: 47.5rem) min(100vw, 420px), min(1672px, max(100vw, 177.7svh))'
+const assetRoot = `${import.meta.env.BASE_URL}coastal-aurora/`
+
+const features = [
+  { icon: 'people', title: 'Smart matching', description: 'Find roommates with compatible habits' },
+  { icon: 'chat', title: 'Built-in chat', description: 'Connect and plan after matching' },
+  { icon: 'shield', title: 'Privacy controls', description: 'Choose when to share contact details' },
+] as const
+
+type IconName = typeof features[number]['icon'] | 'play' | 'menu' | 'close' | 'down'
+
+const iconPaths: Record<IconName, ReactNode> = {
+  people: <><circle cx="12" cy="8" r="3.2" /><path d="M6 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2ZM4 18H2v-1.5a4 4 0 0 1 3.2-3.9M20 18h2v-1.5a4 4 0 0 0-3.2-3.9M5.9 6a3 3 0 0 0 0 5M18.1 6a3 3 0 0 1 0 5" /></>,
+  chat: <><path d="M20.5 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-3.8-.8L4 21l1.4-4.3a8.5 8.5 0 1 1 15.1-5.2Z" /><path d="M8.4 11.5h.2m3.3 0h.2m3.3 0h.2" strokeWidth="2.4" /></>,
+  shield: <><path d="M12 22s7-3.2 7-10V5.5c-2.7 0-5-1.3-7-3.5-2 2.2-4.3 3.5-7 3.5V12c0 6.8 7 10 7 10Z" /><path d="m9 12 2 2 4-4" /></>,
+  play: <><circle cx="12" cy="12" r="9" /><path d="m10 8 6 4-6 4Z" /></>,
+  menu: <path d="M4 8h16M4 16h16" />,
+  close: <path d="m6 6 12 12M18 6 6 18" />,
+  down: <path d="m5 9 7 7 7-7" />,
+}
+
+function Icon({ name }: { name: IconName }) {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{iconPaths[name]}</svg>
+}
+
+function CampusArtwork({ theme }: { theme: ReturnType<typeof useTheme> }) {
+  const image = `${assetRoot}campus-${theme}`
+  const srcSet = (format: 'avif' | 'webp') =>
+    [768, 1280, 1672].map(width => `${image}-${width}.${format} ${width}w`).join(', ')
+
+  return (
+    <div className="coast-art" aria-hidden="true">
+      <picture>
+        <source type="image/avif" srcSet={srcSet('avif')} sizes={imageSizes} />
+        <img
+          alt="" width="1672" height="941" fetchPriority="high" decoding="async"
+          srcSet={srcSet('webp')} sizes={imageSizes} src={`${image}-1280.webp`}
+        />
+      </picture>
+    </div>
+  )
+}
+
+function CoastalWaves() {
+  return (
+    <svg className="coast-waves" viewBox="0 0 1440 182" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="coast-wave-back">
+          <stop offset="0%" stopColor="var(--coast-wave-accent)" />
+          <stop offset="58%" stopColor="var(--coast-wave-middle)" />
+          <stop offset="100%" stopColor="var(--coast-wave-edge)" />
+        </linearGradient>
+        <linearGradient id="coast-wave-front" x2=".7" y2="1">
+          <stop stopColor="var(--coast-wave-middle)" />
+          <stop offset="1" stopColor="var(--coast-paper)" />
+        </linearGradient>
+      </defs>
+      <path d="M0 22C186 36 257 120 423 113s222-67 337-47 137 68 272 53c151-18 253-80 408-36v99H0Z" fill="url(#coast-wave-back)" stroke="var(--coast-wave-line)" strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
+      <path d="M0 118c168-64 265-64 428-12 116 37 224 88 396 60 129-21 245-58 369-68 95-7 166-4 247 9v75H0Z" fill="url(#coast-wave-front)" stroke="var(--coast-wave-line)" strokeWidth="1.4" vectorEffect="non-scaling-stroke" />
+    </svg>
+  )
+}
 
 export function LandingPage() {
   const scene = useEntrance<HTMLDivElement>()
-  const { preference, choose } = useTheme()
+  const theme = useTheme()
+  const session = useSession()
+  const signedIn = session.status === 'authenticated'
   const [compact, setCompact] = useState(() => !matchMedia(desktop).matches)
   const [menuOpen, setMenuOpen] = useState(false)
   const menuButton = useRef<HTMLButtonElement>(null)
+  const firstMenuLink = useRef<HTMLAnchorElement>(null)
+  const focusMenuOnOpen = useRef(false)
   const about = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
     const wide = matchMedia(desktop)
-    function closeOnDesktop(event: MediaQueryListEvent) {
+    function syncViewport(event: MediaQueryListEvent) {
       setCompact(!event.matches)
       if (event.matches) setMenuOpen(false)
     }
-    wide.addEventListener('change', closeOnDesktop)
-    return () => wide.removeEventListener('change', closeOnDesktop)
+    wide.addEventListener('change', syncViewport)
+    return () => wide.removeEventListener('change', syncViewport)
   }, [])
 
-  function showAbout() {
+  useEffect(() => {
+    if (menuOpen && focusMenuOnOpen.current) firstMenuLink.current?.focus()
+    focusMenuOnOpen.current = false
+  }, [menuOpen])
+
+  function closeMenu() {
     if (menuOpen) menuButton.current?.focus()
     setMenuOpen(false)
+  }
+
+  function showAbout() {
+    closeMenu()
     about.current?.showModal()
   }
 
+  const accountAction = signedIn ? 'Open dashboard' : 'Create account'
+  const accountPath = signedIn ? '/dashboard' : '/register'
+
   return (
     <div className="coast" ref={scene} onKeyDown={(event) => {
-      if (event.key === 'Escape' && menuOpen) {
-        setMenuOpen(false)
-        menuButton.current?.focus()
-      }
+      if (event.key === 'Escape' && menuOpen) closeMenu()
     }}>
-      <div className="coast-art" aria-hidden="true" />
-      <a className="skip-link" href="#main-content">Skip to content</a>
-      <div className="coast-frame">
-        <header className="masthead">
-          <Link to="/" className="brand" aria-label="UniMateLK home" onClick={() => setMenuOpen(false)}>
-            <svg aria-hidden="true" viewBox="0 0 38 38" fill="none">
-              <path d="M19 2v34M2 19h34M7 7l24 24M7 31 31 7" stroke="currentColor" strokeWidth="3.3" />
-            </svg>
-            <span>UniMate<span className="brand-accent">LK</span></span>
-          </Link>
-          <button type="button" className="menu-button" ref={menuButton} aria-expanded={menuOpen}
-            aria-controls="primary-navigation" onClick={() => setMenuOpen(!menuOpen)}>
-            Menu
-          </button>
-          <nav id="primary-navigation" aria-label="Main navigation" inert={compact && !menuOpen} className={menuOpen ? 'navigation is-open' : 'navigation'}>
-            <Link to="/" aria-current="page" onClick={() => {
-              if (menuOpen) menuButton.current?.focus()
-              setMenuOpen(false)
-            }}>Home</Link>
-            <Link to="/discover" onClick={() => {
-              if (menuOpen) menuButton.current?.focus()
-              setMenuOpen(false)
-            }}>Discover</Link>
-            <button type="button" onClick={showAbout}>About</button>
-          </nav>
-          <Action to="/signin">Sign in</Action>
-        </header>
-
-        <main id="main-content" className="hero" tabIndex={-1}>
-          <p className="eyebrow">Your campus. Your people.</p>
-          <h1>Find your people.<br /><span>Feel at home.</span></h1>
-          <p className="intro">Meet compatible roommates, discover genuine connections, and make university life a little easier.</p>
-          <div className="hero-actions">
-            <Action to="/discover">Find your roommate</Action>
-            <Action to="/dashboard" kind="secondary">Explore UniMateLK</Action>
+      <a className="coast-skip" href="#main-content">Skip to content</a>
+      <header className="coast-header coast-glass">
+        <Link to="/" className="coast-brand" aria-label="UniMateLK home" onClick={closeMenu}>
+          <BrandWordmark />
+        </Link>
+        <nav id="primary-navigation" aria-label="Main navigation" inert={compact && !menuOpen}
+          className={menuOpen ? 'coast-nav is-open' : 'coast-nav'}>
+          <Link to="/" ref={firstMenuLink} aria-current="page" onClick={closeMenu}>Home</Link>
+          <Link to="/discover" onClick={closeMenu}>Discover</Link>
+          <button type="button" onClick={showAbout}>About</button>
+          <Link to="/safety" onClick={closeMenu}>Safety</Link>
+          <div className="coast-menu-account">
+            {!signedIn && <Link to="/signin" onClick={closeMenu}>Sign in</Link>}
+            <Link to={accountPath} className="coast-nav-primary" onClick={closeMenu}>{accountAction}</Link>
           </div>
-        </main>
-
-        <footer className="coast-footer">
-          <span>UniMateLK · Sri Lanka</span>
-          <label className="theme-picker">
-            <span className="sr-only">Color theme</span>
-            <select value={preference} onChange={(event) => {
-              const value = event.currentTarget.value
-              if (value === 'system' || value === 'light' || value === 'dark') choose(value)
+        </nav>
+        <div className="coast-header-actions">
+          <ThemeToggle className="coast-theme" />
+          <div className="coast-desktop-account">
+            {!signedIn && <Link to="/signin" className="coast-signin">Sign in</Link>}
+            <Link to={accountPath} className="coast-nav-primary">{accountAction}</Link>
+          </div>
+          <button type="button" className="coast-menu-toggle" ref={menuButton} aria-label="Menu" aria-expanded={menuOpen}
+            aria-controls="primary-navigation" onClick={(event) => {
+              focusMenuOnOpen.current = !menuOpen && event.detail === 0
+              setMenuOpen(!menuOpen)
             }}>
-              <option value="system">System</option>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
-          </label>
-          <span>Made for student life</span>
-        </footer>
-      </div>
-      <dialog ref={about} aria-labelledby="about-title" className="about-dialog">
+            <Icon name={menuOpen ? 'close' : 'menu'} />
+          </button>
+        </div>
+      </header>
+      <main id="main-content" tabIndex={-1}>
+        <section className="coast-scene" aria-labelledby="coast-title">
+          <CampusArtwork theme={theme} />
+          <div className="coast-hero">
+            <div className="coast-hero-copy">
+              <p className="coast-kicker">Find · Connect · Share</p>
+              <h1 id="coast-title">Find your ideal <br className="coast-desktop-break" />roommate at <span>NSBM</span></h1>
+              <p className="coast-intro">Find compatible roommates, connect with students and make campus life easier.</p>
+              <div className="coast-hero-actions">
+                <Action to={accountPath}>{signedIn ? 'Open dashboard' : 'Get started'}</Action>
+                <a className="action action--secondary" href="#how-it-works"><Icon name="play" /> See how it works</a>
+              </div>
+            </div>
+            <ul className="coast-features coast-glass" aria-label="UniMateLK features">
+              {features.map(({ icon, title, description }) => (
+                <li key={icon}>
+                  <span className={`coast-feature-icon coast-feature-icon--${icon}`}><Icon name={icon} /></span>
+                  <div><strong>{title}</strong><p>{description}</p></div>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <CoastalWaves />
+          <a className="coast-scroll" href="#how-it-works">
+            <span className="coast-scroll-mark" aria-hidden="true" />
+            <span>Scroll to explore</span>
+            <Icon name="down" />
+          </a>
+        </section>
+
+        <div className="coast-content">
+          <section className="coast-section coast-process" id="how-it-works" tabIndex={-1} aria-labelledby="coast-process-title">
+            <div>
+              <p className="coast-kicker">How it works</p>
+              <h2 id="coast-process-title">Find someone who fits your routine.</h2>
+            </div>
+            <ol>
+              <li><h3>Set up your profile</h3><p>Share what matters to you, from sleep schedules to how quiet you like your room.</p></li>
+              <li><h3>Discover compatible roommates</h3><p>Browse suggestions and compare shared preferences before sending a request.</p></li>
+              <li><h3>Start a conversation</h3><p>Once a request is accepted, use built-in chat to talk through your plans.</p></li>
+            </ol>
+          </section>
+
+          <section className="coast-section coast-details" aria-label="Discovery and privacy">
+            <article>
+              <span className="coast-feature-icon"><Icon name="people" /></span>
+              <h2>Match on the details that matter.</h2>
+              <p>See how your routines and living preferences compare, and use filters to focus your search.</p>
+              <Link to="/discover" className="coast-text-link">Discover roommates <span aria-hidden="true">→</span></Link>
+            </article>
+            <article>
+              <span className="coast-feature-icon coast-feature-icon--chat"><Icon name="shield" /></span>
+              <h2>Connect at your own pace.</h2>
+              <p>Chat after a match. Choose whether to share your contact details, and block or report an account when needed.</p>
+              <Link to="/safety" className="coast-text-link">Explore safety controls <span aria-hidden="true">→</span></Link>
+            </article>
+          </section>
+
+          <section className="coast-invite" aria-labelledby="coast-invite-title">
+            <h2 id="coast-invite-title">Ready to find a roommate?</h2>
+            <Action to={accountPath}>{accountAction}</Action>
+          </section>
+        </div>
+      </main>
+      <footer className="coast-footer">
+        <Link to="/" className="coast-brand" aria-label="UniMateLK home"><BrandWordmark /></Link>
+        <span>Sri Lanka</span>
+        <button type="button" onClick={showAbout}>About</button>
+      </footer>
+      <dialog ref={about} aria-labelledby="about-title" className="coast-about">
         <h2 id="about-title">About UniMateLK</h2>
         <p>UniMateLK helps university students in Sri Lanka find compatible roommates and connect with other students.</p>
         <form method="dialog"><button className="action action--primary">Close</button></form>

@@ -1063,23 +1063,11 @@
   50% { opacity: 1; }
 }
 
-.theme-select {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.8125rem;
-  color: var(--app-muted);
-}
-
-.theme-select select {
-  min-height: 34px;
-  padding: 0.2rem 0.5rem;
-  border-radius: 7px;
-  border: 1px solid var(--app-border-strong);
-  background: var(--app-surface);
-  color: var(--app-ink);
-  font-family: inherit;
-  font-size: 0.8125rem;
+.app-theme-toggle.btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 50%;
 }
 
 .empty-state {

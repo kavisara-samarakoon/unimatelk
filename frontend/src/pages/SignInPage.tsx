@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
-import { BrandWordmark, Button, Field, StatusBanner } from '../components/ui'
+import { EntryLayout, GoogleHandoff, PasswordInput } from '../components/EntryLayout'
+import { Button, Field, StatusBanner } from '../components/ui'
 import { api, ApiError } from '../lib/api'
 import { LogoutFeedback, useSession } from '../lib/session'
-import { useTheme, type ThemePreference } from '../lib/theme'
 
 function sanitizeNextPath(raw: string | null): string {
   if (!raw) return '/dashboard'
@@ -15,7 +15,6 @@ function sanitizeNextPath(raw: string | null): string {
 
 export function SignInPage() {
   const session = useSession()
-  const { preference, choose } = useTheme()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const nextPath = sanitizeNextPath(searchParams.get('next'))
@@ -40,7 +39,7 @@ export function SignInPage() {
 
     const trimmedEmail = email.trim()
     if (!trimmedEmail || !password) {
-      setErrorBanner('Enter both your email address and password.')
+      setErrorBanner('Enter your email and password.')
       return
     }
 
@@ -75,128 +74,97 @@ export function SignInPage() {
 
 
   return (
-    <div className="auth-shell">
-      <a className="app-skip" href="#main-content">Skip to main content</a>
+    <EntryLayout kind="signin">
+      <section className="entry-panel" aria-labelledby="signin-title">
+        <div className="entry-panel-heading">
+          <h1 id="signin-title" className="entry-title">Sign in to UniMateLK</h1>
+          <p className="entry-muted">Access your roommate matches and messages.</p>
+        </div>
 
-      <header className="auth-header">
-        <Link to="/" className="app-brand">
-          <BrandWordmark />
-        </Link>
-        <label className="theme-select">
-          <span>Theme</span>
-          <select
-            aria-label="Theme"
-            value={preference}
-            onChange={(event) => choose(event.target.value as ThemePreference)}
-          >
-            <option value="system">System</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-        </label>
-      </header>
+        {session.status === 'restricted' && (
+          <StatusBanner kind="danger" title="Account restricted">
+            <p>{session.error}</p>
+          </StatusBanner>
+        )}
 
-      <main id="main-content" className="auth-main" tabIndex={-1}>
-        <section className="auth-card" aria-labelledby="signin-title">
-          <div>
-            <p className="app-eyebrow">Student access</p>
-            <h1 id="signin-title" className="auth-title">Sign in to UniMateLK</h1>
-            <p className="app-lead">Continue to your roommate dashboard and matches.</p>
-          </div>
+        <LogoutFeedback />
+        {session.status === 'anonymous' && session.error && (
+          <StatusBanner kind="warning"><p>{session.error}</p></StatusBanner>
+        )}
 
-          {session.status === 'restricted' && (
-            <StatusBanner kind="danger" title="Account restricted">
-              <p>{session.error}</p>
-            </StatusBanner>
-          )}
+        {errorBanner && (
+          <StatusBanner kind={conflictSession ? 'warning' : 'danger'}>
+            <p>{errorBanner}</p>
+            {conflictSession && (
+              <div className="entry-error-actions">
+                <Button
+                  type="button"
+                  kind="secondary"
+                  size="sm"
+                  onClick={() => void session.logout().then((confirmed) => {
+                    if (confirmed) {
+                      setConflictSession(false)
+                      setErrorBanner(null)
+                    }
+                  })}
+                  loading={submitting}
+                >
+                  Sign out active session
+                </Button>
+              </div>
+            )}
+          </StatusBanner>
+        )}
 
-          <LogoutFeedback />
-          {session.status === 'anonymous' && session.error && (
-            <StatusBanner kind="warning"><p>{session.error}</p></StatusBanner>
-          )}
+        <form className="entry-form" onSubmit={(event) => void handleSubmit(event)} noValidate>
+          <Field label="Email" htmlFor="signin-email">
+            <input
+              id="signin-email"
+              name="email"
+              type="email"
+              placeholder="Enter your email"
+              autoComplete="email"
+              required
+              className="input"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </Field>
 
-          {errorBanner && (
-            <StatusBanner kind={conflictSession ? 'warning' : 'danger'}>
-              <p>{errorBanner}</p>
-              {conflictSession && (
-                <div className="btn-row" style={{ marginTop: '0.35rem' }}>
-                  <Button
-                    type="button"
-                    kind="secondary"
-                    size="sm"
-                    onClick={() => void session.logout().then((confirmed) => {
-                      if (confirmed) {
-                        setConflictSession(false)
-                        setErrorBanner(null)
-                      }
-                    })}
-                    loading={submitting}
-                  >
-                    Sign out active session
-                  </Button>
-                </div>
-              )}
-            </StatusBanner>
-          )}
+          <Field label="Password" htmlFor="signin-password">
+            <PasswordInput
+              label="password"
+              id="signin-password"
+              name="password"
+              autoComplete="current-password"
+              required
+              className="input"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </Field>
 
-          <form className="app-stack-sm" onSubmit={(event) => void handleSubmit(event)} noValidate>
-            <Field label="University email" htmlFor="signin-email">
-              <input
-                id="signin-email"
-                name="email"
-                type="email"
-                autoComplete="email"
-                required
-                className="input"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-              />
-            </Field>
-
-            <Field label="Password" htmlFor="signin-password">
-              <input
-                id="signin-password"
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                required
-                className="input"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            </Field>
-
-            <Button type="submit" fullWidth loading={submitting}>
-              {submitting ? 'Signing in...' : 'Sign in'}
-            </Button>
-          </form>
-
-          {session.status === 'anonymous' && (
-            <>
-              <div className="auth-divider"><span>or</span></div>
-              <a className="btn btn--secondary btn--full" href="/oauth2/authorization/google">
-                Continue with Google
-              </a>
-            </>
-          )}
-
-          <details className="app-card app-card--muted">
-            <summary className="field-label" style={{ cursor: 'pointer' }}>
-              Forgot password?
-            </summary>
-            <p className="app-muted" style={{ marginTop: '0.45rem' }}>
-              Automated email password reset is disabled by default on this server until mail delivery is enabled for deployment. Contact your UniMateLK administrator if you lose access to a local account.
-            </p>
+          <details className="entry-recovery">
+            <summary>Forgot password?</summary>
+            <p>Automated email password reset is disabled by default on this server until mail delivery is enabled for deployment. Contact your UniMateLK administrator if you lose access to a local account.</p>
           </details>
 
-          <p className="app-muted">
-            New to UniMateLK?{' '}
-            <Link to="/register" style={{ color: 'var(--app-peach)', fontWeight: 650 }}>
-              Create a student account
-            </Link>
-          </p>
-        </section>
-      </main>
-    </div>
+          <Button type="submit" fullWidth loading={submitting}>
+            {submitting ? 'Signing in...' : 'Sign in'}
+          </Button>
+        </form>
+
+        {(session.status === 'anonymous' || session.status === 'idle' || session.status === 'loading') && (
+          <GoogleHandoff pending={session.status !== 'anonymous'} />
+        )}
+
+        <p className="entry-switch">
+          New to UniMateLK?{' '}
+          <Link to="/register">
+            Create a student account
+          </Link>
+        </p>
+      </section>
+    </EntryLayout>
   )
 }

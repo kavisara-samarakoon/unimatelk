@@ -563,6 +563,7 @@ test('F11 safety block/unblock/report workflows and admin moderation vs student 
 for (const mode of ['light', 'dark'] as const) {
   test(`F09-F12 accessibility and 1366x600 chat reachability in ${mode} mode`, async ({ page }) => {
     await setupFullMockStack(page, { approvedAdmin: true })
+    await page.addInitScript(value => localStorage.setItem('unimatelk-theme', value), mode)
     await page.emulateMedia({ colorScheme: mode, reducedMotion: 'reduce' })
     await page.setViewportSize({ width: 1366, height: 600 })
 
@@ -661,6 +662,7 @@ test('T05-01 buffers and merges STOMP frames arriving during delayed initial roo
 for (const mode of ['light', 'dark'] as const) {
   test(`T06-01 320x568 composer keeps concise placeholder unclipped in ${mode} mode`, async ({ page }) => {
     await setupFullMockStack(page)
+    await page.addInitScript(value => localStorage.setItem('unimatelk-theme', value), mode)
     await page.emulateMedia({ colorScheme: mode, reducedMotion: 'reduce' })
     await page.setViewportSize({ width: 320, height: 568 })
     await page.goto('/welcome/messages/501')

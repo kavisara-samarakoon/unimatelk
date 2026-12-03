@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink } from 'react-router'
 import { LogoutFeedback, useSession } from '../lib/session'
-import { useTheme, type ThemePreference } from '../lib/theme'
+import { ThemeToggle } from './ThemeToggle'
 import { Avatar, BrandWordmark, Button } from './ui'
 
 const PRIMARY_NAV = [
@@ -33,7 +33,6 @@ export function AppShell({
   children: ReactNode
 }) {
   const session = useSession()
-  const { preference, choose } = useTheme()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
@@ -184,18 +183,7 @@ export function AppShell({
             </nav>
 
             <hr className="app-drawer-divider" />
-            <label className="theme-select">
-              <span>Theme</span>
-              <select
-                aria-label="Theme"
-                value={preference}
-                onChange={(event) => choose(event.target.value as ThemePreference)}
-              >
-                <option value="system">System</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
-            </label>
+            <ThemeToggle className="btn btn--secondary app-theme-toggle" />
 
             <Button
               type="button"
@@ -242,18 +230,7 @@ export function AppShell({
           <span>UniMateLK Student Roommate Finder</span>
           <div className="btn-row">
             <Link to="/" className="app-nav-link">Landing page</Link>
-            <label className="theme-select">
-              <span>Theme</span>
-              <select
-                aria-label="Color theme"
-                value={preference}
-                onChange={(event) => choose(event.target.value as ThemePreference)}
-              >
-                <option value="system">System</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
-            </label>
+            <ThemeToggle className="btn btn--secondary app-theme-toggle" />
           </div>
         </footer>
       )}

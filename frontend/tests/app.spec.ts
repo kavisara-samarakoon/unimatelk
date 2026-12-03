@@ -353,8 +353,8 @@ test('F04 auth guard, sign-in errors, disabled recovery honesty, signup byte lim
   expect(tracker.getForgotCalled()).toBe(false)
 
   // Invalid password surfaces 401 feedback
-  await page.getByLabel('University email').fill('kasun@campus.invalid')
-  await page.getByLabel('Password').fill('wrongpass')
+  await page.getByLabel('Email').fill('kasun@campus.invalid')
+  await page.getByLabel('Password', { exact: true }).fill('wrongpass')
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page.getByRole('alert')).toContainText('Invalid email or password')
 
@@ -363,7 +363,7 @@ test('F04 auth guard, sign-in errors, disabled recovery honesty, signup byte lim
   await expect(page).toHaveURL(/\/welcome\/register$/)
 
   await page.getByLabel('Full name').fill('Nethmi Silva')
-  await page.getByLabel('Email address').fill('nethmi@campus.invalid')
+  await page.getByLabel('Email').fill('nethmi@campus.invalid')
   await page.getByLabel('Password', { exact: true }).fill('ස'.repeat(25))
   await page.getByLabel('Confirm password').fill('ස'.repeat(25))
   await page.getByRole('button', { name: 'Create account' }).click()
@@ -377,6 +377,7 @@ test('F04 auth guard, sign-in errors, disabled recovery honesty, signup byte lim
   await page.getByLabel('Campus / University').fill('University of Colombo')
   await page.getByLabel('Degree / Programme').fill('Software Engineering')
   await page.getByLabel('Gender', { exact: true }).selectOption('FEMALE')
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
   await page.getByRole('group', { name: 'Sleep schedule' }).getByRole('button', { name: /Balanced/ }).click()
   await page.getByRole('button', { name: 'Save & continue to dashboard' }).click()
 
@@ -387,8 +388,8 @@ test('F04 auth guard, sign-in errors, disabled recovery honesty, signup byte lim
 test('F04 handles 409 session conflict and 403 restricted sign-in', async ({ page }) => {
   await setupMockBackend(page, { authenticated: false, conflictLogin: true })
   await page.goto('/welcome/signin')
-  await page.getByLabel('University email').fill('kasun@campus.invalid')
-  await page.getByLabel('Password').fill('ValidPass123!')
+  await page.getByLabel('Email').fill('kasun@campus.invalid')
+  await page.getByLabel('Password', { exact: true }).fill('ValidPass123!')
   await page.getByRole('button', { name: 'Sign in' }).click()
   await expect(page.getByRole('button', { name: 'Sign out active session' })).toBeVisible()
   await page.getByRole('button', { name: 'Sign out active session' }).click()
@@ -542,6 +543,7 @@ for (const mode of ['light', 'dark'] as const) {
       if (msg.type() === 'error') errors.push(msg.text())
     })
 
+    await page.addInitScript(value => localStorage.setItem('unimatelk-theme', value), mode)
     await page.emulateMedia({ colorScheme: mode, reducedMotion: 'reduce' })
     await setupMockBackend(page, { authenticated: false })
     await page.goto('/welcome/signin')
@@ -890,7 +892,7 @@ for (const entry of ['signin', 'register'] as const) {
     })
     await page.route('**/logout', route => route.abort())
     await page.goto('/welcome/' + entry)
-    await page.getByLabel(entry === 'signin' ? 'University email' : 'Email address', { exact: true }).fill('synthetic@example.invalid')
+    await page.getByLabel('Email', { exact: true }).fill('synthetic@example.invalid')
     await page.getByLabel('Password', { exact: true }).fill('ValidPass123!')
     if (entry === 'register') {
       await page.getByLabel('Full name').fill('Synthetic Student')
@@ -921,11 +923,171 @@ test('duplicate email on signup does not imply an active session', async ({ page
     route.fulfill({ status: 409, json: { message: 'Email already registered.' } }))
   await page.goto('/welcome/register')
   await page.getByLabel('Full name').fill('Synthetic Student')
-  await page.getByLabel('Email address').fill('synthetic@example.invalid')
+  await page.getByLabel('Email').fill('synthetic@example.invalid')
   await page.getByLabel('Password', { exact: true }).fill('ValidPass123!')
   await page.getByLabel('Confirm password').fill('ValidPass123!')
   await page.getByRole('button', { name: 'Create account', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('Email already registered.')
   await expect(page.getByRole('button', { name: 'Sign out active session' })).toHaveCount(0)
   await expect(page).toHaveURL(/\/welcome\/register$/)
+})
+
+test('UXR-02 onboarding keeps the draft across both steps and theme changes and recovers from a save failure', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  let profileWrites = 0
+  let preferenceWrites = 0
+  await page.route('**/api/my/profile', async route => {
+    if (route.request().method() === 'PUT') profileWrites++
+    await route.fallback()
+  })
+  await page.route('**/api/my/prefs', async route => {
+    if (route.request().method() === 'PUT' && ++preferenceWrites === 1) {
+      await route.fulfill({ status: 500, json: { message: 'Temporary preference failure' } })
+    } else {
+      await route.fallback()
+    }
+  })
+
+  await page.goto('/welcome/onboarding')
+  const campus = page.getByLabel('Campus / University')
+  await expect(campus).not.toHaveValue('')
+  await campus.fill('')
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect(campus).toHaveAccessibleDescription('Enter your university or campus.')
+  expect(profileWrites).toBe(0)
+  await campus.fill('Synthetic Campus')
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Your living preferences' })).toBeFocused()
+  expect(profileWrites).toBe(0)
+  expect(preferenceWrites).toBe(0)
+
+  const early = page.getByRole('group', { name: 'Sleep schedule' }).getByRole('button', { name: /^2 — Early$/ })
+  await early.click()
+  await page.getByRole('button', { name: 'Switch to light theme' }).click()
+  await expect(early).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Set up your student profile' })).toBeFocused()
+  await expect(campus).toHaveValue('Synthetic Campus')
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect(early).toHaveAttribute('aria-pressed', 'true')
+
+  await page.locator('form').evaluate((form: HTMLFormElement) => {
+    form.requestSubmit()
+    form.requestSubmit()
+  })
+  await expect(page.getByRole('alert')).toContainText('Temporary preference failure')
+  await expect(page).toHaveURL(/\/welcome\/onboarding$/)
+  expect(profileWrites).toBe(1)
+  expect(preferenceWrites).toBe(1)
+  await page.getByRole('button', { name: 'Save & continue to dashboard' }).click()
+  await expect(page).toHaveURL(/\/welcome\/dashboard$/)
+  expect(preferenceWrites).toBe(2)
+})
+
+test('UXR-02 password visibility retains the entered value, input label and autocomplete', async ({ page }) => {
+  await setupMockBackend(page)
+  await page.goto('/welcome/signin')
+  const password = page.getByLabel('Password', { exact: true })
+  await password.fill('Synthetic example')
+  await page.getByRole('button', { name: 'Show password', exact: true }).click()
+  await expect(password).toHaveAttribute('type', 'text')
+  await expect(password).toHaveValue('Synthetic example')
+  await expect(password).toHaveAttribute('autocomplete', 'current-password')
+  await page.getByRole('button', { name: 'Hide password', exact: true }).click()
+  await expect(password).toHaveAttribute('type', 'password')
+  await expect(password).toHaveValue('Synthetic example')
+})
+
+test('UXR-02 rapid theme choices settle on the final campus illustration and preserve the form', async ({ page }) => {
+  await setupMockBackend(page)
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
+  await page.goto('/welcome/register')
+  await page.getByLabel('Full name').fill('Sample Student')
+  const theme = page.getByRole('button', { name: /Switch to (light|dark) theme/ })
+  await theme.evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect.poll(() => page.locator('.entry-art img').evaluate((image: HTMLImageElement) => image.currentSrc))
+    .toContain('/campus-dark-')
+  await expect(page.getByLabel('Full name')).toHaveValue('Sample Student')
+  expect(await page.locator('.entry-art').evaluate(element => getComputedStyle(element, '::before').transitionDuration)).toBe('0s')
+})
+
+test('UXR-02 simulated 200% zoom keeps sign-up controls reachable', async ({ page }) => {
+  await setupMockBackend(page)
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 683, height: 300, deviceScaleFactor: 2, mobile: false })
+    await page.goto('/welcome/register')
+    const submit = page.getByRole('button', { name: 'Create account', exact: true })
+    await submit.scrollIntoViewIfNeeded()
+    await expect(submit).toBeInViewport()
+    await submit.focus()
+    await expect(submit).toBeFocused()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(683)
+  } finally {
+    await cdp.detach()
+  }
+})
+
+test.describe('UXR-02 touch onboarding', () => {
+  test.use({ isMobile: true, hasTouch: true, viewport: { width: 320, height: 568 } })
+
+  test('tap reaches the optional step and the final action in a narrow viewport', async ({ page }) => {
+    await setupMockBackend(page, { authenticated: true })
+    await page.goto('/welcome/onboarding')
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true)
+    await page.getByRole('button', { name: 'Continue', exact: true }).tap()
+    await expect(page.getByRole('heading', { name: 'Your living preferences' })).toBeFocused()
+    await page.getByRole('button', { name: 'Save & continue to dashboard' }).tap()
+    await expect(page).toHaveURL(/\/welcome\/dashboard$/)
+  })
+})
+
+test('UXR-02 registration reserves provider space while checking the session', async ({ page }) => {
+  await setupMockBackend(page)
+  const release = deferred<void>()
+  await page.route('**/api/me', async route => {
+    await release.promise
+    await route.fallback()
+  })
+  try {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/welcome/register')
+    await page.evaluate(() => document.fonts.ready)
+    const signin = page.getByRole('link', { name: 'Sign in', exact: true })
+    const top = (await signin.boundingBox())?.y
+    expect(top).toBeDefined()
+    await expect(page.getByRole('link', { name: 'Continue with Google' })).toHaveCount(0)
+    release.resolve()
+    await expect(page.getByRole('link', { name: 'Continue with Google' })).toBeVisible()
+    expect((await signin.boundingBox())?.y).toBe(top)
+  } finally {
+    release.resolve()
+  }
+})
+
+test('FU01 uses Email labels and an accessible branded Google handoff', async ({ page }) => {
+  await setupMockBackend(page)
+  for (const entry of ['signin', 'register']) {
+    await page.goto(`/welcome/${entry}`)
+    const email = page.getByRole('textbox', { name: 'Email', exact: true })
+    await expect(email).toHaveAttribute('placeholder', 'Enter your email')
+    await expect(email).toHaveAttribute('autocomplete', 'email')
+    const google = page.getByRole('link', { name: 'Continue with Google', exact: true })
+    await expect(google).toHaveAttribute('href', '/oauth2/authorization/google')
+    await expect(google.locator('img')).toHaveAttribute('alt', '')
+    await google.focus()
+    await expect(google).toBeFocused()
+  }
+})
+
+test('FU01 shell theme changes apply immediately and carry from Dashboard to Profile', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.goto('/welcome/dashboard')
+  await page.getByRole('button', { name: 'Switch to light theme' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await page.getByRole('navigation', { name: 'Application navigation' }).getByRole('link', { name: 'Profile', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Switch to dark theme' })).toBeVisible()
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
 })

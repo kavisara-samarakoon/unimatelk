@@ -1,13 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router'
-import { BrandWordmark, Button, Field, StatusBanner } from '../components/ui'
+import { EntryLayout, GoogleHandoff, PasswordInput } from '../components/EntryLayout'
+import { Button, Field, StatusBanner } from '../components/ui'
 import { api, ApiError, checkPasswordPolicy } from '../lib/api'
 import { LogoutFeedback, useSession } from '../lib/session'
-import { useTheme, type ThemePreference } from '../lib/theme'
 
 export function RegisterPage() {
   const session = useSession()
-  const { preference, choose } = useTheme()
   const navigate = useNavigate()
 
   const [name, setName] = useState('')
@@ -42,7 +41,7 @@ export function RegisterPage() {
     else if (cleanName.length > 200) nextErrors.name = 'Name must be 200 characters or fewer.'
 
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      nextErrors.email = 'Enter a valid email address.'
+      nextErrors.email = 'Enter a valid email.'
     }
 
     if (!policy.valid && policy.reason) {
@@ -89,141 +88,118 @@ export function RegisterPage() {
 
 
   return (
-    <div className="auth-shell">
-      <a className="app-skip" href="#main-content">Skip to main content</a>
+    <EntryLayout kind="register">
+      <section className="entry-panel" aria-labelledby="register-title">
+        <div className="entry-panel-heading">
+          <h1 id="register-title" className="entry-title">Create your account</h1>
+          <p className="entry-muted">Create your login, then set up your profile.</p>
+        </div>
 
-      <header className="auth-header">
-        <Link to="/" className="app-brand">
-          <BrandWordmark />
-        </Link>
-        <label className="theme-select">
-          <span>Theme</span>
-          <select
-            aria-label="Theme"
-            value={preference}
-            onChange={(event) => choose(event.target.value as ThemePreference)}
+        <LogoutFeedback />
+
+        {errorBanner && (
+          <StatusBanner kind={conflictSession ? 'warning' : 'danger'}>
+            <p>{errorBanner}</p>
+            {conflictSession && (
+              <div className="entry-error-actions">
+                <Button
+                  type="button"
+                  kind="secondary"
+                  size="sm"
+                  onClick={() => void session.logout()}
+                  loading={submitting}
+                >
+                  Sign out active session
+                </Button>
+              </div>
+            )}
+          </StatusBanner>
+        )}
+
+        <form className="entry-form" onSubmit={(event) => void handleSubmit(event)} noValidate>
+          <Field label="Full name" htmlFor="register-name" error={fieldErrors.name}>
+            <input
+              id="register-name"
+              name="name"
+              type="text"
+              autoComplete="name"
+              maxLength={200}
+              required
+              className="input"
+              aria-invalid={Boolean(fieldErrors.name) || undefined}
+              aria-describedby={fieldErrors.name ? 'register-name-error' : undefined}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </Field>
+
+          <Field label="Email" htmlFor="register-email" error={fieldErrors.email}>
+            <input
+              id="register-email"
+              name="email"
+              type="email"
+              placeholder="Enter your email"
+              autoComplete="email"
+              required
+              className="input"
+              aria-invalid={Boolean(fieldErrors.email) || undefined}
+              aria-describedby={fieldErrors.email ? 'register-email-error' : undefined}
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </Field>
+
+          <Field
+            label="Password"
+            htmlFor="register-password"
+            error={fieldErrors.password}
+            hint={`At least 8 characters and at most 72 UTF-8 bytes (${policy.utf8Bytes}/72 used).`}
           >
-            <option value="system">System</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-        </label>
-      </header>
+            <PasswordInput
+              label="password"
+              id="register-password"
+              name="password"
+              autoComplete="new-password"
+              required
+              className="input"
+              aria-invalid={Boolean(fieldErrors.password) || undefined}
+              aria-describedby={fieldErrors.password ? 'register-password-error register-password-hint' : 'register-password-hint'}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </Field>
 
-      <main id="main-content" className="auth-main" tabIndex={-1}>
-        <section className="auth-card" aria-labelledby="register-title">
-          <div>
-            <p className="app-eyebrow">New student</p>
-            <h1 id="register-title" className="auth-title">Create your account</h1>
-            <p className="app-lead">Set up your login first, then add campus details in seconds.</p>
-          </div>
+          <Field label="Confirm password" htmlFor="register-confirm" error={fieldErrors.confirmPassword}>
+            <PasswordInput
+              label="password confirmation"
+              id="register-confirm"
+              name="confirmPassword"
+              autoComplete="new-password"
+              required
+              className="input"
+              aria-invalid={Boolean(fieldErrors.confirmPassword) || undefined}
+              aria-describedby={fieldErrors.confirmPassword ? 'register-confirm-error' : undefined}
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+            />
+          </Field>
 
-          <LogoutFeedback />
+          <Button type="submit" fullWidth loading={submitting}>
+            {submitting ? 'Creating account...' : 'Create account'}
+          </Button>
+        </form>
 
-          {errorBanner && (
-            <StatusBanner kind={conflictSession ? 'warning' : 'danger'}>
-              <p>{errorBanner}</p>
-              {conflictSession && (
-                <div className="btn-row" style={{ marginTop: '0.35rem' }}>
-                  <Button
-                    type="button"
-                    kind="secondary"
-                    size="sm"
-                    onClick={() => void session.logout()}
-                    loading={submitting}
-                  >
-                    Sign out active session
-                  </Button>
-                </div>
-              )}
-            </StatusBanner>
-          )}
+        {(session.status === 'anonymous' || session.status === 'idle' || session.status === 'loading') && (
+          <GoogleHandoff pending={session.status !== 'anonymous'} />
+        )}
 
-          <form className="app-stack-sm" onSubmit={(event) => void handleSubmit(event)} noValidate>
-            <Field label="Full name" htmlFor="register-name" error={fieldErrors.name}>
-              <input
-                id="register-name"
-                name="name"
-                type="text"
-                autoComplete="name"
-                maxLength={200}
-                required
-                className="input"
-                aria-invalid={Boolean(fieldErrors.name) || undefined}
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-              />
-            </Field>
-
-            <Field label="Email address" htmlFor="register-email" error={fieldErrors.email}>
-              <input
-                id="register-email"
-                name="email"
-                type="email"
-                autoComplete="email"
-                required
-                className="input"
-                aria-invalid={Boolean(fieldErrors.email) || undefined}
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-              />
-            </Field>
-
-            <Field
-              label="Password"
-              htmlFor="register-password"
-              error={fieldErrors.password}
-              hint={`At least 8 characters and at most 72 UTF-8 bytes (${policy.utf8Bytes}/72 used).`}
-            >
-              <input
-                id="register-password"
-                name="password"
-                type="password"
-                autoComplete="new-password"
-                required
-                className="input"
-                aria-invalid={Boolean(fieldErrors.password) || undefined}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            </Field>
-
-            <Field label="Confirm password" htmlFor="register-confirm" error={fieldErrors.confirmPassword}>
-              <input
-                id="register-confirm"
-                name="confirmPassword"
-                type="password"
-                autoComplete="new-password"
-                required
-                className="input"
-                aria-invalid={Boolean(fieldErrors.confirmPassword) || undefined}
-                value={confirmPassword}
-                onChange={(event) => setConfirmPassword(event.target.value)}
-              />
-            </Field>
-
-            <Button type="submit" fullWidth loading={submitting}>
-              {submitting ? 'Creating account...' : 'Create account'}
-            </Button>
-          </form>
-
-          {session.status === 'anonymous' && (
-            <>
-              <div className="auth-divider"><span>or</span></div>
-              <a className="btn btn--secondary btn--full" href="/oauth2/authorization/google">
-                Continue with Google
-              </a>
-            </>
-          )}
-
-          <p className="app-muted">
-            Already have an account?{' '}
-            <Link to="/signin" style={{ color: 'var(--app-peach)', fontWeight: 650 }}>
-              Sign in
-            </Link>
-          </p>
-        </section>
-      </main>
-    </div>
+        <p className="entry-switch">
+          Already have an account?{' '}
+          <Link to="/signin">
+            Sign in
+          </Link>
+        </p>
+      </section>
+    </EntryLayout>
   )
 }

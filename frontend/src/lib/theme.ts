@@ -1,44 +1,27 @@
-import { useEffect, useState } from 'react'
+import { useSyncExternalStore } from 'react'
 
-type Theme = 'light' | 'dark'
-export type ThemePreference = Theme | 'system'
-const key = 'unimatelk-theme'
-const systemQuery = '(prefers-color-scheme: dark)'
+const themeChanged = 'unimatelk:theme-changed'
 
-function readPreference(): ThemePreference {
+function readTheme() {
+  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
+}
+
+function subscribe(onChange: () => void) {
+  window.addEventListener(themeChanged, onChange)
+  return () => window.removeEventListener(themeChanged, onChange)
+}
+
+export function toggleTheme() {
+  const next = readTheme() === 'dark' ? 'light' : 'dark'
+  document.documentElement.dataset.theme = next
   try {
-    const value = localStorage.getItem(key)
-    if (value === 'light' || value === 'dark') return value
+    localStorage.setItem('unimatelk-theme', next)
   } catch {
-    // An explicit choice can still apply for this page visit.
+    // Keep the in-page choice when storage is unavailable.
   }
-  return 'system'
+  window.dispatchEvent(new Event(themeChanged))
 }
 
 export function useTheme() {
-  const [preference, setPreference] = useState(readPreference)
-
-  useEffect(() => {
-    const media = matchMedia(systemQuery)
-    function apply() {
-      const theme = preference === 'system' ? (media.matches ? 'dark' : 'light') : preference
-      document.documentElement.dataset.theme = theme
-    }
-    apply()
-    if (preference !== 'system') return
-    media.addEventListener('change', apply)
-    return () => media.removeEventListener('change', apply)
-  }, [preference])
-
-  function choose(value: ThemePreference) {
-    try {
-      if (value === 'system') localStorage.removeItem(key)
-      else localStorage.setItem(key, value)
-    } catch {
-      // Apply immediately even if persistence is disabled.
-    }
-    setPreference(value)
-  }
-
-  return { preference, choose }
+  return useSyncExternalStore(subscribe, readTheme)
 }

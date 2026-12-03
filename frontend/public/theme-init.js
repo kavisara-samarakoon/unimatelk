@@ -1,11 +1,15 @@
 /* global localStorage, document, matchMedia */
 {
-  let preference
+  let theme = 'dark'
   try {
-    preference = localStorage.getItem('unimatelk-theme')
+    const saved = localStorage.getItem('unimatelk-theme')
+    if (saved === 'light' || saved === 'dark') theme = saved
+    else if (saved === 'system') {
+      theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+      localStorage.setItem('unimatelk-theme', theme)
+    }
   } catch {
-    // Storage can be disabled by the browser.
+    // Apply the resolved theme even when persistence is unavailable.
   }
-  document.documentElement.dataset.theme = preference === 'light' || preference === 'dark'
-    ? preference : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  document.documentElement.dataset.theme = theme
 }
