@@ -167,7 +167,7 @@ function OnboardingForm() {
         <Button type="button" kind="secondary" size="sm" onClick={() => void session.logout()}>Sign out</Button>
       </>
     }>
-      <section className="entry-panel" aria-labelledby="onboarding-title">
+      <section className="entry-panel entry-onboarding-panel" data-step={step} aria-labelledby="onboarding-title">
         <ol className="entry-progress" aria-label="Setup progress">
           <li aria-current={step === 'profile' ? 'step' : undefined}><span>1</span> Profile</li>
           <li aria-current={step === 'lifestyle' ? 'step' : undefined}><span>2</span> Lifestyle</li>
@@ -193,7 +193,7 @@ function OnboardingForm() {
         ) : (
           <form className="entry-form entry-setup-form" onSubmit={(event) => void handleSubmit(event)} noValidate>
             {step === 'profile' ? (
-              <div className="entry-fields">
+              <div className="entry-fields entry-profile-fields">
                 <Field label="Campus / University" htmlFor="onb-campus" error={fieldErrors.campus}>
                   <input
                     id="onb-campus"
@@ -251,13 +251,13 @@ function OnboardingForm() {
                   </select>
                 </Field>
 
-                <Field label="Target move-in month (optional)" htmlFor="onb-movein" hint="Format YYYY-MM">
+                <Field label="Target move-in month (optional)" htmlFor="onb-movein" hint="Year and month (YYYY-MM).">
                   <input
                     id="onb-movein"
                     aria-describedby="onb-movein-hint"
                     className="input"
                     maxLength={20}
-                    placeholder="2026-09"
+                    placeholder="YYYY-MM"
                     value={moveInMonth}
                     onChange={(event) => setMoveInMonth(event.target.value)}
                   />
@@ -270,10 +270,7 @@ function OnboardingForm() {
                   const selected = prefs[item.key]
                   return (
                     <div key={item.key} className="scale-group">
-                      <div className="scale-head">
-                        <span className="field-label">{item.label}</span>
-                        <span className="app-caption">{item.lowLabel} to {item.highLabel}</span>
-                      </div>
+                      <span className="field-label">{item.label}</span>
                       <div className="scale-options" role="group" aria-label={item.label}>
                         <button
                           type="button"
@@ -293,7 +290,7 @@ function OnboardingForm() {
                               aria-pressed={selected === score}
                               onClick={() => setPrefs((prev) => ({ ...prev, [item.key]: score }))}
                             >
-                              {score} — {optLabel}
+                              <span className="entry-score">{score}</span> {optLabel}
                             </button>
                           )
                         })}
@@ -302,7 +299,7 @@ function OnboardingForm() {
                   )
                 })}
 
-                <div className="entry-fields">
+                <div className="entry-fields entry-tolerance-fields">
                   {BOOLEAN_FIELDS.map((item) => {
                     const selected = prefs[item.key]
                     return (
@@ -346,7 +343,7 @@ function OnboardingForm() {
                 ? <Button type="button" kind="secondary" disabled={saving} onClick={() => { setErrorBanner(null); goToStep('profile') }}>Back</Button>
                 : <Link to="/dashboard" className="btn btn--ghost">Skip for now</Link>}
               <Button type="submit" loading={saving}>
-                {step === 'profile' ? 'Continue' : saving ? 'Saving setup...' : 'Save & continue to dashboard'}
+                {step === 'profile' ? 'Continue' : saving ? 'Saving setup...' : 'Save and continue'}
               </Button>
             </div>
           </form>
