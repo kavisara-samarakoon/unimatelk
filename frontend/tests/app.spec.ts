@@ -14,6 +14,7 @@ type MockOptions = {
   restrictedLogin?: boolean
   conflictLogin?: boolean
   contactVisiblePeer?: boolean
+  firstMatchPhoto?: string
 }
 
 async function setupMockBackend(page: Page, opts: MockOptions = {}) {
@@ -66,7 +67,7 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
     degree: idx === 4 ? 'Software Engineering' : 'Computer Science',
     yearOfStudy: (idx % 4) + 1,
     gender: idx % 2 === 0 ? 'FEMALE' : 'MALE',
-    profilePhotoPath: null,
+    profilePhotoPath: idx === 0 ? opts.firstMatchPhoto ?? null : null,
     matchPercent: 95 - idx * 3,
     whyMatched: ['Similar sleep schedule', 'Same non-smoking preference', 'Compatible cleanliness'],
   }))
@@ -480,9 +481,9 @@ test('F08 discovery filters, Why matched modal, send request, pagination, and F0
   await page.getByRole('button', { name: 'Previous page' }).click()
   await expect(page.getByText('Page 1 of 2', { exact: true })).toBeVisible()
 
-  await page.getByLabel('Keyword').fill('Achini')
+  await page.getByRole('textbox', { name: 'Keyword', exact: true }).fill('Achini')
   await page.getByLabel('Campus').fill('University of Colombo')
-  await page.getByRole('button', { name: 'Apply' }).click()
+  await page.getByRole('button', { name: 'Search roommates', exact: true }).click()
 
   await expect(page).toHaveURL(/keyword=Achini/)
   await expect(page.getByText('Showing 1 of 1 compatible students')).toBeVisible()
@@ -500,7 +501,7 @@ test('F08 discovery filters, Why matched modal, send request, pagination, and F0
   expect((await roommateRequest).postDataJSON()).toEqual({ purpose: 'ROOMMATE' })
   await expect(page.getByText('Requested', { exact: true })).toBeVisible()
 
-  await page.getByRole('link', { name: 'View profile' }).click()
+  await page.getByRole('link', { name: 'View profile: Achini Jayawardena' }).click()
   await expect(page).toHaveURL(/\/welcome\/people\/24$/)
   await expect(page.getByText(/Contact details are hidden/i)).toBeVisible()
 })
@@ -591,30 +592,132 @@ for (const mode of ['light', 'dark'] as const) {
   })
 }
 
-test('F08 mobile discovery filter panel starts collapsed, expands accessibly, syncs URL, and resets cleanly', async ({ page }) => {
+test('F08 mobile search sheet applies and resets, while Escape cancels drafts and restores focus', async ({ page }) => {
   await setupMockBackend(page, { authenticated: true })
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/welcome/discover')
 
-  const toggle = page.getByRole('button', { name: /Filters|Hide filters/i })
+  const toggle = page.getByRole('button', { name: /^Filters/ })
+  const sheet = page.getByRole('dialog', { name: 'Filter students' })
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.locator('#discover-filter-fields')).toBeHidden()
+  await expect(sheet).toBeHidden()
   await expect(page.getByRole('heading', { name: 'Student Match 1' })).toBeVisible()
 
   await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  await expect(page.locator('#discover-filter-fields')).toBeVisible()
-  await page.getByLabel('Keyword').fill('Achini')
-  await page.getByRole('button', { name: 'Apply' }).click()
+  await expect(sheet).toBeVisible()
+  await sheet.getByLabel('Campus').fill('An unapplied campus')
+  await page.keyboard.press('Escape')
+  await expect(sheet).toBeHidden()
+  await expect(toggle).toBeFocused()
+  await expect(page).toHaveURL(/\/welcome\/discover$/)
 
+  await toggle.click()
+  await expect(sheet.getByLabel('Campus')).toHaveValue('')
+  await sheet.getByLabel('Keyword').fill('Achini')
+  await sheet.getByRole('button', { name: 'Apply filters' }).click()
   await expect(page).toHaveURL(/\/welcome\/discover\?keyword=Achini$/)
   await expect(page.getByRole('heading', { name: 'Achini Jayawardena' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Filters (1)' })).toHaveAttribute('aria-expanded', 'false')
 
-  await page.getByRole('button', { name: 'Reset', exact: true }).click()
+  await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
   await expect(page).toHaveURL(/\/welcome\/discover$/)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
 })
+
+test('UXR-04-A distinguishes failed, empty and filtered results and retries the existing query', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  let error = true
+  await page.route('**/api/matches/feed?*', route => route.fulfill(error
+    ? { status: 503, json: { message: 'Temporarily unavailable' } }
+    : { status: 200, json: { items: [], total: 0, page: 0, size: 9 } }))
+  await page.goto('/welcome/discover')
+  await expect(page.getByRole('heading', { name: 'Could not load roommate recommendations.' })).toBeVisible()
+  await expect(page.getByText('No compatible roommates found right now.')).toHaveCount(0)
+  error = false
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'No compatible roommates found right now.' })).toBeVisible()
+  await page.getByLabel('Keyword', { exact: true }).fill('Nothing here')
+  await page.getByRole('button', { name: 'Search roommates', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'No matching students found.' })).toBeVisible()
+  await expect(page.getByText('Keyword: Nothing here')).toBeVisible()
+})
+
+test('UXR-04-A an obsolete filter response cannot replace the current gallery', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const started = deferred<void>()
+  const release = deferred<void>()
+  await page.route('**/api/matches/feed?*', async route => {
+    if (new URL(route.request().url()).searchParams.get('keyword') === 'Old draft') {
+      started.resolve()
+      await release.promise
+    }
+    await route.fallback()
+  })
+  try {
+    await page.goto('/welcome/discover')
+    const keyword = page.getByLabel('Keyword', { exact: true })
+    await keyword.fill('Old draft')
+    await keyword.press('Enter')
+    await started.promise
+    await expect(page.getByRole('status')).toContainText('Refreshing roommate results')
+    await keyword.fill('Achini')
+    await keyword.press('Enter')
+    await expect(page.getByRole('heading', { name: 'Achini Jayawardena' })).toBeVisible()
+    release.resolve()
+    await expect(page.getByRole('heading', { name: 'No matching students found.' })).toHaveCount(0)
+  } finally {
+    release.resolve()
+  }
+})
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`Discover portrait fits its crop without moving tiles at ${viewport.width}px`, async ({ page }) => {
+    const path = '/uploads/profiles/20/profile-1.png'
+    const release = deferred<void>()
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 600
+      canvas.height = 1200
+      const ctx = canvas.getContext('2d')!
+      ctx.fillStyle = '#24668a'
+      ctx.fillRect(0, 0, 600, 1200)
+      return canvas.toDataURL('image/png').slice('data:image/png;base64,'.length)
+    })
+    await page.setViewportSize(viewport)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await setupMockBackend(page, { authenticated: true, firstMatchPhoto: path })
+    await page.route(`**${path}`, async route => {
+      await release.promise
+      await route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') })
+    })
+
+    try {
+      await page.goto('/welcome/discover', { waitUntil: 'domcontentloaded' })
+      const first = page.locator('.gallery-tile').filter({ has: page.getByRole('heading', { name: 'Student Match 1', exact: true }) })
+      const next = page.locator('.gallery-tile').filter({ has: page.getByRole('heading', { name: 'Student Match 2', exact: true }) })
+      const crop = first.locator('.gallery-portrait')
+      const photo = crop.locator('img')
+      await expect(photo).toBeAttached()
+      await page.evaluate(() => document.fonts.ready)
+      const tracked = [first, crop, first.getByRole('link', { name: /View profile/ }), next]
+      const before = await Promise.all(tracked.map(node => node.boundingBox()))
+
+      release.resolve()
+      await photo.evaluate(img => (img as HTMLImageElement).decode())
+      expect(await photo.evaluate(img => (img as HTMLImageElement).naturalHeight)).toBe(1200)
+      await expect(photo).toHaveCSS('object-fit', 'cover')
+      const after = await Promise.all(tracked.map(node => node.boundingBox()))
+      expect(await photo.boundingBox()).toEqual(after[1])
+      for (const [i, box] of after.entries()) {
+        for (const edge of ['x', 'y', 'width', 'height'] as const) {
+          expect(Math.abs(box![edge] - before[i]![edge])).toBeLessThanOrEqual(1)
+        }
+      }
+    } finally {
+      release.resolve()
+    }
+  })
+}
 
 test('T04-02 & T04-03 session logout stays truthful on failure/ambiguity and rejects stale /api/me after logout', async ({ page }) => {
   type Scenario = {

@@ -1,145 +1,162 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { AppShell } from '../components/AppShell'
-import { Avatar, Button, EmptyState, Field, ModalDialog, SkeletonCard, StatusBanner } from '../components/ui'
+import { FlowIcon } from '../components/FlowIcon'
+import { safeAvatarUrl } from '../lib/media'
+import { useTheme } from '../lib/theme'
+import '../styles/social-gallery.css'
+import { ModalDialog, StatusBanner } from '../components/ui'
 import {
   api,
   ApiError,
   type ExplainMatchResponse,
   type MatchCard,
   type MatchFeedResponse,
+  type MyProfile,
 } from '../lib/api'
 
 const PAGE_SIZE = 9
 
 type PeerRelation = 'CONNECTED' | 'OUTGOING_PENDING' | 'INCOMING_PENDING'
 
-function FilterBar({
-  initialCampus,
-  initialDegree,
-  initialYear,
-  initialKeyword,
-  myCampus,
-  onApply,
-  onReset,
-}: {
-  initialCampus: string
-  initialDegree: string
-  initialYear: string
-  initialKeyword: string
-  myCampus: string | null
-  onApply: (next: {
-    campus: string
-    degree: string
-    year: string
-    keyword: string
-  }) => void
-  onReset: () => void
+type Filters = { campus: string; degree: string; year: string; keyword: string }
+const emptyFilters: Filters = { campus: '', degree: '', year: '', keyword: '' }
+
+function GalleryIcon({ name }: { name: 'search' | 'filters' | 'campus' | 'degree' | 'year' }) {
+  const paths = {
+    search: <><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></>,
+    filters: <path d="M3 6h10m4 0h4M3 12h4m4 0h10M3 18h10m4 0h4M13 4v4m-6 2v4m6 2v4"/>,
+    campus: <path d="M3 21h18M6 21V4h12v17M9 8h1m4 0h1m-6 4h1m4 0h1m-6 4h1m4 0h1"/>,
+    degree: <path d="m2 9 10-5 10 5-10 5-10-5Zm4 2v5c3 3 9 3 12 0v-5m4-2v6"/>,
+    year: <path d="m3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4"/>,
+  }
+  return <svg aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24" fill="none"
+    stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>
+}
+
+function Courtyard() {
+  const theme = useTheme()
+  const file = import.meta.env.BASE_URL + 'coastal-courtyard/courtyard-' + theme
+  const sources = (format: string) => [768, 1280, 1672].map(w => `${file}-${w}.${format} ${w}w`).join(', ')
+  return <div className="gallery-art" aria-hidden="true">
+    <picture>
+      <source type="image/avif" srcSet={sources('avif')} sizes="100vw" />
+      <source type="image/webp" srcSet={sources('webp')} sizes="100vw" />
+      <img alt="" width={1672} height={941} fetchPriority="high" decoding="async" />
+    </picture>
+  </div>
+}
+
+function FilterFields({ draft, campus, onChange, keyword = false }: {
+  draft: Filters; campus: string | null; onChange: (draft: Filters) => void; keyword?: boolean
 }) {
-  const [campusInput, setCampusInput] = useState(initialCampus)
-  const [degreeInput, setDegreeInput] = useState(initialDegree)
-  const [yearInput, setYearInput] = useState(initialYear)
-  const [keywordInput, setKeywordInput] = useState(initialKeyword)
-  const [mobileOpen, setMobileOpen] = useState(false)
+  return <>
+    {keyword && <label className="gallery-field">
+      <GalleryIcon name="search" /><span><strong>Keyword</strong><input placeholder="Name, bio or degree" value={draft.keyword}
+        onChange={e => onChange({ ...draft, keyword: e.target.value })} /></span>
+    </label>}
+    <label className="gallery-field">
+      <GalleryIcon name="campus" /><span><strong>Campus</strong><input placeholder={campus ?? 'Any saved campus'} value={draft.campus}
+        onChange={e => onChange({ ...draft, campus: e.target.value })} /></span>
+    </label>
+    <label className="gallery-field">
+      <GalleryIcon name="degree" /><span><strong>Degree</strong><input placeholder="Any degree" value={draft.degree}
+        onChange={e => onChange({ ...draft, degree: e.target.value })} /></span>
+    </label>
+    <label className="gallery-field">
+      <GalleryIcon name="year" /><span><strong>Study year</strong><select value={draft.year}
+        onChange={e => onChange({ ...draft, year: e.target.value })}>
+        <option value="">Any year</option>
+        {[1, 2, 3, 4, 5, 6].map(year => <option key={year} value={year}>Year {year}</option>)}
+      </select></span>
+    </label>
+  </>
+}
 
-  const activeCount = [
-    initialCampus,
-    initialDegree,
-    initialYear,
-    initialKeyword,
-  ].filter((value) => value.trim() !== '').length
+function FilterBar({ applied, campus, onApply, onReset }: {
+  applied: Filters; campus: string | null; onApply: (draft: Filters) => void; onReset: () => void
+}) {
+  const [draft, setDraft] = useState(applied)
+  const [sheet, setSheet] = useState<Filters | null>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const activeCount = Object.values(applied).filter(Boolean).length
 
-  function handleSubmit(event: FormEvent) {
-    event.preventDefault()
-    setMobileOpen(false)
-    onApply({
-      campus: campusInput,
-      degree: degreeInput,
-      year: yearInput,
-      keyword: keywordInput,
-    })
+  useEffect(() => {
+    if (sheet && dialog.current && !dialog.current.open) {
+      dialog.current.returnValue = ''
+      dialog.current.showModal()
+    }
+  }, [sheet])
+
+  function closeSheet(applied = false) {
+    dialog.current?.close(applied ? 'apply' : '')
+    setSheet(null)
   }
 
-  return (
-    <form className="app-card app-stack-sm" onSubmit={handleSubmit} aria-label="Filter roommate matches">
-      <div className="filter-mobile-bar">
-        <div className="btn-row">
-          <Button
-            type="button"
-            kind="secondary"
-            size="sm"
-            aria-expanded={mobileOpen}
-            aria-controls="discover-filter-fields"
-            onClick={() => setMobileOpen((prev) => !prev)}
-          >
-            {mobileOpen ? 'Hide filters' : 'Filters'}
-            {activeCount > 0 ? ` (${activeCount})` : ''}
-          </Button>
-          {activeCount > 0 && (
-            <Button type="button" kind="ghost" size="sm" onClick={onReset}>
-              Reset
-            </Button>
-          )}
-        </div>
-        <span className="app-caption">
-          {activeCount > 0 ? `${activeCount} active` : myCampus ? `Default: ${myCampus}` : 'All campuses'}
-        </span>
-      </div>
+  function reset() {
+    setDraft(emptyFilters)
+    closeSheet(true)
+    onReset()
+  }
 
-      <div id="discover-filter-fields" className={mobileOpen ? 'filter-bar' : 'filter-bar filter-bar--collapsed'}>
-        <Field label="Keyword" htmlFor="disc-keyword">
-          <input
-            id="disc-keyword"
-            className="input"
-            placeholder="Name, bio, degree"
-            value={keywordInput}
-            onChange={(event) => setKeywordInput(event.target.value)}
-          />
-        </Field>
+  function submit(event: FormEvent, values: Filters) {
+    event.preventDefault()
+    closeSheet(true)
+    onApply(values)
+  }
 
-        <Field label="Campus" htmlFor="disc-campus">
-          <input
-            id="disc-campus"
-            className="input"
-            placeholder={myCampus ?? 'Any saved campus'}
-            value={campusInput}
-            onChange={(event) => setCampusInput(event.target.value)}
-          />
-        </Field>
-
-        <Field label="Degree" htmlFor="disc-degree">
-          <input
-            id="disc-degree"
-            className="input"
-            placeholder="e.g. Computing"
-            value={degreeInput}
-            onChange={(event) => setDegreeInput(event.target.value)}
-          />
-        </Field>
-
-        <Field label="Study year" htmlFor="disc-year">
-          <select
-            id="disc-year"
-            className="select"
-            value={yearInput}
-            onChange={(event) => setYearInput(event.target.value)}
-          >
-            <option value="">Any year</option>
-            {[1, 2, 3, 4, 5, 6].map((yr) => (
-              <option key={yr} value={String(yr)}>Year {yr}</option>
-            ))}
-          </select>
-        </Field>
-
-        <div className="btn-row">
-          <Button type="submit" size="sm">Apply</Button>
-          <Button type="button" kind="ghost" size="sm" onClick={onReset}>
-            Reset
-          </Button>
-        </div>
-      </div>
+  // A URL update remounts the drafts with the applied values. Keep focus on a persistent result anchor.
+  return <>
+    <form className="gallery-search gallery-search--desktop" aria-label="Filter roommate matches" onSubmit={e => submit(e, draft)}>
+      <FilterFields draft={draft} campus={campus} onChange={setDraft} keyword />
+      <button type="submit" className="gallery-primary"><GalleryIcon name="search" />Search roommates</button>
     </form>
-  )
+    <form className="gallery-search gallery-search--mobile" aria-label="Search roommate matches"
+      onSubmit={e => submit(e, { ...applied, keyword: draft.keyword })}>
+      <label className="gallery-mobile-keyword">
+        <GalleryIcon name="search" /><span className="app-sr-only">Search keyword</span>
+        <input placeholder="Search roommates" value={draft.keyword} onChange={e => setDraft({ ...draft, keyword: e.target.value })} />
+      </label>
+      <button type="submit" className="gallery-icon-button" aria-label="Search roommates"><FlowIcon name="arrow" /></button>
+      <button type="button" ref={trigger} className="gallery-icon-button" aria-label={activeCount ? `Filters (${activeCount})` : 'Filters'}
+        aria-haspopup="dialog" aria-expanded={sheet !== null} aria-controls="gallery-filter-sheet"
+        onClick={() => setSheet({ ...applied, keyword: draft.keyword })}><GalleryIcon name="filters" /></button>
+    </form>
+
+    <dialog className="gallery-sheet" ref={dialog} id="gallery-filter-sheet" aria-labelledby="gallery-filter-heading"
+      onClose={e => { setSheet(null); if (e.currentTarget.returnValue !== 'apply') trigger.current?.focus() }}
+      onClick={e => { if (e.target === e.currentTarget) closeSheet() }}>
+      {sheet && <form onSubmit={e => submit(e, sheet)}>
+        <div className="gallery-sheet-heading">
+          <h2 id="gallery-filter-heading">Filter students</h2>
+          <button type="button" className="gallery-quiet" onClick={() => closeSheet()}>Close</button>
+        </div>
+        <FilterFields draft={sheet} campus={campus} onChange={setSheet} keyword />
+        <div className="gallery-sheet-actions">
+          <button type="button" className="gallery-quiet" onClick={reset}>Reset</button>
+          <button type="submit" className="gallery-primary"><GalleryIcon name="search" />Apply filters</button>
+        </div>
+      </form>}
+    </dialog>
+
+    {activeCount > 0 && <div className="gallery-applied">
+      <span>{[applied.keyword && `Keyword: ${applied.keyword}`, applied.campus && `Campus: ${applied.campus}`,
+        applied.degree && `Degree: ${applied.degree}`, applied.year && `Year ${applied.year}`].filter(Boolean).join(' · ')}</span>
+      <button type="button" className="gallery-quiet" onClick={reset}>Clear filters</button>
+    </div>}
+  </>
+}
+
+function GalleryPortrait({ candidate }: { candidate: MatchCard }) {
+  const photo = safeAvatarUrl(candidate.profilePhotoPath)
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null)
+  const initials = candidate.name.trim().split(/\s+/).slice(0, 2).map(part => part.charAt(0).toUpperCase()).join('')
+  return <div className="gallery-portrait">
+    {photo && photo !== failedPhoto
+      ? <img src={photo} alt="" loading="lazy" decoding="async" onError={() => setFailedPhoto(photo)} />
+      : <span className="gallery-initials" aria-hidden="true">{initials || '–'}</span>}
+  </div>
 }
 
 export function DiscoverPage() {
@@ -153,7 +170,12 @@ export function DiscoverPage() {
   const activePage = Math.max(0, Number.parseInt(searchParams.get('page') ?? '0', 10) || 0)
   const queryKey = searchParams.toString()
 
-  const [myCampus, setMyCampus] = useState<string | null>(null)
+  const [profile, setProfile] = useState<MyProfile | null | undefined>(undefined)
+  const [retry, setRetry] = useState(0)
+  const resultHeading = useRef<HTMLHeadingElement>(null)
+  const inFlight = useRef(new Set<number>())
+  const explanation = useRef<AbortController | null>(null)
+  const requestKey = queryKey + '\0' + retry
   const [feedState, setFeedState] = useState<{
     queryKey: string
     feed: MatchFeedResponse | null
@@ -172,14 +194,16 @@ export function DiscoverPage() {
 
   useEffect(() => {
     const controller = new AbortController()
+    api.myProfile(controller.signal).then(
+      data => { if (!controller.signal.aborted) setProfile(data) },
+      () => { if (!controller.signal.aborted) setProfile(null) },
+    )
     Promise.all([
-      api.myProfile(controller.signal).catch(() => null),
       api.outgoingRequests(controller.signal).catch(() => []),
       api.incomingRequests(controller.signal).catch(() => []),
       api.friends(controller.signal).catch(() => []),
-    ]).then(([profile, outgoing, incoming, friends]) => {
+    ]).then(([outgoing, incoming, friends]) => {
       if (controller.signal.aborted) return
-      if (profile?.campus?.trim()) setMyCampus(profile.campus.trim())
       const nextRelations: Record<number, PeerRelation> = {}
       for (const req of outgoing) {
         if (req.status === 'PENDING') nextRelations[req.toUserId] = 'OUTGOING_PENDING'
@@ -210,7 +234,7 @@ export function DiscoverPage() {
     ).then(
       (data) => {
         if (!controller.signal.aborted) {
-          setFeedState({ queryKey, feed: data, error: null })
+          setFeedState({ queryKey: requestKey, feed: data, error: null })
         }
       },
       (err: unknown) => {
@@ -220,14 +244,14 @@ export function DiscoverPage() {
           return
         }
         setFeedState({
-          queryKey,
+          queryKey: requestKey,
           feed: null,
           error: err instanceof Error ? err.message : 'Unable to load roommate matches.',
         })
       },
     )
     return () => controller.abort()
-  }, [activeCampus, activeDegree, activeYear, activeKeyword, activePage, queryKey, navigate])
+  }, [activeCampus, activeDegree, activeYear, activeKeyword, activePage, requestKey, navigate])
 
   const applyParams = useCallback(
     (next: {
@@ -253,7 +277,8 @@ export function DiscoverPage() {
   }, [setSearchParams])
 
   async function handleSendRequest(candidate: MatchCard) {
-    if (sendingIds[candidate.userId]) return
+    if (inFlight.current.has(candidate.userId)) return
+    inFlight.current.add(candidate.userId)
     setSendingIds((prev) => ({ ...prev, [candidate.userId]: true }))
     setActionMessage(null)
     setActionError(null)
@@ -274,11 +299,15 @@ export function DiscoverPage() {
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Unable to send roommate request.')
     } finally {
+      inFlight.current.delete(candidate.userId)
       setSendingIds((prev) => ({ ...prev, [candidate.userId]: false }))
     }
   }
 
   async function handleOpenExplain(candidate: MatchCard) {
+    explanation.current?.abort()
+    const controller = new AbortController()
+    explanation.current = controller
     setExplainTarget(candidate)
     setExplainData({
       userId: candidate.userId,
@@ -288,197 +317,134 @@ export function DiscoverPage() {
     setExplainError(null)
     setExplainLoading(true)
     try {
-      const fresh = await api.explainMatch(candidate.userId)
-      setExplainData(fresh)
+      const fresh = await api.explainMatch(candidate.userId, controller.signal)
+      if (!controller.signal.aborted) setExplainData(fresh)
     } catch (err) {
-      setExplainError(err instanceof Error ? err.message : 'Could not refresh explanation.')
+      if (!controller.signal.aborted) setExplainError(err instanceof Error ? err.message : 'Could not refresh explanation.')
     } finally {
-      setExplainLoading(false)
+      if (!controller.signal.aborted) setExplainLoading(false)
     }
   }
 
-  const loading = feedState?.queryKey !== queryKey
+  useEffect(() => () => explanation.current?.abort(), [])
+
+  const applied = { campus: activeCampus, degree: activeDegree, year: activeYear, keyword: activeKeyword }
+  const hasFilters = Object.values(applied).some(value => value.trim())
+  const gender = profile?.gender?.trim().toUpperCase()
+  const eligibilityMissing = !!profile && gender !== 'MALE' && gender !== 'FEMALE'
+  const loading = feedState?.queryKey !== requestKey
   const feed = loading ? null : feedState.feed
   const loadError = loading ? null : feedState.error
   const totalPages = feed ? Math.max(1, Math.ceil(feed.total / Math.max(1, feed.size))) : 1
   const currentPage = feed?.page ?? activePage
 
   return (
-    <AppShell
-      eyebrow="Discovery"
-      title="Find compatible roommates"
-      subtitle="Roommate recommendations are limited to students of the same gender."
-      actions={
-        <Link to="/preferences" className="btn btn--secondary btn--sm">Adjust preferences</Link>
-      }
-    >
-      <div className="app-stack">
-        <FilterBar
-          key={queryKey}
-          initialCampus={activeCampus}
-          initialDegree={activeDegree}
-          initialYear={activeYear}
-          initialKeyword={activeKeyword}
-          myCampus={myCampus}
-          onApply={(next) => applyParams({ ...next, page: 0 })}
-          onReset={handleClearFilters}
-        />
+    <AppShell title="Discover roommates" hidePageHeading>
+      <div className="social-gallery">
+        <Courtyard />
+        <div className="gallery-content">
+          <header className="gallery-hero">
+            <div>
+              <p>Discover</p>
+              <h1>Find your<br />kind of people<span>.</span></h1>
+              <div>Discover compatible roommates for university life.</div>
+            </div>
+            <Link to="/preferences" className="gallery-preferences"><GalleryIcon name="filters" />Adjust preferences</Link>
+          </header>
 
-        {actionMessage && (
-          <StatusBanner kind="success">
-            <p>{actionMessage}</p>
-          </StatusBanner>
-        )}
+          <FilterBar key={queryKey} applied={applied} campus={profile?.campus?.trim() || null}
+            onApply={next => { applyParams({ ...next, page: 0 }); resultHeading.current?.focus() }}
+            onReset={() => { handleClearFilters(); resultHeading.current?.focus() }} />
 
-        {(loadError || actionError) && (
-          <StatusBanner kind="danger">
-            <p>{actionError ?? loadError}</p>
-          </StatusBanner>
-        )}
-
-        {loading ? (
-          <div className="app-grid-3">
-            <SkeletonCard />
-            <SkeletonCard />
-            <SkeletonCard />
-          </div>
-        ) : !feed || feed.items.length === 0 ? (
-          <EmptyState
-            title="No matching students found"
-            description="Try clearing a filter or checking your campus and gender in Profile."
-            action={
-              <div className="btn-row">
-                <Button type="button" kind="secondary" size="sm" onClick={handleClearFilters}>
-                  Clear filters
-                </Button>
-                <Link to="/profile" className="btn btn--primary btn--sm">Review profile</Link>
+          <section className="gallery-results" aria-labelledby="gallery-results-heading">
+            <div className="gallery-results-heading">
+              <div><h2 id="gallery-results-heading" ref={resultHeading} tabIndex={-1}>Potential roommates</h2>
+                <p>Roommate recommendations are limited to students of the same gender.</p>
               </div>
-            }
-          />
-        ) : (
-          <>
-            <div className="app-page-head" style={{ marginBottom: 0 }}>
-              <p className="app-muted">
-                Showing {feed.items.length} of {feed.total} compatible students (Page {currentPage + 1} of {totalPages})
-              </p>
+              {!!feed?.items.length && <span className="gallery-order">Best match first</span>}
             </div>
 
-            <section className="app-grid-3" aria-label="Match results">
-              {feed.items.map((candidate) => {
-                const rel = relations[candidate.userId]
-                const busy = Boolean(sendingIds[candidate.userId])
+            {actionMessage && <StatusBanner kind="success"><p>{actionMessage}</p></StatusBanner>}
+            {actionError && <StatusBanner kind="danger"><p>{actionError}</p></StatusBanner>}
 
-                return (
-                  <article key={candidate.userId} className="match-card">
-                    <div className="match-card-head">
-                      <div className="match-card-person">
-                        <Avatar src={candidate.profilePhotoPath} name={candidate.name} size="md" />
-                        <div style={{ minWidth: 0 }}>
-                          <h2 className="match-card-name">{candidate.name}</h2>
-                          <p className="app-muted">
-                            {[
-                              candidate.campus,
-                              candidate.degree,
-                              candidate.yearOfStudy ? `Year ${candidate.yearOfStudy}` : null,
-                            ]
-                              .filter(Boolean)
-                              .join(' · ') || 'Student profile'}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="badge badge--accent">{candidate.matchPercent}%</span>
+            {loading ? <>
+              <p role="status" className="app-sr-only">{feedState ? 'Refreshing roommate results' : 'Loading roommate results'}</p>
+              <div key="skeletons" className="gallery-grid gallery-skeletons" aria-hidden="true">
+                {Array.from({ length: 4 }, (_, i) => <div className="gallery-tile gallery-skeleton" key={i}>
+                  <div className="gallery-portrait" /><div className="gallery-tile-copy"><span /><span /><span /></div>
+                </div>)}
+              </div>
+            </> : loadError || !feed ? <div className="gallery-state">
+              <GalleryIcon name="search" />
+              <h3>Could not load roommate recommendations.</h3>
+              <p role="alert">{loadError ?? 'Please try again.'}</p>
+              <button type="button" className="gallery-primary" onClick={() => setRetry(n => n + 1)}>Retry</button>
+            </div> : feed.items.length === 0 ? <div className="gallery-state" role="status">
+              {eligibilityMissing ? <FlowIcon name="people" /> : <GalleryIcon name="search" />}
+              <h3>{eligibilityMissing ? 'Review your profile to find roommates.'
+                : hasFilters ? 'No matching students found.' : 'No compatible roommates found right now.'}</h3>
+              <p>{eligibilityMissing ? 'Roommate discovery requires a supported declared gender.'
+                : hasFilters ? 'Try a broader keyword or clear your current filters.'
+                  : profile === null ? 'Your profile details could not be checked.' : 'You can update your profile or try a broader search.'}</p>
+              {eligibilityMissing || !hasFilters ? <Link to="/profile" className="gallery-primary">Review profile <FlowIcon name="arrow" /></Link>
+                : <button type="button" className="gallery-primary" onClick={() => { handleClearFilters(); resultHeading.current?.focus() }}>Clear filters</button>}
+            </div> : <>
+              <div key="matches" className="gallery-grid" aria-label="Match results">
+                {feed.items.map(candidate => {
+                  const relation = relations[candidate.userId]
+                  const sending = Boolean(sendingIds[candidate.userId])
+                  return <article className="gallery-tile" key={candidate.userId}>
+                    <div className="gallery-photo">
+                      <GalleryPortrait candidate={candidate} />
+                      {Number.isFinite(candidate.matchPercent) && <span className="gallery-score">
+                        <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
+                          <circle cx="16" cy="16" r="13" />
+                          <circle cx="16" cy="16" r="13" pathLength="100" strokeDasharray={`${candidate.matchPercent} 100`} />
+                        </svg>
+                        <span><strong>{candidate.matchPercent}%</strong><small>Match</small></span>
+                      </span>}
                     </div>
-
-                    {candidate.whyMatched.length > 0 && (
-                      <ul className="match-reasons">
-                        {candidate.whyMatched.slice(0, 3).map((reason) => (
-                          <li key={reason}>{reason}</li>
-                        ))}
-                      </ul>
-                    )}
-
-                    <div className="btn-row" style={{ marginTop: 'auto' }}>
-                      <Link to={`/people/${candidate.userId}`} className="btn btn--secondary btn--sm">
-                        View profile
+                    <div className="gallery-tile-copy">
+                      <h3>{candidate.name}</h3>
+                      <div className="gallery-details">
+                        {candidate.degree && <span><GalleryIcon name="degree" />{candidate.degree}</span>}
+                        {candidate.yearOfStudy ? <span><GalleryIcon name="year" />Year {candidate.yearOfStudy}</span> : null}
+                        {candidate.campus && <span className="gallery-campus"><GalleryIcon name="campus" />{candidate.campus}</span>}
+                      </div>
+                      <Link to={`/people/${candidate.userId}`} className="gallery-profile-link" aria-label={`View profile: ${candidate.name}`}>
+                        <FlowIcon name="arrow" />
                       </Link>
-                      <Button
-                        type="button"
-                        kind="ghost"
-                        size="sm"
-                        onClick={() => void handleOpenExplain(candidate)}
-                      >
-                        Why matched
-                      </Button>
-
-                      {rel === 'CONNECTED' ? (
-                        <Link to="/messages" className="btn btn--primary btn--sm">Open chat</Link>
-                      ) : rel === 'INCOMING_PENDING' ? (
-                        <Link to="/requests" className="btn btn--primary btn--sm">Respond</Link>
-                      ) : rel === 'OUTGOING_PENDING' ? (
-                        <span className="badge badge--ok">Requested</span>
-                      ) : (
-                        <Button
-                          type="button"
-                          size="sm"
-                          loading={busy}
-                          onClick={() => void handleSendRequest(candidate)}
-                        >
-                          {busy ? 'Sending...' : 'Send roommate request'}
-                        </Button>
-                      )}
+                    </div>
+                    <div className="gallery-tile-actions">
+                      <button type="button" className="gallery-quiet" onClick={() => void handleOpenExplain(candidate)}>Why matched</button>
+                      {relation === 'CONNECTED' ? <Link className="gallery-quiet" to="/messages">Open chat</Link>
+                        : relation === 'INCOMING_PENDING' ? <Link className="gallery-quiet" to="/requests">Respond</Link>
+                          : relation === 'OUTGOING_PENDING' ? <span>Requested</span>
+                            : <button type="button" className="gallery-quiet gallery-request" disabled={sending}
+                              onClick={() => void handleSendRequest(candidate)}>{sending ? 'Sending…' : 'Send roommate request'}</button>}
                     </div>
                   </article>
-                )
-              })}
-            </section>
-
-            {totalPages > 1 && (
-              <nav className="btn-row" aria-label="Pagination" style={{ justifyContent: 'space-between' }}>
-                <Button
-                  type="button"
-                  kind="secondary"
-                  size="sm"
-                  disabled={currentPage <= 0}
-                  onClick={() =>
-                    applyParams({
-                      campus: activeCampus,
-                      degree: activeDegree,
-                      year: activeYear,
-                      keyword: activeKeyword,
-                      page: Math.max(0, currentPage - 1),
-                    })
-                  }
-                >
-                  Previous page
-                </Button>
-                <span className="app-muted">Page {currentPage + 1} of {totalPages}</span>
-                <Button
-                  type="button"
-                  kind="secondary"
-                  size="sm"
-                  disabled={currentPage + 1 >= totalPages}
-                  onClick={() =>
-                    applyParams({
-                      campus: activeCampus,
-                      degree: activeDegree,
-                      year: activeYear,
-                      keyword: activeKeyword,
-                      page: currentPage + 1,
-                    })
-                  }
-                >
-                  Next page
-                </Button>
-              </nav>
-            )}
-          </>
-        )}
+                })}
+              </div>
+              <div key="count" className="gallery-count">
+                <p>Showing {feed.items.length} of {feed.total} compatible students (Page {currentPage + 1} of {totalPages})</p>
+              </div>
+              {totalPages > 1 && <nav className="gallery-pagination" aria-label="Pagination">
+                <button type="button" className="gallery-quiet" disabled={currentPage <= 0}
+                  onClick={() => applyParams({ ...applied, page: currentPage - 1 })}>Previous page</button>
+                <span>Page {currentPage + 1} of {totalPages}</span>
+                <button type="button" className="gallery-quiet" disabled={currentPage + 1 >= totalPages}
+                  onClick={() => applyParams({ ...applied, page: currentPage + 1 })}>Next page</button>
+              </nav>}
+            </>}
+          </section>
+        </div>
       </div>
 
       <ModalDialog
         open={explainTarget !== null}
         title={explainTarget ? `Why you matched with ${explainTarget.name}` : 'Match breakdown'}
-        onClose={() => setExplainTarget(null)}
+        onClose={() => { explanation.current?.abort(); setExplainTarget(null) }}
       >
         {explainTarget && (
           <div className="app-stack-sm">
@@ -503,7 +469,7 @@ export function DiscoverPage() {
               </ul>
             ) : (
               <p className="app-muted">
-                No detailed lifestyle overlaps were listed. Both students may still have matching campus or gender filters.
+                No detailed lifestyle overlaps were listed for this recommendation.
               </p>
             )}
 

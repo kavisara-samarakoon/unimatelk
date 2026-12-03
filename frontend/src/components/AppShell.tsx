@@ -23,7 +23,7 @@ const account = [
 // The shell is mounted by each route. Only the previous indicator position travels between mounts.
 let lastPrimaryIndex = -1
 
-export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = false, mobileThreadMode = false, dashboard = false, children }: {
+export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = false, mobileThreadMode = false, dashboard = false, hidePageHeading = false, children }: {
   title: string
   eyebrow?: string
   subtitle?: string
@@ -31,6 +31,7 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
   compactHeader?: boolean
   mobileThreadMode?: boolean
   dashboard?: boolean
+  hidePageHeading?: boolean
   children: ReactNode
 }) {
   const session = useSession()
@@ -120,7 +121,7 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
             <NavLink to="/friends">Friends</NavLink><NavLink to="/requests">Requests</NavLink>
           </nav>
         )}
-        {mobileThreadMode ? <h1 className="app-sr-only">{title}</h1> : !dashboard && (
+        {mobileThreadMode ? <h1 className="app-sr-only">{title}</h1> : !dashboard && !hidePageHeading && (
           <div className={compactHeader ? 'app-page-head app-page-head--compact' : 'app-page-head'}>
             <div>
               {eyebrow && <p className="app-eyebrow">{eyebrow}</p>}
