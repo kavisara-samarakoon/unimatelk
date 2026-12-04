@@ -1,0 +1,467 @@
+.flow-shell:has(.immersive-profile) {
+  --identity-base: #eee5da;
+  --identity-deep: #e4d9cf;
+  --identity-name-accent: #9a3d24;
+  --identity-reading-tint: rgb(247 244 236 / 68%);
+  --identity-surface: #f7f4ec;
+  --identity-shade: rgb(209 178 155 / 19%);
+  --identity-glass: rgb(247 244 236 / 56%);
+  --identity-edge: rgb(255 255 255 / 74%);
+  --identity-portrait-fill: #e1d1c2;
+  --identity-cover-fallback: #d4c4b7;
+  --identity-shadow: rgb(33 45 59 / 17%);
+  background: linear-gradient(160deg, var(--identity-base), var(--identity-deep));
+}
+
+:root[data-theme="dark"] .flow-shell:has(.immersive-profile) {
+  --identity-base: #101f31;
+  --identity-deep: #08111e;
+  --identity-name-accent: var(--flow-peach);
+  --identity-reading-tint: rgb(8 17 30 / 83%);
+  --identity-surface: #102238;
+  --identity-shade: rgb(39 73 104 / 35%);
+  --identity-glass: rgb(48 81 113 / 24%);
+  --identity-edge: rgb(207 229 249 / 35%);
+  --identity-portrait-fill: #203952;
+  --identity-cover-fallback: #153c60;
+  --identity-shadow: rgb(1 7 16 / 40%);
+}
+
+.flow-shell:has(.immersive-profile) > .app-main {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  padding: 0;
+}
+
+.identity-artwork {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto;
+  display: block;
+  block-size: max(100svh, 56.28vw);
+  pointer-events: none;
+  mask-image: linear-gradient(#000 89%, transparent);
+}
+
+.identity-artwork img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  object-position: center top;
+}
+
+.immersive-profile {
+  --identity-portrait: clamp(8.25rem, 19.8vw, 20.75rem);
+  display: grid;
+  gap: clamp(1.65rem, 2.7vw, 3.1rem);
+  inline-size: min(100%, 106rem);
+  margin-inline: auto;
+  padding: clamp(1.6rem, 4vw, 4.5rem) var(--flow-gutter) clamp(2rem, 6vw, 5.25rem);
+  color: var(--flow-ink);
+  overflow-wrap: anywhere;
+}
+
+.identity-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .15rem 1rem;
+}
+
+.identity-top .app-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: .7rem;
+  margin: 0;
+  color: var(--flow-ink);
+  letter-spacing: .15em;
+}
+
+.identity-top .app-eyebrow::before {
+  content: "";
+  inline-size: clamp(.75rem, 2.2vw, 2.25rem);
+  block-size: 2px;
+  background: var(--flow-active-ink);
+}
+
+.identity-return {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  min-block-size: 2.75rem;
+  font-size: .875rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.identity-return,
+.identity-top .app-eyebrow {
+  position: relative;
+  isolation: isolate;
+}
+
+.identity-return::before,
+.identity-top .app-eyebrow::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -.65rem -.9rem;
+  background: var(--identity-reading-tint);
+  filter: blur(13px);
+  pointer-events: none;
+}
+
+.identity-return svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+  transform: scaleX(-1);
+}
+
+.identity-intro[data-covered="true"] {
+  border-radius: .9rem .9rem .5rem .5rem;
+  background: linear-gradient(130deg, var(--identity-shade), transparent 65%), var(--identity-surface);
+}
+
+.identity-cover {
+  block-size: clamp(4.5rem, 6.3vw, 6.5rem);
+  border-radius: .9rem .9rem 0 0;
+  background: var(--identity-cover-fallback);
+  overflow: hidden;
+}
+
+.identity-cover img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.identity-hero {
+  display: grid;
+  grid-template-columns: var(--identity-portrait) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(1.2rem, 3vw, 3.15rem);
+  inline-size: 100%;
+}
+
+.identity-intro[data-covered="true"] .identity-hero {
+  padding: clamp(1rem, 2vw, 1.8rem);
+}
+
+.identity-hero-text {
+  min-inline-size: 0;
+}
+
+.identity-portrait {
+  position: relative;
+  inline-size: var(--identity-portrait);
+  max-inline-size: 100%;
+  aspect-ratio: 1;
+  border-radius: 21%;
+  background: var(--identity-portrait-fill);
+  box-shadow: 0 .9rem 2.6rem var(--identity-shadow);
+}
+
+.identity-portrait .avatar {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  border-radius: inherit;
+  border: 1px solid var(--identity-edge);
+  background: linear-gradient(145deg, var(--identity-glass), transparent), var(--identity-portrait-fill);
+  font-size: clamp(2.25rem, 5vw, 4.25rem);
+  font-weight: 520;
+}
+
+.identity-portrait--placeholder {
+  box-shadow: inset 0 0 0 1px var(--identity-edge);
+}
+
+.immersive-profile h1 {
+  margin: 0;
+  font-size: clamp(2.15rem, 4.3vw, 4.6rem);
+  line-height: 1.02;
+  letter-spacing: -.045em;
+  font-weight: 650;
+}
+
+.identity-name-accent { color: var(--identity-name-accent); }
+
+.immersive-profile h2 {
+  margin: 0 0 .65rem;
+  font-size: clamp(1.02rem, 1.35vw, 1.25rem);
+  letter-spacing: -.015em;
+  line-height: 1.3;
+}
+
+.immersive-profile :is(p, dl) {
+  margin: 0;
+}
+
+.identity-hero-text .identity-year {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  margin-block-start: .85rem;
+  font-weight: 560;
+}
+
+.identity-year svg,
+.identity-section-title svg {
+  inline-size: 1.2rem;
+  block-size: 1.2rem;
+  flex: none;
+  color: var(--flow-active-ink);
+}
+
+.identity-muted,
+.identity-year,
+.identity-fact dt,
+.identity-bio {
+  color: var(--flow-copy);
+}
+
+.identity-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .55rem;
+  margin-block-start: 1.05rem;
+}
+
+.immersive-profile .btn {
+  min-block-size: 2.75rem;
+  white-space: normal;
+}
+
+.immersive-profile .identity-primary {
+  background: linear-gradient(154deg, #f8c9b6, var(--flow-peach) 76%);
+  color: #142d49;
+  border-color: transparent;
+  border-radius: 1.65rem;
+  box-shadow: 0 .2rem .65rem var(--identity-shadow);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .identity-return:hover { text-decoration: underline; }
+  .immersive-profile .identity-primary:hover:not(:disabled) { background: #f8c9b6; }
+}
+
+.identity-about {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+  border-inline-start: 1px solid var(--flow-line);
+  padding: .9rem clamp(.9rem, 2vw, 1.7rem);
+  background: linear-gradient(90deg, var(--identity-glass), transparent 92%);
+}
+
+@supports (backdrop-filter: blur(8px)) {
+  .identity-intro[data-covered="false"] .identity-about {
+    backdrop-filter: blur(5px);
+  }
+}
+
+.identity-bio {
+  white-space: pre-line;
+  line-height: 1.65;
+}
+
+.identity-facts {
+  display: grid;
+  gap: 1.4rem;
+  border-block-start: 1px solid var(--flow-line);
+  padding-block-start: clamp(1.05rem, 2vw, 1.6rem);
+}
+
+.identity-facts > section {
+  min-inline-size: 0;
+}
+
+.identity-section-title {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+}
+
+.identity-facts .identity-section-title {
+  font-size: .86rem;
+  font-weight: 680;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+
+.identity-facts dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem clamp(1.1rem, 2vw, 1.85rem);
+}
+
+.identity-fact {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.identity-fact dt {
+  font-size: .8125rem;
+}
+
+.identity-fact dd {
+  margin: .2rem 0 0;
+  font-weight: 600;
+}
+
+.identity-contact > p {
+  max-inline-size: 34ch;
+  font-size: .875rem;
+}
+
+.identity-match {
+  color: var(--flow-active-ink);
+  font-size: .875rem;
+  font-weight: 650;
+}
+
+.identity-section ul {
+  margin: .55rem 0 0;
+  padding-inline-start: 1.2rem;
+}
+
+.identity-state {
+  display: grid;
+  justify-items: start;
+  gap: .8rem;
+  padding-block: .65rem 1.25rem;
+}
+
+.identity-state h1 {
+  font-size: clamp(1.8rem, 3.2vw, 3.1rem);
+}
+
+@media (min-width: 39rem) {
+  .identity-facts {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+    gap: clamp(1.25rem, 3vw, 2.55rem);
+  }
+}
+
+.identity-intro[data-covered="false"] :is(.identity-hero-text, .identity-about),
+.identity-facts {
+  position: relative;
+  isolation: isolate;
+}
+
+.identity-intro[data-covered="false"] :is(.identity-hero-text, .identity-about)::before,
+.identity-facts::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -.8rem -.5rem;
+  pointer-events: none;
+  background: var(--identity-reading-tint);
+  filter: blur(13px);
+}
+
+@media (min-width: 64rem) {
+  .immersive-profile {
+    padding-inline: clamp(4rem, 9.8vw, 10.45rem);
+    padding-block-start: clamp(2.85rem, 4.25vw, 4.45rem);
+  }
+
+  .identity-intro[data-covered="false"] .identity-hero {
+    padding-inline: clamp(.75rem, 1.55vw, 1.65rem);
+  }
+
+  .identity-intro[data-covered="false"] :is(.identity-hero-text, .identity-about)::before,
+  .identity-facts::before {
+    inset: -1.25rem -1.65rem;
+    filter: blur(22px);
+  }
+
+  .identity-hero:has(.identity-about) {
+    grid-template-columns: var(--identity-portrait) minmax(0, 1.3fr) minmax(14rem, 1fr);
+  }
+
+  .identity-about {
+    grid-column: auto;
+  }
+
+  .identity-facts > section + section {
+    padding-inline-start: clamp(1rem, 2.3vw, 2rem);
+    border-inline-start: 1px solid var(--flow-line);
+  }
+
+  .immersive-profile:has(> .identity-intro[data-sparse="true"]) {
+    max-inline-size: 78rem;
+  }
+}
+
+@media (max-width: 34rem) {
+  .identity-hero {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .identity-about {
+    padding-block: .45rem;
+  }
+
+  .identity-facts > section + section {
+    padding-block-start: .95rem;
+    border-block-start: 1px solid var(--flow-line);
+  }
+}
+
+@media (max-width: 60rem) {
+  .identity-artwork {
+    block-size: min(54rem, 93svh);
+    mask-image: linear-gradient(#000 35%, transparent 91%);
+  }
+
+  .identity-artwork img {
+    object-position: 43% top;
+  }
+
+  .flow-shell:has(.immersive-profile) .flow-header {
+    flex-wrap: wrap;
+    gap: .125rem .5rem;
+  }
+
+  .flow-shell:has(.immersive-profile) .flow-nav :is(a, button) {
+    white-space: normal;
+    text-align: center;
+    padding-inline: .1rem;
+  }
+
+  .flow-shell:has(.immersive-profile) .flow-nav :is(a, button) > span {
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .immersive-profile :focus {
+    scroll-margin-block: 5rem calc(5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .immersive-profile .app-dialog :is(input, textarea) {
+    font-size: 1rem;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .identity-about {
+    background: var(--identity-surface);
+  }
+
+  .identity-intro[data-covered="false"] .identity-about {
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .immersive-profile :is(.btn, a) {
+    transition: none;
+  }
+}

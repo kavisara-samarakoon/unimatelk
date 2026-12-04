@@ -566,7 +566,8 @@ test('F11 safety block/unblock/report workflows and admin moderation vs student 
 
   await page.getByRole('button', { name: 'Block', exact: true }).click()
   await page.getByRole('button', { name: 'Confirm block' }).click()
-  await expect(page.getByText(/Blocked Nimali Fernando/)).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Student blocked' })).toBeVisible()
+  await expect(page.getByText('Nimali Fernando', { exact: true })).toHaveCount(0)
 
   await page.goto('/welcome/safety')
   await expect(page.getByRole('heading', { name: 'Nimali Fernando' })).toBeVisible()
