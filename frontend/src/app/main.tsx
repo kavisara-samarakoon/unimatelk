@@ -5,6 +5,7 @@ import '@fontsource-variable/inter/wght.css'
 import '../styles/tokens.css'
 import '../styles/landing.css'
 import '../styles/app.css'
+import { MessageComposerProvider } from '../lib/messageComposer'
 import { RequireAuth, SessionProvider } from '../lib/session'
 import { AdminPage } from '../pages/AdminPage'
 import { DashboardPage } from '../pages/DashboardPage'
@@ -43,24 +44,26 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter basename={import.meta.env.BASE_URL}>
       <SessionProvider>
-        <Routes>
-          <Route index element={<LandingPage />} />
-          <Route path="/signin" element={<SignInPage />} />
-          <Route path="/register" element={<RegisterPage />} />
-          <Route path="/onboarding" element={<RequireAuth><OnboardingPage /></RequireAuth>} />
-          <Route path="/dashboard" element={<RequireAuth><DashboardPage /></RequireAuth>} />
-          <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
-          <Route path="/preferences" element={<RequireAuth><PreferencesPage /></RequireAuth>} />
-          <Route path="/discover" element={<RequireAuth><DiscoverPage /></RequireAuth>} />
-          <Route path="/friends" element={<RequireAuth><FriendsPage /></RequireAuth>} />
-          <Route path="/requests" element={<RequireAuth><RequestsPage /></RequireAuth>} />
-          <Route path="/messages" element={<RequireAuth><MessagesPage /></RequireAuth>} />
-          <Route path="/messages/:roomId" element={<RequireAuth><MessagesPage /></RequireAuth>} />
-          <Route path="/safety" element={<RequireAuth><SafetyPage /></RequireAuth>} />
-          <Route path="/admin" element={<RequireAuth><AdminPage /></RequireAuth>} />
-          <Route path="/people/:userId" element={<RequireAuth><PublicProfilePage /></RequireAuth>} />
-          <Route path="*" element={<NotFoundPage />} />
-        </Routes>
+        <MessageComposerProvider>
+          <Routes>
+            <Route index element={<LandingPage />} />
+            <Route path="/signin" element={<SignInPage />} />
+            <Route path="/register" element={<RegisterPage />} />
+            <Route path="/onboarding" element={<RequireAuth><OnboardingPage /></RequireAuth>} />
+            <Route path="/dashboard" element={<RequireAuth><DashboardPage /></RequireAuth>} />
+            <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
+            <Route path="/preferences" element={<RequireAuth><PreferencesPage /></RequireAuth>} />
+            <Route path="/discover" element={<RequireAuth><DiscoverPage /></RequireAuth>} />
+            <Route path="/friends" element={<RequireAuth><FriendsPage /></RequireAuth>} />
+            <Route path="/requests" element={<RequireAuth><RequestsPage /></RequireAuth>} />
+            <Route path="/messages" element={<RequireAuth><MessagesPage /></RequireAuth>} />
+            <Route path="/messages/:roomId" element={<RequireAuth><MessagesPage /></RequireAuth>} />
+            <Route path="/safety" element={<RequireAuth><SafetyPage /></RequireAuth>} />
+            <Route path="/admin" element={<RequireAuth><AdminPage /></RequireAuth>} />
+            <Route path="/people/:userId" element={<RequireAuth><PublicProfilePage /></RequireAuth>} />
+            <Route path="*" element={<NotFoundPage />} />
+          </Routes>
+        </MessageComposerProvider>
       </SessionProvider>
     </BrowserRouter>
   </StrictMode>,

@@ -7,6 +7,8 @@ const ONE_BY_ONE_PNG = Buffer.from(
   'base64',
 )
 
+const PORTRAIT_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAHgAAADwCAAAAADu7P+7AAAAfUlEQVR4nO3NMQEAAAwCIKMb3QL790AB0icRi8VisVgsFovFYrFYLBaLxWKxWCwWi8VisVgsFovFYrFYLBaLxWKxWCwWi8VisVgsFovFYrFYLBaLxWKxWCwWi8VisVgsFovFYrFYLBaLxWKxWCwWi8VisVgsFovFYrFYLL4NbNdDSc3pkKYAAAAASUVORK5CYII=', 'base64')
+
 function stompFrame(command: string, headers: Record<string, string>, body = ''): string {
   const lines = [command, ...Object.entries(headers).map(([k, v]) => `${k}:${v}`), '', body]
   return `${lines.join('\n')}\u0000`
@@ -20,6 +22,7 @@ async function setupFullMockStack(
     rejectNextWs?: boolean
     holdMessagesFetch?: Promise<void>
     holdConnected?: Promise<void>
+    dropTextEcho?: boolean
   } = {},
 ) {
   let authed = (opts.sessionStatus ?? 200) === 200
@@ -196,6 +199,7 @@ async function setupFullMockStack(
   let activeSubId = 'sub-0'
   const subscribedDestinations: string[] = []
   const unsubscribedIds: string[] = []
+  const textWrites: number[] = []
 
   await page.routeWebSocket(/\/ws\/websocket$/, (ws) => {
     wsConnections += 1
@@ -225,6 +229,8 @@ async function setupFullMockStack(
       } else if (text.startsWith('SEND')) {
         const destMatch = /destination:\/app\/chat\.send\/(\d+)/.exec(text)
         const roomId = Number(destMatch?.[1] ?? '0')
+        textWrites.push(roomId)
+        if (opts.dropTextEcho) return
         const bodyStart = text.indexOf('\n\n')
         const rawBody = bodyStart >= 0 ? text.slice(bodyStart + 2).split('\u0000').join('') : '{}'
         const parsed = JSON.parse(rawBody) as { content: string }
@@ -471,6 +477,7 @@ async function setupFullMockStack(
       )
     },
     getWsStats: () => ({ wsConnections, wsClosedCleanly, subscribedDestinations, unsubscribedIds }),
+    getTextWrites: () => [...textWrites],
   }
 }
 
@@ -524,7 +531,7 @@ test('F10 real-time STOMP text send, deduplicated private image sharing, mobile 
     buffer: ONE_BY_ONE_PNG,
   })
   await expect(page.getByAltText('Selected upload preview')).toBeVisible()
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await page.getByRole('button', { name: /^Send(?: image)?$/ }).click()
   await expect(page.getByAltText('Shared attachment from you')).toBeVisible()
 
   // Mobile conversation list -> thread -> back
@@ -760,3 +767,437 @@ test('a delayed STOMP connection does not subscribe to a room already left', asy
     connected.resolve()
   }
 })
+
+test('Messages pins use only authorized rooms and search leaves the active thread intact', async ({ page }) => {
+  await setupFullMockStack(page)
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem('pins-probed')) {
+      localStorage.setItem('unimatelk:message-pins:11', JSON.stringify({ version: 1, rooms: [502, 909, 502, '501'] }))
+      sessionStorage.setItem('pins-probed', 'true')
+    }
+  })
+  await page.route('**/api/chat/rooms', route => route.fulfill({ json: [
+    { roomId: 501, otherUserId: 30, otherName: 'Nimali Fernando' },
+    { roomId: 502, otherUserId: 31, otherName: 'Avery Silva' },
+  ] }))
+  await page.goto('/welcome/messages/501')
+  const strip = page.getByRole('region', { name: 'Current and pinned conversations' })
+  await expect(strip.getByRole('link')).toHaveCount(2)
+  await expect(strip.getByRole('link').first()).toHaveAccessibleName('Nimali Fernando')
+  await page.getByRole('button', { name: 'Pin chat', exact: true }).click()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Unpin chat' })).toBeVisible()
+  await expect(strip.getByRole('link')).toHaveCount(2)
+
+  const search = page.getByRole('textbox', { name: 'Search conversations' })
+  const rail = page.locator('.chat-room-list')
+  await search.fill('  SiLv  ')
+  await expect(rail.getByRole('link')).toHaveCount(1)
+  await expect(rail.getByRole('link', { name: /Avery Silva/ })).toBeVisible()
+  await expect(page.getByRole('log').getByText('Older message one')).toBeVisible()
+  await expect(page).toHaveURL(/\/501$/)
+  await search.fill('Nobody matches')
+  await expect(page.getByText('No matching conversations.')).toBeVisible()
+  await page.getByRole('button', { name: 'Clear conversation search' }).click()
+  await expect(search).toBeFocused()
+  await expect(rail.getByRole('link')).toHaveCount(2)
+  await page.getByRole('button', { name: 'Unpin chat' }).click()
+  await expect(page.getByRole('button', { name: 'Pin chat', exact: true })).toBeVisible()
+})
+
+test('R02 preserves unresolved submitted text independently of the editor', async ({ page }) => {
+  const stack = await setupFullMockStack(page, { dropTextEcho: true })
+  await page.route('**/api/chat/rooms', route => route.fulfill({ json: [
+    { roomId: 501, otherUserId: 30, otherName: 'Nimali Fernando' },
+    { roomId: 502, otherUserId: 31, otherName: 'Avery Silva' },
+  ] }))
+  await page.goto('/welcome/messages/501')
+  const draft = page.getByRole('textbox', { name: 'Message text' })
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  await draft.fill('Keep this in the first room.')
+  await send.click()
+  await expect(page.getByText('Text submitted. Delivery unconfirmed.')).toBeVisible()
+  await draft.fill('Replacement in the first room.')
+  await expect(send).toBeDisabled({ timeout: 3500 })
+  await draft.press('Enter')
+  await page.getByRole('button', { name: 'Check history' }).click()
+  await expect(page.getByText('History checked. Delivery is still unconfirmed.')).toBeVisible()
+  stack.pushServerMessage(501, 'Keep this in the first room.')
+  await expect(page.getByRole('log').getByText('Keep this in the first room.', { exact: true })).toBeVisible()
+  await expect(send).toBeDisabled()
+  const connections = stack.getWsStats().wsConnections
+  stack.closeActiveWs()
+  await expect.poll(() => stack.getWsStats().wsConnections).toBe(connections + 1)
+  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  await expect(draft).toHaveValue('Replacement in the first room.')
+  await expect(send).toBeDisabled()
+  expect(stack.getTextWrites()).toEqual([501])
+  const rail = page.locator('.chat-room-list')
+  const historyStarted = deferred<void>()
+  const historyRelease = deferred<void>()
+  await page.route('**/api/chat/rooms/501/messages?*', async route => {
+    historyStarted.resolve()
+    await historyRelease.promise
+    await route.fulfill({ json: { items: [], total: 0 } })
+  }, { times: 1 })
+  await page.getByRole('button', { name: 'Check history' }).click()
+  await historyStarted.promise
+  const pendingRead = page.waitForResponse('**/api/chat/rooms/501/messages?*')
+  await rail.getByRole('link', { name: /Avery Silva/ }).click()
+  historyRelease.resolve()
+  await pendingRead
+  await expect(page.getByText('History checked. Delivery is still unconfirmed.')).toHaveCount(0)
+  await expect(draft).toHaveValue('')
+  await draft.fill('A separate unsent draft.')
+  await rail.getByRole('link', { name: /Nimali Fernando/ }).click()
+  await expect(draft).toHaveValue('Replacement in the first room.')
+  await expect(send).toBeDisabled()
+  await page.getByText('Review unconfirmed text').click()
+  await expect(page.locator('details').getByText('Keep this in the first room.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Copy to empty draft' })).toBeDisabled()
+  await draft.clear()
+  await page.getByRole('button', { name: 'Copy to empty draft' }).click()
+  await expect(draft).toHaveValue('Keep this in the first room.')
+  await expect(send).toBeDisabled()
+  await page.getByRole('button', { name: 'Discard unconfirmed text' }).click()
+  await page.getByRole('dialog', { name: 'Discard unconfirmed text?' }).getByRole('button', { name: 'Confirm discard' }).click()
+  await expect(draft).toHaveValue('Keep this in the first room.')
+  await expect(send).toBeEnabled()
+  await rail.getByRole('link', { name: /Avery Silva/ }).click()
+  await expect(draft).toHaveValue('A separate unsent draft.')
+  expect(stack.getTextWrites()).toEqual([501])
+})
+
+test('Messages separates a failed history read from an empty history and fails closed on denial', async ({ page }) => {
+  await setupFullMockStack(page)
+  let status = 503
+  await page.route('**/api/chat/rooms/501/messages?*', route => route.fulfill({
+    status,
+    json: status === 200 ? { items: [], page: 0, size: 30, total: 0 } : {},
+  }))
+  await page.goto('/welcome/messages/501')
+  const composer = page.getByRole('textbox', { name: 'Message text' })
+  await expect(page.getByText('Could not load message history')).toBeVisible()
+  await expect(composer).toBeDisabled()
+  await expect(page.getByText(/Say hello/)).toHaveCount(0)
+  status = 200
+  await page.getByRole('button', { name: 'Retry history' }).click()
+  await expect(page.getByText(/Say hello/)).toBeVisible()
+  await expect(composer).toBeEnabled()
+  status = 403
+  await page.reload()
+  await expect(page.getByText('Conversation unavailable')).toBeVisible()
+  await expect(composer).toHaveCount(0)
+  await expect(page.locator('.chat-room-list')).not.toContainText('Nimali Fernando')
+})
+
+test('Messages hides malformed and other-account pins and works when storage writes fail', async ({ page }) => {
+  await setupFullMockStack(page)
+  await page.addInitScript(() => {
+    localStorage.setItem('unimatelk:message-pins:11', '{broken')
+    localStorage.setItem('unimatelk:message-pins:30', '{"version":1,"rooms":[502]}')
+    const native = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith('unimatelk:message-pins:')) throw new DOMException('Storage blocked', 'SecurityError')
+      native.call(this, key, value)
+    }
+  })
+  await page.route('**/api/chat/rooms', route => route.fulfill({ json: [
+    { roomId: 501, otherUserId: 30, otherName: 'Nimali Fernando' },
+    { roomId: 502, otherUserId: 31, otherName: 'Avery Silva' },
+  ] }))
+  await page.goto('/welcome/messages/501')
+  const strip = page.getByRole('region', { name: 'Current and pinned conversations' })
+  await expect(strip.getByRole('link')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Pin chat', exact: true }).click()
+  await expect(page.getByText('Pins are available until you leave this workspace.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Unpin chat' })).toBeVisible()
+})
+
+test('Messages never transfers delayed image or accompanying text into a switched room', async ({ page }) => {
+  const stack = await setupFullMockStack(page)
+  const entered = deferred<void>()
+  const release = deferred<void>()
+  await page.route('**/api/chat/rooms', route => route.fulfill({ json: [
+    { roomId: 501, otherUserId: 30, otherName: 'Nimali Fernando' },
+    { roomId: 502, otherUserId: 31, otherName: 'Avery Silva' },
+  ] }))
+  await page.route('**/api/chat/rooms/501/image', async route => {
+    entered.resolve()
+    await release.promise
+    await route.fulfill({ json: { id: 444, roomId: 501, senderUserId: 11, senderName: 'Synthetic user',
+      type: 'IMAGE', attachmentUrl: '/uploads/chat/501/u11-444.png', createdAt: '2026-11-27T11:00:00Z' } })
+  })
+  try {
+    await page.goto('/welcome/messages/501')
+    const draft = page.getByRole('textbox', { name: 'Message text' })
+    await draft.fill('Stay in the first room.')
+    await page.locator('#chat-image-input').setInputFiles({ name: 'review.png', mimeType: 'image/png', buffer: ONE_BY_ONE_PNG })
+    await page.getByRole('button', { name: /^Send(?: image)?$/ }).click()
+    await entered.promise
+    await page.locator('.chat-room-list').getByRole('link', { name: /Avery Silva/ }).click()
+    await expect(draft).toHaveValue('')
+    await draft.fill('Keep the second room draft.')
+    const upload = page.waitForResponse(response => response.url().endsWith('/501/image'))
+    release.resolve()
+    await upload
+    await expect(draft).toHaveValue('Keep the second room draft.')
+    await expect(page.getByRole('log').getByRole('img')).toHaveCount(0)
+    await expect(page.getByText('Image sent.', { exact: true })).toHaveCount(0)
+    await page.locator('.chat-room-list').getByRole('link', { name: /Nimali Fernando/ }).click()
+    await expect(draft).toHaveValue('Stay in the first room.')
+    await expect(page.getByText('Image sent.', { exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Open full image from you' })).toHaveAttribute('href', '/uploads/chat/501/u11-444.png')
+    await page.getByRole('button', { name: 'Dismiss upload notice' }).click()
+    await expect(page.getByText('Image sent.', { exact: true })).toHaveCount(0)
+    expect(stack.getTextWrites()).toEqual([])
+  } finally {
+    release.resolve()
+  }
+})
+
+test('Messages transport status does not resize the narrow conversation header', async ({ page }) => {
+  const connected = deferred<void>()
+  await setupFullMockStack(page, { holdConnected: connected.promise })
+  try {
+    await page.setViewportSize({ width: 320, height: 568 })
+    await page.goto('/welcome/messages/501')
+    await expect(page.getByText('Connecting…', { exact: true })).toBeVisible()
+    await expect(page.getByRole('log').getByText('Older message one')).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    const history = page.getByRole('log', { name: 'Chat messages' })
+    const pending = await history.boundingBox()
+    connected.resolve()
+    await expect(page.getByText('Live', { exact: true })).toBeVisible()
+    const live = await history.boundingBox()
+    expect(Math.abs(live!.y - pending!.y)).toBeLessThanOrEqual(1)
+    expect(Math.abs(live!.height - pending!.height)).toBeLessThanOrEqual(1)
+    await expect(page.getByRole('button', { name: 'Block', exact: true })).toBeInViewport()
+  } finally {
+    connected.resolve()
+  }
+})
+
+const REMEDIATION_ROOMS = [
+  { roomId: 501, otherUserId: 30, otherName: 'Nimali Fernando' },
+  { roomId: 502, otherUserId: 31, otherName: 'Avery Silva' },
+]
+
+for (const navigation of ['stay', 'return before failure', 'return after failure', 'leave workspace'] as const) {
+  test(`R01 upload failure belongs to its room when users ${navigation}`, async ({ page }) => {
+    const stack = await setupFullMockStack(page)
+    const started = deferred<void>()
+    const release = deferred<void>()
+    let requests = 0
+    await page.route('**/api/chat/rooms', route => route.fulfill({ json: REMEDIATION_ROOMS }))
+    await page.route('**/api/chat/rooms/501/image', async route => {
+      requests++
+      started.resolve()
+      await release.promise
+      await route.fulfill({ status: 503, json: {} })
+    })
+    try {
+      await page.goto('/welcome/messages/501')
+      const draft = page.getByRole('textbox', { name: 'Message text' })
+      const warning = page.getByText('The image upload could not be confirmed. Check the conversation before sending again.')
+      const rail = page.locator('.chat-room-list')
+      const openA = () => rail.getByRole('link', { name: /Nimali Fernando/ }).click()
+      const openB = () => rail.getByRole('link', { name: /Avery Silva/ }).click()
+      await draft.fill('Draft for first room')
+      await page.locator('#chat-image-input').setInputFiles({ name: 'test.png', mimeType: 'image/png', buffer: ONE_BY_ONE_PNG })
+      await page.getByRole('button', { name: /^Send(?: image)?$/ }).click()
+      await started.promise
+      if (navigation !== 'stay') {
+        await openB()
+        await draft.fill('Draft for second room')
+        if (navigation === 'return before failure') {
+          await openA()
+          await expect(page.getByRole('button', { name: 'Sending...' })).toBeDisabled()
+        } else if (navigation === 'leave workspace') {
+          await page.getByRole('navigation', { name: 'Application navigation' }).getByRole('link', { name: 'Connections' }).click()
+        }
+      }
+      const response = page.waitForResponse('**/api/chat/rooms/501/image')
+      release.resolve()
+      await response
+      if (navigation === 'leave workspace') {
+        await page.getByRole('navigation', { name: 'Application navigation' }).getByRole('link', { name: 'Messages' }).click()
+        await expect(page).toHaveURL(/messages\/501$/)
+      } else if (navigation === 'return after failure') {
+        await expect(warning).toHaveCount(0)
+        await expect(draft).toHaveValue('Draft for second room')
+        await openA()
+      }
+      await expect(warning).toBeVisible({ timeout: 3500 })
+      await expect(draft).toHaveValue('Draft for first room')
+      await expect(page.getByRole('button', { name: 'Sending...' })).toHaveCount(0)
+      await openB()
+      await expect(warning).toHaveCount(0)
+      await openA()
+      await expect(warning).toBeVisible()
+      expect(requests).toBe(1)
+      expect(stack.getTextWrites()).toEqual([])
+    } finally {
+      release.resolve()
+    }
+  })
+}
+
+for (const initial of ['success', 'delay', 'failure', 'denied'] as const) {
+  test(`R03 mobile deep link can reach and recover the inbox after ${initial}`, async ({ page }) => {
+    await setupFullMockStack(page)
+    const release = deferred<void>()
+    let listStatus = initial === 'failure' ? 503 : 200
+    await page.route('**/api/chat/rooms', async route => {
+      if (initial === 'delay') await release.promise
+      await route.fulfill({ status: listStatus, json: listStatus === 200 ? REMEDIATION_ROOMS : {} })
+    })
+    if (initial === 'denied') {
+      await page.route('**/api/chat/rooms/501/messages?*', route => route.fulfill({ status: 403, json: {} }))
+    }
+    try {
+      await page.setViewportSize({ width: 320, height: 568 })
+      await page.goto('/welcome/messages/501')
+      const dock = page.getByRole('navigation', { name: 'Application navigation' })
+      await expect(dock).toBeHidden()
+      if (initial === 'denied') {
+        await expect(page.getByText('Conversation unavailable')).toBeVisible()
+        await expect(page.getByRole('log')).toHaveCount(0)
+      }
+      await expect(page.getByRole('link', { name: 'Back to conversations' })).toBeVisible({ timeout: 3500 })
+      await page.getByRole('link', { name: 'Back to conversations' }).click()
+      await expect(page).toHaveURL(/messages$/)
+      await expect(dock.getByRole('link')).toHaveCount(4)
+      await expect(dock.getByRole('button', { name: 'You' })).toBeVisible()
+      if (initial === 'failure') {
+        await expect(page.getByText('Could not load conversations')).toBeVisible()
+        listStatus = 200
+        await page.getByRole('button', { name: 'Retry conversations' }).click()
+      }
+      release.resolve()
+      await expect(page.getByRole('heading', { name: /^Conversations/ })).toBeVisible()
+    } finally {
+      release.resolve()
+    }
+  })
+}
+
+test('R04 delayed image dimensions cannot shift nearby history rows', async ({ page }) => {
+  await setupFullMockStack(page)
+  const release = deferred<void>()
+  const imageUrl = '/uploads/chat/501/u11-300.png'
+  const image = { id: 300, roomId: 501, senderUserId: 11, senderName: 'Synthetic Owner', type: 'IMAGE',
+    attachmentUrl: imageUrl, createdAt: '2026-11-27T08:00:00Z' }
+  const text = { ...image, id: 301, type: 'TEXT', content: 'Stable neighboring row', createdAt: '2026-11-27T08:01:00Z' }
+  await page.route('**/api/chat/rooms/501/messages?*', route => route.fulfill({ json: { items: [text, image], total: 2 } }))
+  await page.route(`**${imageUrl}`, async route => {
+    await release.promise
+    await route.fulfill({ contentType: 'image/png', body: PORTRAIT_PNG })
+  })
+  try {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/welcome/messages/501', { waitUntil: 'domcontentloaded' })
+    const neighbor = page.getByText(text.content)
+    const imageRow = page.locator('.chat-bubble-row').first()
+    await expect(neighbor).toBeVisible()
+    await expect(page.getByText('Live', { exact: true })).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    const before = [await imageRow.boundingBox(), await neighbor.boundingBox()]
+    release.resolve()
+    const attachment = page.getByAltText('Shared attachment from you')
+    await expect.poll(() => attachment.evaluate((el: HTMLImageElement) => el.naturalHeight)).toBe(240)
+    const after = [await imageRow.boundingBox(), await neighbor.boundingBox()]
+    const maxMovement = Math.max(...after.flatMap((item, index) =>
+      (['x', 'y', 'width', 'height'] as const).map(key => Math.abs(item![key] - before[index]![key]))))
+    console.log(JSON.stringify({ check: 'delayed portrait', before, after, maxMovement }))
+    expect(maxMovement).toBeLessThanOrEqual(1)
+  } finally {
+    release.resolve()
+  }
+})
+
+for (const scenario of ['confirm', 'switch rooms', 'sign out'] as const) {
+  test(`R02 discard safeguard handles ${scenario}`, async ({ page, browserName }, testInfo) => {
+    const stack = await setupFullMockStack(page, { dropTextEcho: true })
+    await page.route('**/api/chat/rooms', route => route.fulfill({ json: REMEDIATION_ROOMS }))
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.goto('/welcome/messages/502')
+    const rail = page.locator('.chat-room-list')
+    const draft = page.getByRole('textbox', { name: 'Message text' })
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    await draft.fill('Separate room draft')
+    await rail.getByRole('link', { name: /Nimali Fernando/ }).click()
+    await expect(page.getByRole('log').getByText('Older message one')).toBeVisible()
+    await draft.fill('Original unconfirmed text')
+    await send.click()
+    await expect(page.getByText('Text submitted. Delivery unconfirmed.', { exact: true })).toBeVisible()
+    await draft.fill('Replacement draft')
+    await page.getByText('Review unconfirmed text').click()
+    const status = page.getByText('Text submitted. Delivery unconfirmed.', { exact: true })
+    const original = page.locator('details').getByText('Original unconfirmed text', { exact: true })
+    const trigger = page.getByRole('button', { name: 'Discard unconfirmed text', exact: true })
+    const dialog = page.getByRole('dialog', { name: 'Discard unconfirmed text?' })
+    const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true })
+    const confirm = dialog.getByRole('button', { name: 'Confirm discard' })
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+    if (process.env.DISCARD_SCREENSHOTS) {
+      await page.screenshot({ path: `${process.env.DISCARD_SCREENSHOTS}/${process.env.DISCARD_STAGE}-${browserName}-${scenario.replaceAll(' ', '-')}.png` })
+    }
+    await expect(status).toBeVisible()
+    await expect(original).toBeVisible()
+    await expect(dialog).toBeVisible()
+    await expect(dialog).toHaveAccessibleDescription(/may already have been delivered.*does not delete a message from the server/i)
+    await expect(cancel).toBeFocused()
+    await expect(draft).toHaveValue('Replacement draft')
+    const staleConfirm = await confirm.elementHandle()
+
+    if (scenario === 'switch rooms') {
+      await page.goBack()
+      await expect(dialog).toHaveCount(0)
+      await expect(draft).toHaveValue('Separate room draft')
+      await staleConfirm!.evaluate((button: HTMLButtonElement) => button.click())
+      await rail.getByRole('link', { name: /Nimali Fernando/ }).click()
+      await page.getByText('Review unconfirmed text').click()
+      await expect(original).toBeVisible()
+      await expect(draft).toHaveValue('Replacement draft')
+    } else if (scenario === 'sign out') {
+      // Invoke the workspace's existing logout action while the native modal makes the background inert.
+      await page.getByRole('button', { name: 'Account menu', includeHidden: true }).evaluate((button: HTMLButtonElement) => button.click())
+      await page.getByRole('button', { name: 'Sign out', includeHidden: true }).evaluate((button: HTMLButtonElement) => button.click())
+      await expect(page).toHaveURL(/\/welcome\/signin/)
+      await expect(dialog).toHaveCount(0)
+      await staleConfirm!.evaluate((button: HTMLButtonElement) => button.click())
+      await expect(status).toHaveCount(0)
+    } else {
+      await page.keyboard.press('Enter')
+      await expect(dialog).toHaveCount(0)
+      await expect(trigger).toBeFocused()
+      await expect(original).toBeVisible()
+      await expect(draft).toHaveValue('Replacement draft')
+      await trigger.press('Enter')
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+      await expect(trigger).toBeFocused()
+      await expect(original).toBeVisible()
+      await expect(draft).toHaveValue('Replacement draft')
+      await trigger.press('Enter')
+      const completedConfirm = await confirm.elementHandle()
+      await confirm.press('Enter')
+      await expect(dialog).toHaveCount(0)
+      await expect(status).toHaveCount(0)
+      await expect(draft).toBeFocused()
+      await expect(draft).toHaveValue('Replacement draft')
+      await draft.fill('Original unconfirmed text')
+      await send.click()
+      await expect(status).toBeVisible()
+      await completedConfirm!.evaluate((button: HTMLButtonElement) => button.click())
+      await staleConfirm!.evaluate((button: HTMLButtonElement) => button.click())
+      await expect(status).toBeVisible()
+      await page.getByText('Review unconfirmed text').click()
+      await expect(original).toBeVisible()
+    }
+    expect(stack.getTextWrites()).toEqual(scenario === 'confirm' ? [501, 501] : [501])
+    await testInfo.attach('discard-scenario', { body: scenario, contentType: 'text/plain' })
+  })
+}

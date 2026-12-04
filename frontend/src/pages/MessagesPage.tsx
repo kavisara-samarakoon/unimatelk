@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -11,7 +12,7 @@ import {
 import { Link, useNavigate, useParams } from 'react-router'
 import { AppShell } from '../components/AppShell'
 import { BlockUserDialog, ReportUserDialog } from '../components/SafetyModals'
-import { Avatar, Button, EmptyState, SkeletonCard, StatusBanner } from '../components/ui'
+import { Button, EmptyState, SkeletonCard, StatusBanner } from '../components/ui'
 import {
   api,
   ApiError,
@@ -24,13 +25,30 @@ import {
   type ChatTransportHandle,
   type StompConnectionState,
 } from '../lib/chatStomp'
-import { safeAvatarUrl, safeChatAttachmentUrl } from '../lib/media'
+import { safeChatAttachmentUrl } from '../lib/media'
 import { useSession } from '../lib/session'
+import { useTheme } from '../lib/theme'
+import { FlowIcon } from '../components/FlowIcon'
+import { MessageAvatar } from '../components/MessageAvatar'
+import { useMessageComposer } from '../lib/messageComposer'
+import { readMessagePins, writeMessagePins } from '../lib/messagePins'
+import '../styles/open-conversation.css'
 
 const PAGE_SIZE = 30
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 const ACCEPTED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const COMPACT_QUERY = '(max-width: 960px)'
+
+function Seaside() {
+  const theme = useTheme()
+  const prefix = import.meta.env.BASE_URL + 'seaside-gathering/seaside-' + theme
+  const variations = (format: string) => [768, 1280, 1672].map(width => `${prefix}-${width}.${format} ${width}w`).join(', ')
+  return <picture className="message-seaside" aria-hidden="true">
+    <source type="image/avif" srcSet={variations('avif')} sizes="100vw" />
+    <source type="image/webp" srcSet={variations('webp')} sizes="100vw" />
+    <img alt="" width={1672} height={941} fetchPriority="high" decoding="async" />
+  </picture>
+}
 
 function formatMessageTime(iso?: string | null): string {
   if (!iso) return ''
@@ -50,6 +68,69 @@ function connectionBadge(state: StompConnectionState): { label: string; kind: 'o
   if (state === 'connected') return { label: 'Live', kind: 'ok' }
   if (state === 'connecting' || state === 'reconnecting') return { label: 'Connecting…', kind: 'warm' }
   return { label: 'Offline', kind: 'neutral' }
+}
+
+function MessageImage({ src, sender }: { src: string; sender: string }) {
+  const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
+  return (
+    <div className="message-image">
+      {status === 'failed' ? (
+        <span>Image unavailable</span>
+      ) : (
+        <>
+          {status === 'loading' && <span>Loading image…</span>}
+          <a href={src} target="_blank" rel="noopener noreferrer" className="chat-image-link"
+            aria-label={`Open full image from ${sender}`} hidden={status !== 'ready'}>
+            <img src={src} alt={`Shared attachment from ${sender}`} className="chat-image-attachment"
+              decoding="async" onLoad={() => setStatus('ready')} onError={() => setStatus('failed')} />
+          </a>
+        </>
+      )}
+    </div>
+  )
+}
+
+function DiscardSubmissionDialog({ onDecision }: { onDecision: (confirmed: boolean) => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  const titleId = useId()
+  const descriptionId = useId()
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    dialog.showModal()
+    cancelRef.current?.focus()
+    return () => dialog.close()
+  }, [])
+
+  function decide(confirmed: boolean) {
+    const dialog = dialogRef.current
+    if (!dialog?.open) return
+    dialog.close()
+    onDecision(confirmed)
+  }
+
+  return (
+    <dialog ref={dialogRef} className="app-dialog" style={{ margin: 'auto' }} aria-labelledby={titleId} aria-describedby={descriptionId}
+      onCancel={event => {
+        event.preventDefault()
+        decide(false)
+      }}>
+      <div className="app-dialog-head">
+        <h2 id={titleId} className="app-h2">Discard unconfirmed text?</h2>
+      </div>
+      <div className="app-stack-sm">
+        <p id={descriptionId} className="app-muted">
+          Your original message may already have been delivered. Discarding this local copy does not delete a message from the server.
+        </p>
+        <div className="btn-row" style={{ justifyContent: 'flex-end' }}>
+          <button ref={cancelRef} type="button" className="btn btn--secondary btn--sm" onClick={() => decide(false)}>Cancel</button>
+          <Button type="button" kind="danger" size="sm" onClick={() => decide(true)}>Confirm discard</Button>
+        </div>
+      </div>
+    </dialog>
+  )
 }
 
 export function MessagesPage() {
@@ -84,28 +165,77 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
   const [loadingOlder, setLoadingOlder] = useState(false)
 
   const [connState, setConnState] = useState<StompConnectionState>('idle')
+  const sessionEnded = connState === 'session_expired' || connState === 'forbidden'
   const [connDetail, setConnDetail] = useState<string | null>(null)
 
-  const [draft, setDraft] = useState('')
+  const { store: composer, room: roomComposer } = useMessageComposer(activeRoomId)
+  const [checkingHistory, setCheckingHistory] = useState(false)
+  const [historyNotice, setHistoryNotice] = useState('')
+  const [pins, setPins] = useState(() => readMessagePins(currentUserId))
+  const [pinNotice, setPinNotice] = useState('')
+  const [query, setQuery] = useState('')
+  const [inboxRevision, setInboxRevision] = useState(0)
+  const [historyRevision, setHistoryRevision] = useState(0)
+  const [revoked, setRevoked] = useState<number[]>([])
   const [attachment, setAttachment] = useState<{ roomId: number; file: File; url: string } | null>(null)
-  const [uploadingImage, setUploadingImage] = useState(false)
   const [sendErrorState, setSendErrorState] = useState<{ roomId: number; message: string } | null>(null)
   const [safetyBanner, setSafetyBanner] = useState<string | null>(null)
 
   const [blockOpen, setBlockOpen] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
+  const [discardRequest, setDiscardRequest] = useState<{
+    roomId: number
+    submission: string
+    trigger: HTMLButtonElement
+  } | null>(null)
   const [unreadBelowRoomId, setUnreadBelowRoomId] = useState<number | null>(null)
+  const [stateRoom, setStateRoom] = useState(activeRoomId)
 
+  if (stateRoom !== activeRoomId) {
+    setStateRoom(activeRoomId)
+    setThreadState(null)
+    setUnreadBelowRoomId(null)
+    setLoadingOlder(false)
+    setBlockOpen(false)
+    setReportOpen(false)
+    setDiscardRequest(null)
+    setCheckingHistory(false)
+    setHistoryNotice('')
+    setAttachment(null)
+    setSendErrorState(null)
+  }
+
+  const activeRoom = rooms.find(room => room.roomId === activeRoomId && !revoked.includes(room.roomId)) ?? null
+  const visibleRooms = rooms.filter(room => !revoked.includes(room.roomId))
+  const needle = query.trim().toLocaleLowerCase()
+  const visibleMatches = visibleRooms.filter(room => room.otherName.toLocaleLowerCase().includes(needle))
+  const orderedPins = pins.flatMap(id => visibleRooms.find(room => room.roomId === id) ?? [])
+  const quick = activeRoom ? [activeRoom, ...orderedPins.filter(room => room.roomId !== activeRoom.roomId)] : orderedPins
+  const { draft = '', submission, upload } = roomComposer
+  const uploadingImage = upload?.status === 'pending'
   const selectedFile = attachment && attachment.roomId === activeRoomId ? attachment.file : null
   const previewUrl = attachment && attachment.roomId === activeRoomId ? attachment.url : null
   const sendError = sendErrorState && sendErrorState.roomId === activeRoomId ? sendErrorState.message : null
   const unreadBelow = activeRoomId !== null && unreadBelowRoomId === activeRoomId
+
+  const savedImage = upload?.status === 'saved' ? upload.message : null
+  if (savedImage && threadState && threadState.roomId === activeRoomId
+      && !threadState.messages.some(message => message.id === savedImage.id)) {
+    const merged = mergeChatMessages(threadState.messages, [savedImage])
+    setThreadState({ ...threadState, messages: merged, total: Math.max(threadState.total, merged.length) })
+  }
 
   const historyLoading = activeRoomId !== null && !(threadState?.roomId === activeRoomId && threadState.loaded)
   const messages = threadState?.roomId === activeRoomId ? threadState.messages : []
   const historyError = threadState?.roomId === activeRoomId ? threadState.error : null
   const nextPage = threadState?.roomId === activeRoomId ? threadState.nextPage : 1
   const totalMessages = threadState?.roomId === activeRoomId ? threadState.total : 0
+  const ready = Boolean(activeRoom && !historyLoading && !historyError && !roomsError
+    && connState !== 'session_expired' && connState !== 'forbidden')
+  if (discardRequest && (!ready || discardRequest.submission !== submission)) {
+    setDiscardRequest(null)
+  }
+  const canSendText = ready && connState === 'connected' && Boolean(draft.trim()) && !submission
 
   const transportRef = useRef<ChatTransportHandle | null>(null)
   const scrollBoxRef = useRef<HTMLDivElement>(null)
@@ -114,17 +244,56 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
   const roomLoadSeqRef = useRef(0)
   const pendingLiveByRoomRef = useRef<Map<number, { ownerUserId: number; items: ChatMessageDto[] }>>(new Map())
   const stickToBottomRef = useRef(true)
-  const prevScrollSnapshotRef = useRef<{ height: number; top: number } | null>(null)
+  const prevScrollSnapshotRef = useRef<{ row: Element; top: number } | null>(null)
   const prevConnStateRef = useRef<StompConnectionState>('idle')
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const revokedRef = useRef(new Set<number>())
+  const sessionEndedRef = useRef(false)
+  const mounted = useRef(false)
+  const viewportRef = useRef<HTMLDivElement>(null)
+
+  const revokeRoom = useCallback((id: number) => {
+    revokedRef.current.add(id)
+    pendingLiveByRoomRef.current.delete(id)
+    if (activeRoomIdRef.current === id) transportRef.current?.setRoom(null)
+    setRevoked(previous => previous.includes(id) ? previous : [...previous, id])
+    setRooms(previous => previous.filter(room => room.roomId !== id))
+    setThreadState(previous => previous?.roomId === id ? null : previous)
+    setAttachment(previous => previous?.roomId === id ? null : previous)
+    composer.revoke(id)
+    setInboxRevision(value => value + 1)
+  }, [composer])
+
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  useEffect(() => {
+    if (!isMobile || !window.visualViewport) return
+    const viewport = window.visualViewport
+    const element = viewportRef.current
+    const resize = () => element?.style.setProperty('--message-viewport', `${viewport.height}px`)
+    resize()
+    viewport.addEventListener('resize', resize)
+    return () => { viewport.removeEventListener('resize', resize); element?.style.removeProperty('--message-viewport') }
+  }, [isMobile])
 
   useEffect(() => {
     currentUserIdRef.current = currentUserId
   }, [currentUserId])
 
+  const clearSelectedFile = useCallback(() => {
+    setAttachment(null)
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }, [])
+
   useLayoutEffect(() => {
     activeRoomIdRef.current = activeRoomId
     stickToBottomRef.current = true
+    prevScrollSnapshotRef.current = null
+    if (fileInputRef.current) fileInputRef.current.value = ''
     // A broker callback can run before the new room's history effect starts.
     transportRef.current?.setRoom(null)
   }, [activeRoomId])
@@ -144,14 +313,6 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
     }
   }, [attachment])
 
-  const clearSelectedFile = useCallback(() => {
-    setAttachment((prev) => {
-      if (prev?.url) URL.revokeObjectURL(prev.url)
-      return null
-    })
-    if (fileInputRef.current) fileInputRef.current.value = ''
-  }, [])
-
   // Load room inbox and auto-select first room only on desktop when visiting bare /messages.
   useEffect(() => {
     if (!currentUserId) return
@@ -159,13 +320,16 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
     const controller = new AbortController()
     api.chatRooms(controller.signal).then(
       (list) => {
-        if (controller.signal.aborted || currentUserIdRef.current !== ownerUserId) return
-        setRooms(list)
+        if (controller.signal.aborted || sessionEndedRef.current || currentUserIdRef.current !== ownerUserId) return
+        setRooms(list.filter(room => !revokedRef.current.has(room.roomId)))
         setRoomsError(null)
         setRoomsLoading(false)
-        if (!activeRoomIdRef.current && !isMobile && list[0]) {
-          navigate(`/messages/${list[0].roomId}`, { replace: true })
+        const first = list.find(room => !revokedRef.current.has(room.roomId))
+        if (!activeRoomIdRef.current && !isMobile && first) {
+          navigate(`/messages/${first.roomId}`, { replace: true })
         }
+        const current = activeRoomIdRef.current
+        if (current && !list.some(room => room.roomId === current) && !revokedRef.current.has(current)) revokeRoom(current)
       },
       (err: unknown) => {
         if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return
@@ -176,7 +340,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
       },
     )
     return () => controller.abort()
-  }, [currentUserId, isMobile, navigate])
+  }, [currentUserId, inboxRevision, isMobile, navigate, revokeRoom])
 
   // Manage STOMP connection lifecycle bound to authenticated currentUserId.
   useEffect(() => {
@@ -187,6 +351,16 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
       userId: ownerUserId,
       onStateChange: (nextState, detail) => {
         if (currentUserIdRef.current !== ownerUserId) return
+        const current = activeRoomIdRef.current
+        if (nextState === 'session_expired' || nextState === 'forbidden') {
+          sessionEndedRef.current = true
+          if (current) transportRef.current?.setRoom(null)
+          pendingLiveByRoomRef.current.clear()
+          setThreadState(null)
+          setAttachment(null)
+          setRooms([])
+          composer.clear()
+        }
         const previous = prevConnStateRef.current
         prevConnStateRef.current = nextState
         setConnState(nextState)
@@ -195,9 +369,11 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
         // Reconcile latest page after a reconnect in case messages arrived offline.
         if (nextState === 'connected' && (previous === 'reconnecting' || previous === 'disconnected')) {
           const rid = activeRoomIdRef.current
-          if (rid) {
+          const sequence = roomLoadSeqRef.current
+          setInboxRevision(value => value + 1)
+          if (rid && !revokedRef.current.has(rid)) {
             void api.chatMessages(rid, 0, PAGE_SIZE).then((page) => {
-              if (currentUserIdRef.current === ownerUserId && activeRoomIdRef.current === rid) {
+              if (currentUserIdRef.current === ownerUserId && activeRoomIdRef.current === rid && roomLoadSeqRef.current === sequence && !revokedRef.current.has(rid)) {
                 setThreadState((prev) => prev && prev.roomId === rid
                   ? {
                       ...prev,
@@ -206,12 +382,15 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                     }
                   : prev)
               }
-            }).catch(() => undefined)
+            }).catch(error => {
+              if (mounted.current && roomLoadSeqRef.current === sequence && activeRoomIdRef.current === rid
+                && error instanceof ApiError && (error.status === 403 || error.status === 404)) revokeRoom(rid)
+            })
           }
         }
       },
       onMessage: (incoming) => {
-        if (currentUserIdRef.current !== ownerUserId) return
+        if (sessionEndedRef.current || currentUserIdRef.current !== ownerUserId || revokedRef.current.has(incoming.roomId)) return
         const pending = pendingLiveByRoomRef.current.get(incoming.roomId)
         if (pending && pending.ownerUserId === ownerUserId) {
           pending.items = mergeChatMessages(pending.items, [incoming])
@@ -232,7 +411,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
           if (!stickToBottomRef.current) setUnreadBelowRoomId(incoming.roomId)
         }
         setRooms((prev) => prev.map((room) => (
-          room.roomId === incoming.roomId
+          room.roomId === incoming.roomId && (!room.lastAt || Date.parse(incoming.createdAt) >= Date.parse(room.lastAt))
             ? {
                 ...room,
                 lastMessage: incoming.type === 'IMAGE' ? '[Image]' : (incoming.content ?? ''),
@@ -258,12 +437,12 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
       transportRef.current = null
       void transport.disconnect()
     }
-  }, [currentUserId])
+  }, [composer, currentUserId, revokeRoom])
 
   // Subscribe with the active route and buffer arrivals during the initial history read.
   useEffect(() => {
     if (!currentUserId) return
-    if (!activeRoomId) {
+    if (!activeRoomId || revokedRef.current.has(activeRoomId)) {
       transportRef.current?.setRoom(null)
       return
     }
@@ -278,6 +457,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
       (page) => {
         if (
           controller.signal.aborted
+          || sessionEndedRef.current
           || currentUserIdRef.current !== ownerUserId
           || activeRoomIdRef.current !== activeRoomId
           || roomLoadSeqRef.current !== loadSeq
@@ -305,6 +485,11 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
         if (currentUserIdRef.current !== ownerUserId || roomLoadSeqRef.current !== loadSeq) return
         if (err instanceof ApiError && err.status === 401) return
         pendingMap.delete(activeRoomId)
+        transportRef.current?.setRoom(null)
+        if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
+          revokeRoom(activeRoomId)
+          return
+        }
         setThreadState({
           roomId: activeRoomId,
           messages: [],
@@ -321,7 +506,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
       pendingMap.delete(activeRoomId)
       transportRef.current?.setRoom(null)
     }
-  }, [activeRoomId, currentUserId])
+  }, [activeRoomId, currentUserId, historyRevision, revokeRoom])
 
   // Scroll stabilization: restore scroll position when prepending older history,
   // otherwise keep scrolled to bottom only if reader was near bottom.
@@ -329,19 +514,21 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
     const el = scrollBoxRef.current
     if (!el) return
     if (prevScrollSnapshotRef.current) {
-      const { height, top } = prevScrollSnapshotRef.current
+      const { row, top } = prevScrollSnapshotRef.current
       prevScrollSnapshotRef.current = null
-      el.scrollTop = top + (el.scrollHeight - height)
-      return
+      if (el.contains(row)) {
+        el.scrollTop += row.getBoundingClientRect().top - top
+        return
+      }
     }
     if (stickToBottomRef.current) {
       el.scrollTop = el.scrollHeight
     }
-  }, [threadState])
+  }, [roomsLoading, threadState])
 
   function handleMessagesScroll() {
     const el = scrollBoxRef.current
-    if (!el) return
+    if (!el || historyLoading) return
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
     const nearBottom = distanceFromBottom < 100
     stickToBottomRef.current = nearBottom
@@ -353,10 +540,6 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
     const rid = activeRoomId
     const ownerUserId = currentUserIdRef.current
     const seq = roomLoadSeqRef.current
-    const el = scrollBoxRef.current
-    if (el) {
-      prevScrollSnapshotRef.current = { height: el.scrollHeight, top: el.scrollTop }
-    }
     setLoadingOlder(true)
     try {
       const page = await api.chatMessages(rid, nextPage, PAGE_SIZE)
@@ -366,6 +549,13 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
         || roomLoadSeqRef.current !== seq
       ) {
         return
+      }
+      const el = scrollBoxRef.current
+      if (el) {
+        const viewportTop = el.getBoundingClientRect().top
+        const row = Array.from(el.children).find(child =>
+          child.classList.contains('chat-bubble-row') && child.getBoundingClientRect().bottom > viewportTop)
+        if (row) prevScrollSnapshotRef.current = { row, top: row.getBoundingClientRect().top }
       }
       setThreadState((prev) => prev && prev.roomId === rid
         ? {
@@ -377,16 +567,17 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
         : prev)
     } catch (err) {
       prevScrollSnapshotRef.current = null
-      if (currentUserIdRef.current === ownerUserId && activeRoomIdRef.current === rid) {
-        setSendErrorState({ roomId: rid, message: err instanceof Error ? err.message : 'Could not load older messages.' })
+      if (currentUserIdRef.current === ownerUserId && activeRoomIdRef.current === rid && roomLoadSeqRef.current === seq) {
+        if (err instanceof ApiError && (err.status === 403 || err.status === 404)) revokeRoom(rid)
+        else setSendErrorState({ roomId: rid, message: 'Could not load older messages.' })
       }
     } finally {
-      setLoadingOlder(false)
+      if (roomLoadSeqRef.current === seq) setLoadingOlder(false)
     }
   }
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
-    if (!activeRoomId) return
+    if (!activeRoomId || !ready || composer.get(activeRoomId).upload?.status === 'pending') return
     const file = event.target.files?.[0]
     setSendErrorState(null)
     if (!file) {
@@ -404,78 +595,98 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
       return
     }
     const nextUrl = URL.createObjectURL(file)
-    setAttachment((prev) => {
-      if (prev?.url) URL.revokeObjectURL(prev.url)
-      return { roomId: activeRoomId, file, url: nextUrl }
-    })
+    setAttachment({ roomId: activeRoomId, file, url: nextUrl })
+  }
+
+  function togglePin(roomId: number) {
+    if (!visibleRooms.some(room => room.roomId === roomId)) return
+    const next = pins.includes(roomId) ? pins.filter(id => id !== roomId) : [...pins, roomId]
+    setPins(next)
+    setPinNotice(writeMessagePins(currentUserId, next) ? '' : 'Pins are available until you leave this workspace.')
+  }
+
+  async function checkHistory(roomId: number) {
+    const sequence = roomLoadSeqRef.current
+    const isCurrent = () => mounted.current && activeRoomIdRef.current === roomId
+      && roomLoadSeqRef.current === sequence && !sessionEndedRef.current && !revokedRef.current.has(roomId)
+    setCheckingHistory(true)
+    setHistoryNotice('')
+    try {
+      const page = await api.chatMessages(roomId, 0, PAGE_SIZE)
+      if (!isCurrent()) return
+      setThreadState(previous => previous?.roomId === roomId
+        ? {
+            ...previous,
+            messages: mergeChatMessages(previous.messages, page.items),
+            total: Math.max(previous.total, page.total),
+          }
+        : previous)
+      setHistoryNotice('History checked. Delivery is still unconfirmed.')
+    } catch (error) {
+      if (!isCurrent()) return
+      if (error instanceof ApiError && (error.status === 403 || error.status === 404)) revokeRoom(roomId)
+      else setHistoryNotice('Could not check history. Delivery is still unconfirmed.')
+    } finally {
+      if (isCurrent()) setCheckingHistory(false)
+    }
   }
 
   async function handleSend(event?: FormEvent) {
     event?.preventDefault()
-    if (!activeRoomId || uploadingImage) return
-    setSendErrorState(null)
+    if (!activeRoomId || !ready) return
+    const roomId = activeRoomId
+    const current = composer.get(roomId)
+    if (current.upload?.status === 'pending') return
 
-    if (connState === 'session_expired' || connState === 'forbidden') {
-      setSendErrorState({ roomId: activeRoomId, message: connDetail ?? 'Active session is no longer valid for chat.' })
-      return
-    }
-
-    // Send attached image if present.
     if (selectedFile) {
-      const rid = activeRoomId
-      const ownerUserId = currentUserIdRef.current
-      setUploadingImage(true)
+      const controller = new AbortController()
+      const pending = { status: 'pending', controller } as const
+      composer.update(roomId, { upload: pending })
+      clearSelectedFile()
+      setSendErrorState(null)
       try {
-        const dto = await api.uploadChatImage(rid, selectedFile)
-        if (currentUserIdRef.current !== ownerUserId) return
-        if (dto) {
-          stickToBottomRef.current = true
-          if (activeRoomIdRef.current === rid) {
-            setThreadState((prev) => prev && prev.roomId === rid
-              ? {
-                  ...prev,
-                  messages: mergeChatMessages(prev.messages, [dto]),
-                  total: prev.total + 1,
-                }
-              : prev)
+        const dto = await api.uploadChatImage(roomId, selectedFile, controller.signal)
+        if (!dto || dto.roomId !== roomId) throw new Error('Image save could not be verified.')
+        if (composer.get(roomId).upload === pending) {
+          composer.update(roomId, { upload: { status: 'saved', message: dto } })
+          if (mounted.current) {
+            setRooms(previous => previous.map(room => room.roomId === roomId
+              && (!room.lastAt || Date.parse(dto.createdAt) >= Date.parse(room.lastAt))
+              ? { ...room, lastMessage: '[Image]', lastAt: dto.createdAt } : room))
           }
-          setRooms((prev) => prev.map((room) => (
-            room.roomId === rid
-              ? { ...room, lastMessage: '[Image]', lastAt: dto.createdAt }
-              : room
-          )))
         }
-        clearSelectedFile()
-      } catch (err) {
-        if (currentUserIdRef.current === ownerUserId) {
-          setSendErrorState({ roomId: rid, message: err instanceof Error ? err.message : 'Image upload failed.' })
+      } catch (error) {
+        if (composer.get(roomId).upload !== pending) return
+        if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+          if (mounted.current) revokeRoom(roomId)
+          else composer.revoke(roomId)
+          return
         }
-        return
-      } finally {
-        setUploadingImage(false)
+        const rejected = error instanceof ApiError && error.status >= 400 && error.status < 500
+        composer.update(roomId, { upload: { status: 'failed', warning: rejected
+          ? 'The image upload was rejected.'
+          : 'The image upload could not be confirmed. Check the conversation before sending again.' } })
       }
-    }
-
-    const trimmed = draft.trim()
-    if (!trimmed) return
-
-    if (!transportRef.current) {
-      setSendErrorState({ roomId: activeRoomId, message: 'Live messaging transport is not initialized.' })
       return
     }
 
+    const trimmed = current.draft?.trim()
+    if (!canSendText || !trimmed || current.submission) return
+    setSendErrorState(null)
+    setHistoryNotice('')
     try {
+      const transport = transportRef.current
+      if (!transport) throw new Error('Live messaging is unavailable.')
+      transport.sendText(roomId, trimmed)
       stickToBottomRef.current = true
-      transportRef.current.sendText(activeRoomId, trimmed)
-      setDraft('')
-    } catch (err) {
-      // Preserve draft when send fails so user can retry deliberately; never replay automatically.
-      setSendErrorState({ roomId: activeRoomId, message: err instanceof Error ? err.message : 'Message send failed.' })
+      composer.update(roomId, { submission: trimmed, draft: '' })
+    } catch {
+      setSendErrorState({ roomId, message: 'Text could not be submitted. Your draft is still here.' })
     }
   }
 
   function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !event.repeat) {
       event.preventDefault()
       void handleSend()
     }
@@ -483,14 +694,13 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
 
   function handleBlockedPeer(blockedUserId: number, blockedName: string) {
     setSafetyBanner(`Blocked ${blockedName}. Future messages and discovery visibility are suppressed.`)
-    setRooms((prev) => prev.filter((r) => r.otherUserId !== blockedUserId))
     if (activeRoom?.otherUserId === blockedUserId) {
-      setThreadState(null)
+      revokeRoom(activeRoom.roomId)
       navigate('/messages', { replace: true })
     }
   }
 
-  const activeRoom = rooms.find((r) => r.roomId === activeRoomId) ?? null
+  const unavailable = Boolean(rawRoomId) && (activeRoomId === null || revoked.includes(activeRoomId) || !activeRoom && !roomsLoading && !roomsError)
   const isMobileThread = isMobile && Boolean(activeRoomId)
   const showSidebar = !isMobile || !activeRoomId
   const showThread = !isMobile || Boolean(activeRoomId)
@@ -499,19 +709,16 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
 
   return (
     <AppShell
-      eyebrow="Messaging"
       title="Messages"
-      subtitle="Real-time private chat with connected roommates."
-      compactHeader
+      hidePageHeading
       mobileThreadMode={isMobileThread}
-      actions={
-        <div className="btn-row">
-          <Link to="/friends" className="btn btn--secondary btn--sm">Friends</Link>
-          <Link to="/safety" className="btn btn--ghost btn--sm">Safety</Link>
-        </div>
-      }
     >
-      <div className={isMobileThread ? 'app-stack-sm app-stack-sm--fill' : 'app-stack-sm'}>
+      <div className="open-conversation" ref={viewportRef}>
+        <Seaside />
+        {(sessionEnded || roomsLoading || roomsError) && <h1 className="app-sr-only">Messages</h1>}
+        {isMobileThread && (sessionEnded || roomsLoading || roomsError) && (
+          <Link to="/messages" className="btn btn--secondary btn--sm message-inbox-recovery">Back to conversations</Link>
+        )}
         {safetyBanner && (
           <StatusBanner kind="info">
             <p>{safetyBanner}</p>
@@ -529,23 +736,27 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
           </StatusBanner>
         )}
 
-        {roomsLoading ? (
+        {sessionEnded ? null : roomsLoading ? (
           <SkeletonCard />
         ) : roomsError ? (
           <StatusBanner kind="danger" title="Could not load conversations">
-            <p>{roomsError}</p>
+            <p>The conversation list couldn’t be refreshed.</p>
+            <Button type="button" kind="secondary" onClick={() => { setRoomsLoading(true); setInboxRevision(value => value + 1) }}>Retry conversations</Button>
           </StatusBanner>
-        ) : rooms.length === 0 ? (
-          <EmptyState
-            title="No conversations yet"
-            description="Accept a roommate or friend request to start messaging."
-            action={
-              <div className="btn-row">
-                <Link to="/requests" className="btn btn--secondary btn--sm">View requests</Link>
-                <Link to="/discover" className="btn btn--primary btn--sm">Discover roommates</Link>
-              </div>
-            }
-          />
+        ) : visibleRooms.length === 0 && !activeRoomId ? (
+          <section className="message-empty" aria-labelledby="message-empty-heading">
+            <div className="message-rail-title">
+              <p>Messaging</p>
+              <h1 id="message-empty-heading">Keep in touch<span>.</span></h1>
+              <p>A space for meaningful conversations.</p>
+            </div>
+            <h2>No conversations yet</h2>
+            <p>Accept a roommate or friend request to start messaging.</p>
+            <div className="btn-row">
+              <Link to="/requests" className="btn btn--secondary btn--sm">View requests</Link>
+              <Link to="/discover" className="btn btn--primary btn--sm">Discover roommates</Link>
+            </div>
+          </section>
         ) : (
           <div
             className={isMobileThread ? 'chat-workspace chat-workspace--mobile-thread' : 'chat-workspace'}
@@ -553,13 +764,38 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
           >
             {showSidebar && (
               <aside className="chat-sidebar" aria-label="Conversations">
-                <div className="chat-sidebar-head">
-                  <h2 className="app-h3">Conversations ({rooms.length})</h2>
+                <div className="message-rail-title">
+                  <p>Messaging</p>
+                  <h1>Keep in touch<span>.</span></h1>
+                  <p>A space for meaningful conversations.</p>
                 </div>
+                {quick.length > 0 && <section className="message-quick" aria-label="Current and pinned conversations">
+                  <h2>Current &amp; pinned</h2>
+                  <ul>
+                    {quick.map(room => <li key={room.roomId}>
+                      <Link to={`/messages/${room.roomId}`} aria-label={room.otherName}
+                        aria-current={room.roomId === activeRoomId ? 'page' : undefined}>
+                        <MessageAvatar name={room.otherName} picture={room.otherPicture} />
+                        <span>{room.otherName.split(/\s+/)[0]}</span>
+                      </Link>
+                      {pins.includes(room.roomId) && <span className="message-pin-mark" aria-hidden="true">◆</span>}
+                    </li>)}
+                  </ul>
+                </section>}
+                <div className="message-search">
+                  <input ref={searchRef} type="text" aria-label="Search conversations" placeholder="Search conversations"
+                    value={query} onChange={event => setQuery(event.target.value)} />
+                  {query && <button type="button" aria-label="Clear conversation search" onClick={() => {
+                    setQuery('');searchRef.current?.focus()
+                  }}>×</button>}
+                </div>
+                <div className="chat-sidebar-head">
+                  <h2 className="app-h3">Conversations ({visibleMatches.length})</h2>
+                </div>
+                {visibleMatches.length === 0 && <p className="message-no-results" role="status">No matching conversations.</p>}
                 <ul className="chat-room-list">
-                  {rooms.map((room) => {
+                  {visibleMatches.map((room) => {
                     const selected = room.roomId === activeRoomId
-                    const avatar = safeAvatarUrl(room.otherPicture)
                     return (
                       <li key={room.roomId}>
                         <Link
@@ -567,7 +803,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                           className="chat-room-item"
                           aria-current={selected ? 'true' : undefined}
                         >
-                          <Avatar src={avatar} name={room.otherName} size="md" />
+                          <MessageAvatar picture={room.otherPicture} name={room.otherName} />
                           <div className="chat-room-meta">
                             <div className="chat-room-top">
                               <span className="chat-room-name">{room.otherName}</span>
@@ -584,16 +820,20 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                     )
                   })}
                 </ul>
+                <div className="message-rail-links">
+                  <Link to="/friends"><FlowIcon name="people" />Connections</Link>
+                  <Link to="/safety">Safety</Link>
+                </div>
               </aside>
             )}
 
             {showThread && (
               <section className="chat-thread" aria-label="Message thread">
-                {!activeRoomId || (!activeRoom && !historyLoading && historyError) ? (
+                {!activeRoomId || unavailable ? (
                   <div className="chat-empty-thread">
-                    {historyError ? (
+                    {unavailable ? (
                       <StatusBanner kind="danger" title="Conversation unavailable">
-                        <p>{historyError}</p>
+                        <p>This conversation is no longer available.</p>
                         {isMobile && (
                           <div className="btn-row" style={{ marginTop: '0.35rem' }}>
                             <Link to="/messages" className="btn btn--secondary btn--sm">Back to conversations</Link>
@@ -603,7 +843,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                     ) : (
                       <EmptyState
                         title="Select a conversation"
-                        description="Choose a roommate from the list to view history and chat in real time."
+                        description="Choose a conversation to view history and chat in real time."
                       />
                     )}
                   </div>
@@ -620,11 +860,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                             Back
                           </Link>
                         )}
-                        <Avatar
-                          src={safeAvatarUrl(activeRoom?.otherPicture)}
-                          name={activeRoom?.otherName ?? `Room ${activeRoomId}`}
-                          size="sm"
-                        />
+                        {activeRoom && <MessageAvatar picture={activeRoom.otherPicture} name={activeRoom.otherName} />}
                         <div style={{ minWidth: 0 }}>
                           <h2 className="app-h3" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {activeRoom ? (
@@ -635,6 +871,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                               `Room #${activeRoomId}`
                             )}
                           </h2>
+                          <p className="app-caption">Private conversation</p>
                           {connDetail && (connState === 'reconnecting' || connState === 'disconnected') && (
                             <p className="app-caption">{connDetail}</p>
                           )}
@@ -660,6 +897,10 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                         )}
                         {activeRoom && (
                           <>
+                            <Button type="button" kind="secondary" size="sm"
+                              aria-pressed={pins.includes(activeRoom.roomId)} onClick={() => togglePin(activeRoom.roomId)}>
+                              {pins.includes(activeRoom.roomId) ? 'Unpin chat' : 'Pin chat'}
+                            </Button>
                             <Button
                               type="button"
                               kind="ghost"
@@ -684,6 +925,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                     <div
                       ref={scrollBoxRef}
                       className="chat-scroll-area"
+                      tabIndex={0}
                       onScroll={handleMessagesScroll}
                       role="log"
                       aria-live="polite"
@@ -705,6 +947,14 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
 
                       {historyLoading ? (
                         <SkeletonCard />
+                      ) : historyError ? (
+                        <StatusBanner kind="danger" title="Could not load message history">
+                          <p>Try loading this conversation again.</p>
+                          <Button type="button" kind="secondary" onClick={() => {
+                            setThreadState(null)
+                            setHistoryRevision(value => value + 1)
+                          }}>Retry history</Button>
+                        </StatusBanner>
                       ) : messages.length === 0 ? (
                         <div className="chat-empty-inline">
                           <p className="app-muted">No messages yet. Say hello to start planning together.</p>
@@ -727,13 +977,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                                   <span>{formatMessageTime(msg.createdAt)}</span>
                                 </div>
                                 {imgSrc ? (
-                                  <a href={imgSrc} target="_blank" rel="noopener noreferrer" className="chat-image-link">
-                                    <img
-                                      src={imgSrc}
-                                      alt={`Shared attachment from ${mine ? 'you' : msg.senderName}`}
-                                      className="chat-image-attachment"
-                                    />
-                                  </a>
+                                  <MessageImage key={imgSrc} src={imgSrc} sender={mine ? 'you' : msg.senderName} />
                                 ) : msg.type.toUpperCase() === 'IMAGE' ? (
                                   <p className="chat-bubble-text">[Unavailable image attachment]</p>
                                 ) : (
@@ -772,6 +1016,40 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                         </StatusBanner>
                       )}
 
+                      {pinNotice && <p className="app-caption" role="status">{pinNotice}</p>}
+                      {upload && upload.status !== 'pending' && (
+                        <div className="message-upload-notice">
+                          <p role={upload.status === 'failed' ? 'alert' : 'status'}>
+                            {upload.status === 'failed' ? upload.warning : 'Image sent.'}
+                          </p>
+                          <button type="button" onClick={() => {
+                            composer.update(activeRoomId, { upload: undefined })
+                            document.getElementById('chat-image-input')?.focus()
+                          }}>Dismiss<span className="app-sr-only"> upload notice</span></button>
+                        </div>
+                      )}
+                      {submission && <div className="message-submission">
+                        <p role="status">Text submitted. Delivery unconfirmed.</p>
+                        <button type="button" disabled={!ready || checkingHistory}
+                          onClick={() => void checkHistory(activeRoomId)}>
+                          {checkingHistory ? 'Checking history…' : 'Check history'}
+                        </button>
+                        {historyNotice && <p className="message-history-notice" role="status">{historyNotice}</p>}
+                        <details key={activeRoomId}>
+                          <summary>Review unconfirmed text</summary>
+                          <p className="message-submitted-text">{submission}</p>
+                          <p>Sending it again may deliver a duplicate. Resolve this submission before sending more text.</p>
+                          <div className="btn-row">
+                            <button type="button" disabled={Boolean(draft)}
+                              onClick={() => composer.update(activeRoomId, { draft: submission })}>
+                              Copy to empty draft
+                            </button>
+                            <button type="button" disabled={!ready} onClick={event => setDiscardRequest({
+                              roomId: activeRoomId, submission, trigger: event.currentTarget,
+                            })}>Discard unconfirmed text</button>
+                          </div>
+                        </details>
+                      </div>}
                       {selectedFile && previewUrl && (
                         <div className="chat-preview-bar">
                           <img src={previewUrl} alt="Selected upload preview" className="chat-preview-thumb" />
@@ -792,7 +1070,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                             id="chat-image-input"
                             type="file"
                             accept="image/png,image/jpeg,image/webp"
-                            disabled={uploadingImage || connState === 'session_expired' || connState === 'forbidden'}
+                            disabled={uploadingImage || !ready}
                             onChange={handleFileChange}
                           />
                         </label>
@@ -803,10 +1081,13 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                           className="input chat-composer-input"
                           rows={1}
                           maxLength={2000}
-                          placeholder="Message..."
-                          disabled={connState === 'session_expired' || connState === 'forbidden'}
+                          placeholder={isMobile ? 'Message...' : 'Write a message…'}
+                          disabled={uploadingImage || !ready}
                           value={draft}
-                          onChange={(event) => setDraft(event.target.value)}
+                          onChange={(event) => {
+                            const text = event.currentTarget.value
+                            composer.update(activeRoomId, { draft: text })
+                          }}
                           onKeyDown={handleComposerKeyDown}
                         />
 
@@ -814,17 +1095,28 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                           type="submit"
                           size="sm"
                           loading={uploadingImage}
-                          disabled={
-                            (!draft.trim() && !selectedFile)
-                            || connState === 'session_expired'
-                            || connState === 'forbidden'
-                          }
+                          disabled={!ready || uploadingImage || (!selectedFile && !canSendText)}
                         >
-                          {uploadingImage ? 'Sending...' : 'Send'}
+                          {uploadingImage ? 'Sending...' : selectedFile ? 'Send image' : 'Send'}
                         </Button>
                       </div>
                     </form>
 
+                    {discardRequest && (
+                      <DiscardSubmissionDialog onDecision={confirmed => {
+                        const { roomId, submission: original, trigger } = discardRequest
+                        setDiscardRequest(null)
+                        if (!mounted.current || sessionEndedRef.current || revokedRef.current.has(roomId)
+                          || activeRoomIdRef.current !== roomId || composer.get(roomId).submission !== original) return
+                        if (!confirmed) {
+                          trigger.focus()
+                          return
+                        }
+                        composer.update(roomId, { submission: undefined })
+                        setHistoryNotice('')
+                        document.getElementById('chat-message-input')?.focus()
+                      }} />
+                    )}
                     {activeRoom && (
                       <>
                         <BlockUserDialog
