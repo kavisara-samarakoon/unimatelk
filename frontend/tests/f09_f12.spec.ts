@@ -571,7 +571,7 @@ test('F11 safety block/unblock/report workflows and admin moderation vs student 
 
   await page.goto('/welcome/safety')
   await expect(page.getByRole('heading', { name: 'Nimali Fernando' })).toBeVisible()
-  await page.getByRole('button', { name: 'Unblock' }).first().click()
+  await page.getByRole('button', { name: 'Unblock Nimali Fernando', exact: true }).click()
   await expect(page.getByText(/Unblocked Nimali Fernando/)).toBeVisible()
 
   // Approved admin manages cases, resolves reports, and changes user status
@@ -590,6 +590,96 @@ test('F11 safety block/unblock/report workflows and admin moderation vs student 
   await expect(page.getByLabel('Status for admin@campus.invalid')).toBeDisabled()
   await page.getByLabel('Status for spammer@campus.invalid').selectOption('ACTIVE')
   await expect(page.getByText('Updated spammer@campus.invalid status to ACTIVE.')).toBeVisible()
+})
+
+test('Guardian Deck distinguishes loading, failed fetch and a confirmed empty list', async ({ page }) => {
+  await setupFullMockStack(page)
+  const initial = deferred<void>()
+  await page.route('**/api/safety/blocks', async (route) => {
+    await initial.promise
+    await route.fulfill({ status: 503, json: { message: 'Blocked accounts could not be loaded.' } })
+  }, { times: 1 })
+  await page.goto('/welcome/safety')
+  await expect(page.getByText('Loading blocked accounts…')).toBeVisible()
+  await expect(page.getByText('0 blocked', { exact: true })).toHaveCount(0)
+  initial.resolve()
+  await expect(page.getByRole('alert')).toContainText('Blocked accounts could not be loaded.')
+  await expect(page.getByRole('heading', { name: 'No blocked accounts' })).toHaveCount(0)
+
+  await page.route('**/api/safety/blocks', route => route.fulfill({ json: [] }))
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'No blocked accounts' })).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: '0 blocked' })).toBeVisible()
+  await page.getByRole('link', { name: 'Back to Discovery' }).click()
+  await expect(page).toHaveURL(/\/welcome\/discover$/)
+})
+
+test('Guardian Deck keeps unblock errors visible and ignores stale refresh results', async ({ page }) => {
+  await setupFullMockStack(page)
+  const cards = [
+    { blockedUserId: 40, blockedName: 'Blocked Student', createdAt: '2026-11-25T10:00:00Z' },
+    { blockedUserId: 41, blockedName: 'Second Student', createdAt: '2026-11-24T10:00:00Z' },
+  ]
+  const refreshStarted = deferred<void>()
+  const refresh = deferred<void>()
+  const fail = deferred<void>()
+  let gets = 0
+  await page.route('**/api/safety/blocks', async (route) => {
+    if (gets++ > 0) {
+      refreshStarted.resolve()
+      await refresh.promise
+    }
+    await route.fulfill({ json: cards })
+  })
+  await page.route('**/api/safety/block/40', async (route) => {
+    await fail.promise
+    await route.fulfill({ status: 503, json: { message: 'This account could not be unblocked.' } })
+  })
+  await page.route('**/api/safety/block/41', route => route.fulfill({ json: { ok: true } }))
+
+  await page.goto('/welcome/safety')
+  await expect(page.getByText('2 blocked', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Unblock Blocked Student', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Unblocking Blocked Student' })).toBeDisabled()
+  fail.resolve()
+  await refreshStarted.promise
+  await expect(page.getByRole('alert')).toContainText('This account could not be unblocked.')
+  await page.getByRole('button', { name: 'Unblock Second Student', exact: true }).click()
+  await expect(page.getByText('1 blocked', { exact: true })).toBeVisible()
+  refresh.resolve()
+  await expect(page.getByRole('button', { name: 'Unblock Blocked Student', exact: true })).toBeEnabled()
+  await expect(page.getByRole('heading', { name: 'Second Student' })).toHaveCount(0)
+})
+
+test('Guardian Deck gives keyboard access to privacy guidance and every row on mobile', async ({ page }) => {
+  await setupFullMockStack(page)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.route('**/api/safety/blocks', route => route.fulfill({
+    json: Array.from({ length: 12 }, (_, index) => ({
+      blockedUserId: 50 + index,
+      blockedName: index === 11 ? 'LongUnbrokenSyntheticStudentNameForWrapping' : `Blocked Student ${index + 1}`,
+      createdAt: '2026-11-25T10:00:00Z',
+    })),
+  }))
+  await page.goto('/welcome/safety')
+  await expect(page.getByText('12 blocked')).toBeVisible()
+  const lastAction = page.getByRole('button', { name: 'Unblock LongUnbrokenSyntheticStudentNameForWrapping' })
+  await lastAction.focus()
+  await expect(lastAction).toBeFocused()
+  await expect(lastAction).toHaveCSS('outline-width', '2px')
+  const disclosure = page.getByText('Contact information and consent', { exact: true })
+  await disclosure.focus()
+  await disclosure.press('Enter')
+  await expect(page.getByText(/Your sign-in email is never a peer contact field/)).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  for (const mode of ['light', 'dark']) {
+    if (await page.locator('html').getAttribute('data-theme') !== mode) {
+      await page.getByRole('button', { name: `Switch to ${mode} theme` }).click()
+    }
+    const axe = await new AxeBuilder({ page }).include('.guardian')
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()
+    expect(axe.violations, mode).toEqual([])
+  }
 })
 
 for (const mode of ['light', 'dark'] as const) {
