@@ -5,10 +5,16 @@ const alice = {
   userId: 24,
   name: 'Alex Studio Fixture',
   campus: 'Synthetic Campus',
+  yearOfStudy: 3,
   degree: 'Software Engineering',
   bio: 'A synthetic biography.',
   contactVisible: true,
   phone: '0700000024',
+  instagramUrl: 'https://www.instagram.com/studio-fixture/',
+  facebookUrl: 'https://www.facebook.com/studio.fixture/',
+  whatsappNumber: '+94771234567',
+  contactEmail: 'contact+public@example.test',
+  xUrl: 'https://x.com/studio_fixture',
   profilePhotoPath: '/uploads/profiles/24/profile-123.png',
   coverPhotoPath: '/uploads/profiles/24/cover-123.png',
 }
@@ -49,6 +55,7 @@ test('Studio clears the peer and focuses the anonymous confirmation after a succ
   await expect(page.getByText(alice.phone)).toBeVisible()
   await expect(page.locator('.identity-cover img')).toBeVisible()
   await expect(page.locator('.identity-portrait img')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Instagram' })).toBeVisible()
   await page.getByRole('button', { name: 'Block', exact: true }).click()
   await page.getByRole('button', { name: 'Confirm block' }).click()
 
@@ -57,8 +64,13 @@ test('Studio clears the peer and focuses the anonymous confirmation after a succ
   await expect(page.getByText(alice.name)).toHaveCount(0)
   await expect(page.getByText(alice.bio)).toHaveCount(0)
   await expect(page.getByText(alice.phone)).toHaveCount(0)
+  await expect(page.getByText(alice.campus)).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Roommate details' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: /^(Instagram|Facebook|X)$/ })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: /Contact via WhatsApp|Send contact email/ })).toHaveCount(0)
+  await expect(page.getByText(alice.contactEmail)).toHaveCount(0)
   await expect(page.locator('.identity-cover, .identity-portrait')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Block', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^(Block|Report|Send friend request)$/ })).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'Manage blocked users' })).toHaveAttribute('href', '/welcome/safety')
   await expect(page.getByRole('link', { name: 'Back to Discovery' })).toHaveAttribute('href', '/welcome/discover')
 })
@@ -142,4 +154,145 @@ test('Studio never restores an obsolete profile response after navigation', asyn
   obsolete.resolve()
   await expect(page.getByText(alice.name)).toHaveCount(0)
   await expect(page.getByText(alice.phone)).toHaveCount(0)
+})
+
+test('Personal Editorial integrates academics and renders authorized contact actions', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await mockProfileApi(page)
+  await page.goto('/welcome/people/24')
+  const hero = page.locator('.identity-hero')
+  await expect(hero.getByText(alice.campus)).toBeVisible()
+  await expect(hero.getByText(alice.degree)).toBeVisible()
+  await expect(hero.getByText('Year 3')).toBeVisible()
+  await expect(hero.getByRole('heading', { name: 'About me' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Academic details' })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Contact information' }).getByText(alice.phone)).toBeVisible()
+  const contact = page.getByRole('region', { name: 'Contact information' })
+  await expect(contact.getByRole('link', { name: alice.phone })).toHaveAttribute('href', 'tel:' + alice.phone)
+  await expect(contact.getByRole('link', { name: 'Contact via WhatsApp' })).toHaveAttribute('href', 'https://wa.me/94771234567')
+  await expect(contact.getByRole('link', { name: 'Send contact email' })).toHaveAttribute('href', 'mailto:contact%2Bpublic@example.test')
+  await expect(contact.getByText(alice.whatsappNumber)).toHaveCount(0)
+  await expect(contact.getByText(alice.contactEmail)).toHaveCount(0)
+  const actions = await contact.locator('.identity-contact-row a').evaluateAll(links =>
+    links.map(link => link.getBoundingClientRect().top + link.getBoundingClientRect().height / 2))
+  expect(Math.max(...actions) - Math.min(...actions)).toBeLessThan(2)
+  for (const [name, href] of [['Instagram', alice.instagramUrl], ['Facebook', alice.facebookUrl], ['X', alice.xUrl]] as const) {
+    const link = page.getByRole('region', { name: 'Social media' }).getByRole('link', { name })
+    await expect(link).toHaveAttribute('href', href)
+    await expect(link).toHaveAttribute('target', '_blank')
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  }
+})
+
+test('Personal Editorial suppresses private values and unsafe outbound links', async ({ page }) => {
+  await mockProfileApi(page)
+  await page.route('**/api/profiles/24', route => route.fulfill({ json: { ...alice, contactVisible: false } }), { times: 1 })
+  await page.goto('/welcome/people/24')
+  const social = page.getByRole('region', { name: 'Social media' })
+  await expect(social.getByText('No social links shared')).toBeVisible()
+  await expect(social.getByRole('link')).toHaveCount(0)
+  await expect(page.getByText(alice.phone)).toHaveCount(0)
+  await expect(page.getByText(alice.contactEmail)).toHaveCount(0)
+  await expect(page.getByRole('link', { name: /Contact via WhatsApp|Send contact email/ })).toHaveCount(0)
+  await page.route('**/api/profiles/24', route => route.fulfill({ json: {
+    ...alice, instagramUrl: 'javascript:void(0)', facebookUrl: 'https://person:secret@example.test/',
+    xUrl: 'https://x.com.example.test/studio_fixture', whatsappNumber: '0771234567', contactEmail: 'person@example.test?subject=oops',
+  } }))
+  await page.reload()
+  await expect(social.getByText('No social links shared')).toBeVisible()
+  await expect(social.getByRole('link')).toHaveCount(0)
+  await expect(page.getByText(alice.phone)).toBeVisible()
+})
+
+test('Personal Editorial omits empty contact slots for an email-only profile', async ({ page }) => {
+  await mockProfileApi(page)
+  await page.route('**/api/profiles/24', route => route.fulfill({ json: { ...alice, phone: null, whatsappNumber: null } }))
+  await page.goto('/welcome/people/24')
+  const contact = page.getByRole('region', { name: 'Contact information' })
+  await expect(contact.getByRole('link', { name: 'Send contact email' })).toHaveAttribute('href', 'mailto:contact%2Bpublic@example.test')
+  await expect(contact.locator('.identity-contact-row > *')).toHaveCount(1)
+  await expect(contact.getByText('Not shared')).toHaveCount(0)
+})
+
+test('Personal Editorial sends a SOCIAL request and opens an existing chat', async ({ page }) => {
+  await mockProfileApi(page)
+  await page.route('**/api/requests/24', async route => {
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().postDataJSON()).toEqual({ purpose: 'SOCIAL' })
+    await route.fulfill({ json: { fromUserId: 11, toUserId: 24, status: 'PENDING', purpose: 'SOCIAL' } })
+  })
+  await page.goto('/welcome/people/24')
+  await page.getByRole('button', { name: 'Send friend request' }).click()
+  await expect(page.getByText('Request pending')).toBeVisible()
+  await page.route('**/api/friends', route => route.fulfill({ json: [{ id: 24, email: 'private@example.test' }] }))
+  await page.route('**/api/chat/rooms', route => route.fulfill({ json: [{ roomId: 73, otherUserId: 24 }] }))
+  await page.reload()
+  await expect(page.getByRole('link', { name: 'Open chat' })).toHaveAttribute('href', '/welcome/messages/73')
+  await expect(page.getByText('private@example.test')).toHaveCount(0)
+})
+
+test('Personal Editorial keeps reserved media frames and renders plain text when images fail', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  await mockProfileApi(page)
+  const release = deferred<void>()
+  await page.route('**/uploads/profiles/24/*.png', async route => {
+    await release.promise
+    await route.fulfill({ status: 404 })
+  })
+  const bio = '<b>Plain text</b>\n' + '界'.repeat(780)
+  await page.route('**/api/profiles/24', route => route.fulfill({ json: { ...alice, name: '学生', bio } }))
+  await page.goto('/welcome/people/24', { waitUntil: 'domcontentloaded' })
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('学生')
+  const cover = page.locator('.identity-cover')
+  const portrait = page.locator('.identity-portrait')
+  const before = await Promise.all([cover.boundingBox(), portrait.boundingBox()])
+  release.resolve()
+  await expect(cover.locator('img')).toHaveCount(0)
+  await expect(portrait.locator('img')).toHaveCount(0)
+  expect(await Promise.all([cover.boundingBox(), portrait.boundingBox()])).toEqual(before)
+  await expect(page.locator('.identity-bio')).toHaveText(bio)
+  await expect(page.locator('.identity-bio b')).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+})
+
+test('Personal Editorial keeps unavailable profiles anonymous', async ({ page }) => {
+  await mockProfileApi(page)
+  await page.route('**/api/profiles/24', route => route.fulfill({ status: 403 }))
+  await page.goto('/welcome/people/24')
+  await expect(page.getByRole('heading', { name: 'Profile unavailable' })).toBeVisible()
+  await expect(page.locator('.identity-intro, .identity-facts')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Retry' })).toHaveCount(0)
+})
+
+test('Personal Editorial reveals the contact focus ring at the desktop viewport edge', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 650 })
+  await mockProfileApi(page)
+  await page.goto('/welcome/people/24')
+  const email = page.getByRole('link', { name: 'Send contact email' })
+  await email.waitFor()
+  await email.evaluate(element => window.scrollBy({
+    top: element.getBoundingClientRect().bottom - window.innerHeight + 1,
+    behavior: 'instant',
+  }))
+  await email.focus()
+  await expect.poll(() => email.evaluate(element => window.innerHeight - element.getBoundingClientRect().bottom))
+    .toBeGreaterThanOrEqual(6)
+})
+
+test('Personal Editorial suppresses invalid legacy platform destinations independently', async ({ page }) => {
+  await mockProfileApi(page)
+  await page.route('**/api/profiles/24', route => route.fulfill({ json: {
+    ...alice, instagramUrl: 'https://example.invalid/legacy', facebookUrl: 'https://WWW.FACEBOOK.COM/studio.fixture/',
+  } }), { times: 1 })
+  await page.goto('/welcome/people/24')
+  const social = page.getByRole('region', { name: 'Social media' })
+  await expect(social.getByRole('link', { name: 'Facebook' })).toHaveAttribute('href', alice.facebookUrl)
+  await expect(social.getByRole('link', { name: 'Instagram' })).toHaveCount(0)
+
+  await page.route('**/api/profiles/24', route => route.fulfill({ json: {
+    ...alice, instagramUrl: 'HTTPS://WWW.INSTAGRAM.COM/studio-fixture/', facebookUrl: 'https://example.invalid/legacy',
+  } }), { times: 1 })
+  await page.reload()
+  await expect(social.getByRole('link', { name: 'Instagram' })).toHaveAttribute('href', alice.instagramUrl)
+  await expect(social.getByRole('link', { name: 'Facebook' })).toHaveCount(0)
 })

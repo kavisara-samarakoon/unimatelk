@@ -26,6 +26,12 @@ public class GlobalExceptionHandler {
         );
     }
 
+    @ExceptionHandler(ProfileContactValues.InvalidContacts.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public Map<String, Object> handleInvalidContacts(ProfileContactValues.InvalidContacts ex) {
+        return Map.of("message", "Validation failed", "errors", ex.errors);
+    }
+
     @ExceptionHandler(IllegalArgumentException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public Map<String, Object> handleIllegal(IllegalArgumentException ex) {

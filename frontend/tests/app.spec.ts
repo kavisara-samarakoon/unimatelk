@@ -454,14 +454,16 @@ test('F06 profile edit, safe URL validation, PNG photo uploads, and F07 nullable
     mimeType: 'image/png',
     buffer: ONE_BY_ONE_PNG,
   })
-  await expect(page.getByText('Profile photo updated.')).toBeVisible()
+  await expect(page.locator('.skybridge-upload-announcement').filter({ hasText: 'Profile photo updated.' })).toHaveAttribute('role', 'status')
+  await expect(page.locator('.skybridge-photo-status')).toHaveCount(0)
 
   await page.locator('#upload-cover-photo').setInputFiles({
     name: 'cover.png',
     mimeType: 'image/png',
     buffer: ONE_BY_ONE_PNG,
   })
-  await expect(page.getByText('Cover photo updated.')).toBeVisible()
+  await expect(page.locator('.skybridge-upload-announcement').filter({ hasText: 'Cover photo updated.' })).toHaveAttribute('role', 'status')
+  await expect(page.locator('.skybridge-photo-status')).toHaveCount(0)
 
   // F07 Preferences
   await page.getByRole('button', { name: 'Account menu' }).click()
@@ -1568,6 +1570,95 @@ for (const status of [200, 503]) {
   })
 }
 
+test('Skybridge Contact preferences keep newer destinations and consent through a delayed save', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const release = deferred<void>()
+  const started = deferred<void>()
+  const writes: { whatsappNumber: string; shareWhatsapp: boolean; contactEmail: string; shareContactEmail: boolean }[] = []
+  await page.route('**/api/my/profile', async route => {
+    if (route.request().method() !== 'PUT') return route.fallback()
+    const input = route.request().postDataJSON()
+    writes.push(input)
+    if (writes.length === 1) {
+      started.resolve()
+      await release.promise
+    }
+    await route.fulfill({ json: { ...input, userId: 11, whatsappNumber: '+94771234567' } })
+  })
+  try {
+    await page.goto('/welcome/profile')
+    await page.getByRole('button', { name: 'Contact preferences' }).click()
+    const whatsapp = page.getByLabel('WhatsApp number', { exact: true })
+    const email = page.getByLabel('Contact email', { exact: true })
+    const shareWhatsapp = page.getByLabel('Share WhatsApp number')
+    const shareEmail = page.getByLabel('Share contact email')
+    const save = page.getByRole('button', { name: 'Save profile' })
+    await whatsapp.fill('0771234567')
+    await save.click()
+    await expect(whatsapp).toBeFocused()
+    await expect(whatsapp).toHaveAccessibleDescription('Enter a WhatsApp number with a country code.')
+    await whatsapp.fill('+94 (77) 123-4567')
+    await email.fill('saved+contact@example.test')
+    await shareWhatsapp.check()
+    await shareEmail.check()
+    await save.click()
+    await started.promise
+    await email.fill('newer@example.test')
+    await expect(shareEmail).not.toBeChecked()
+    release.resolve()
+    await expect(whatsapp).toHaveValue('+94771234567')
+    await expect(email).toHaveValue('newer@example.test')
+    await expect(shareWhatsapp).toBeChecked()
+    await expect(shareEmail).not.toBeChecked()
+    await expect(page.getByText('Profile saved. Newer edits remain unsaved.')).toBeVisible()
+    await save.click()
+    await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible()
+    expect(writes.map(({ contactEmail, shareContactEmail }) => [contactEmail, shareContactEmail])).toEqual([
+      ['saved+contact@example.test', true], ['newer@example.test', false],
+    ])
+  } finally {
+    release.resolve()
+  }
+})
+
+test('Skybridge keeps the compact contact panel stable after both photo uploads', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await setupMockBackend(page, { authenticated: true })
+  await page.goto('/welcome/profile')
+  const contacts = page.getByRole('button', { name: 'Contact preferences' })
+  await contacts.click()
+  await page.evaluate(() => document.fonts.ready)
+  const panel = page.locator('.skybridge-work')
+  const original = await panel.boundingBox()
+  expect(original?.height).toBeLessThanOrEqual(584)
+  await expect(page.getByRole('button', { name: 'Save profile' })).toBeInViewport()
+  await page.getByRole('button', { name: 'Academic & photographs' }).click()
+  for (const [kind, message] of [['profile', 'Profile photo updated.'], ['cover', 'Cover photo updated.']]) {
+    await page.locator(`#upload-${kind}-photo`).setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: ONE_BY_ONE_PNG })
+    await expect(page.locator('.skybridge-upload-announcement').filter({ hasText: message })).toHaveAttribute('role', 'status')
+  }
+  await contacts.click()
+  await expect(page.locator('.skybridge-photo-status')).toHaveCount(0)
+  await expect.poll(async () => (await panel.boundingBox())?.height).toBe(original?.height)
+  await expect(page.getByRole('button', { name: 'Save profile' })).toBeInViewport()
+})
+
+test('Skybridge retains new contact values and focuses a field rejected by the server', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.route('**/api/my/profile', route => route.request().method() !== 'PUT' ? route.fallback() :
+    route.fulfill({ status: 400, json: { message: 'Validation failed', errors: { contactEmail: 'Check this address.' } } }))
+  await page.goto('/welcome/profile')
+  await page.getByRole('button', { name: 'Contact preferences' }).click()
+  const email = page.getByLabel('Contact email', { exact: true })
+  await email.fill('draft@example.test')
+  await page.getByLabel('Share contact email').check()
+  await page.getByRole('button', { name: 'Save profile' }).click()
+  await expect(email).toBeFocused()
+  await expect(email).toHaveValue('draft@example.test')
+  await expect(email).toHaveAccessibleDescription('Check this address.')
+  await expect(page.getByLabel('Share contact email')).toBeChecked()
+})
+
 test('Skybridge focuses the first invalid field in a different section and preserves other edits', async ({ page }) => {
   await setupMockBackend(page, { authenticated: true })
   await page.goto('/welcome/profile')
@@ -1606,7 +1697,8 @@ test('Skybridge photo updates remain independent of the draft and report failed 
     await page.getByRole('button', { name: 'Personal details' }).click()
     await page.getByLabel('Display name').fill('Keep this newer edit')
     release.resolve()
-    await expect(page.getByText('Profile photo updated.')).toBeVisible()
+    await expect(page.locator('.skybridge-upload-announcement').filter({ hasText: 'Profile photo updated.' })).toHaveAttribute('role', 'status')
+    await expect(page.locator('.skybridge-photo-status')).toHaveCount(0)
     await expect(page.getByLabel('Display name')).toHaveValue('Keep this newer edit')
     await page.getByRole('button', { name: 'Academic & photographs', exact: true }).click()
     await page.locator('#upload-profile-photo').setInputFiles(image)
@@ -1835,3 +1927,43 @@ for (const width of [320, 390]) {
     }
   })
 }
+
+test('Skybridge can save unrelated edits, replace and clear legacy social links', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const legacy = 'https://example.invalid/legacy'
+  let profile = { userId: 11, name: 'Kasun Perera', yearOfStudy: 2, facebookUrl: legacy, instagramUrl: legacy }
+  const writes: Partial<typeof profile>[] = []
+  await page.route('**/api/my/profile', async route => {
+    if (route.request().method() === 'PUT') {
+      const input = route.request().postDataJSON()
+      writes.push(input)
+      profile = { ...profile, ...input }
+    }
+    await route.fulfill({ json: profile })
+  })
+  await page.goto('/welcome/profile')
+  const save = page.getByRole('button', { name: 'Save profile' })
+  const saved = page.getByText('Profile saved.', { exact: true })
+  await page.getByLabel('Display name').fill('Unrelated edit')
+  await save.click()
+  await expect(saved).toBeVisible()
+  expect(writes[0]).not.toHaveProperty('facebookUrl')
+  expect(writes[0]).not.toHaveProperty('instagramUrl')
+
+  await page.getByRole('button', { name: 'Contact preferences' }).click()
+  const facebook = page.getByLabel('Facebook profile URL')
+  const instagram = page.getByLabel('Instagram profile URL')
+  await expect(facebook).toHaveValue(legacy)
+  await expect(instagram).toHaveValue(legacy)
+  await facebook.fill('https://example.invalid/replacement')
+  await save.click()
+  await expect(facebook).toBeFocused()
+  await expect(page.getByText('Enter a valid link from facebook.com using HTTPS.')).toBeVisible()
+  expect(writes).toHaveLength(1)
+
+  await facebook.fill('https://facebook.com/replacement')
+  await instagram.clear()
+  await save.click()
+  await expect(saved).toBeVisible()
+  expect(writes[1]).toMatchObject({ facebookUrl: 'https://facebook.com/replacement', instagramUrl: '' })
+})

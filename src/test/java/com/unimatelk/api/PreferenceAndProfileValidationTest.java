@@ -234,12 +234,43 @@ class PreferenceAndProfileValidationTest {
     }
 
     @Test
+    void bothProfileEndpointsRejectInvalidPlatformDestinationsBeforeWriting() throws Exception {
+        var hosts = java.util.Map.of("facebookUrl", "facebook.com", "instagramUrl", "instagram.com");
+        for (String endpoint : List.of("/api/my/profile", "/api/profile/me")) {
+            for (var platform : hosts.entrySet()) {
+                String host = platform.getValue();
+                for (String url : List.of(
+                        "https://example.invalid/profile",
+                        "https://" + host + ".example.invalid/profile",
+                        "https://not" + host + "/profile",
+                        "https://mobile." + host + "/profile",
+                        "https://" + host + "./profile",
+                        "https://user@" + host + "/profile",
+                        "https://" + host + ":443/profile",
+                        "https://" + host + ":/profile",
+                        "http://" + host + "/profile",
+                        "data:text/plain,fixture",
+                        "https:/" + host + "/profile",
+                        "https://" + host + "/bad%path",
+                        "https://" + host + "/pro\\u0009file",
+                        "https://" + host + "/" + "a".repeat(300))) {
+                    mvc.perform(put(endpoint).with(studentAuth()).with(csrf()).contentType(APPLICATION_JSON)
+                                    .content("{\"" + platform.getKey() + "\":\"" + url + "\"}"))
+                            .andExpect(status().isBadRequest())
+                            .andExpect(jsonPath("$.errors." + platform.getKey()).exists());
+                }
+            }
+        }
+        verifyNoInteractions(entityManager, profiles);
+    }
+
+    @Test
     void myProfileUpdatePersistsGenderMoveInAndSocialFields() throws Exception {
         when(nativeQuery.getResultList())
                 .thenReturn(List.<Object[]>of(new Object[]{"Updated Name", null}))
                 .thenReturn(List.<Object[]>of(new Object[]{
                         "Colombo", "Computing", "SE", 2, "MALE", "ANY", "2026-06",
-                        "Quiet", null, null, true, "0771234567", "https://fb.example/u", "https://ig.example/u"
+                        "Quiet", null, null, true, "0771234567", "https://facebook.com/u", "https://instagram.com/u"
                 }));
 
         mvc.perform(put("/api/my/profile").with(studentAuth()).with(csrf())
@@ -256,8 +287,8 @@ class PreferenceAndProfileValidationTest {
                                   "moveInMonth":"2026-06",
                                   "bio":"Quiet",
                                   "phone":"0771234567",
-                                  "facebookUrl":"https://fb.example/u",
-                                  "instagramUrl":"https://ig.example/u",
+                                  "facebookUrl":"https://facebook.com/u",
+                                  "instagramUrl":"https://instagram.com/u",
                                   "contactVisible":true
                                 }
                                 """))
@@ -265,8 +296,8 @@ class PreferenceAndProfileValidationTest {
                 .andExpect(jsonPath("$.gender").value("MALE"))
                 .andExpect(jsonPath("$.genderPreference").value("ANY"))
                 .andExpect(jsonPath("$.moveInMonth").value("2026-06"))
-                .andExpect(jsonPath("$.facebookUrl").value("https://fb.example/u"))
-                .andExpect(jsonPath("$.instagramUrl").value("https://ig.example/u"))
+                .andExpect(jsonPath("$.facebookUrl").value("https://facebook.com/u"))
+                .andExpect(jsonPath("$.instagramUrl").value("https://instagram.com/u"))
                 .andExpect(jsonPath("$.contactVisible").value(true));
 
         verify(entityManager).createNativeQuery(contains("SET gender = ?"));
@@ -310,8 +341,8 @@ class PreferenceAndProfileValidationTest {
         p.setUser(other);
         p.setCampus("Colombo");
         p.setPhone("0779999999");
-        p.setFacebookUrl("https://fb.example/other");
-        p.setInstagramUrl("https://ig.example/other");
+        p.setFacebookUrl("https://facebook.com/other");
+        p.setInstagramUrl("https://instagram.com/other");
         p.setContactVisible(true);
         when(profiles.findByUserId(22L)).thenReturn(Optional.of(p));
         when(profiles.findByUserId(11L)).thenAnswer(inv -> {
@@ -352,8 +383,8 @@ class PreferenceAndProfileValidationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.contactVisible").value(true))
                 .andExpect(jsonPath("$.phone").value("0779999999"))
-                .andExpect(jsonPath("$.facebookUrl").value("https://fb.example/other"))
-                .andExpect(jsonPath("$.instagramUrl").value("https://ig.example/other"));
+                .andExpect(jsonPath("$.facebookUrl").value("https://facebook.com/other"))
+                .andExpect(jsonPath("$.instagramUrl").value("https://instagram.com/other"));
 
         // Matched active user after owner toggles contactVisible back to false: hidden again immediately
         p.setContactVisible(false);

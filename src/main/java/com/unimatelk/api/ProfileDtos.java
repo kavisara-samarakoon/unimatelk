@@ -5,7 +5,6 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 public class ProfileDtos {
@@ -26,7 +25,10 @@ public class ProfileDtos {
             boolean contactVisible,
             String phone,
             String facebookUrl,
-            String instagramUrl
+            String instagramUrl,
+            String whatsappNumber,
+            String contactEmail,
+            String xUrl
     ) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -46,7 +48,13 @@ public class ProfileDtos {
             boolean contactVisible,
             String phone,
             String facebookUrl,
-            String instagramUrl
+            String instagramUrl,
+            String whatsappNumber,
+            String contactEmail,
+            String xUrl,
+            boolean shareWhatsapp,
+            boolean shareContactEmail,
+            boolean shareX
     ) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -86,14 +94,25 @@ public class ProfileDtos {
             String phone,
 
             @Size(max = 300)
-            @Pattern(regexp = "(?is)^(?!\\s*(?:javascript|data|vbscript):)[^\\r\\n]*$", message = "Invalid URL")
             String facebookUrl,
 
             @Size(max = 300)
-            @Pattern(regexp = "(?is)^(?!\\s*(?:javascript|data|vbscript):)[^\\r\\n]*$", message = "Invalid URL")
             String instagramUrl,
 
-            Boolean contactVisible
+            Boolean contactVisible,
+
+            @Size(max = 40, message = "Use at most 40 characters for the WhatsApp number.")
+            String whatsappNumber,
+
+            @Size(max = 254, message = "Use at most 254 characters for the contact email.")
+            String contactEmail,
+
+            @Size(max = 300, message = "Use at most 300 characters for the X profile URL.")
+            String xUrl,
+
+            Boolean shareWhatsapp,
+            Boolean shareContactEmail,
+            Boolean shareX
     ) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

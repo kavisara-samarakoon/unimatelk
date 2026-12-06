@@ -55,14 +55,17 @@
 
 /* On scrollable layouts, blend only where the photograph meets the page background. */
 @media (max-width: 60rem), (max-height: 48rem) {
-  .skybridge-artwork::after {
-    position: absolute;
-    inset: auto 0 0;
-    height: 2.5rem;
-    content: '';
-    background: linear-gradient(to top, var(--skybridge-paper),
-      color-mix(in srgb, var(--skybridge-paper) 20%, transparent) 45%, transparent);
-  }
+  .skybridge { --skybridge-seam: ''; }
+}
+.skybridge:has(.skybridge-work[data-section="contact"]) { --skybridge-seam: ''; }
+
+.skybridge-artwork::after {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2.5rem;
+  content: var(--skybridge-seam, none);
+  background: linear-gradient(to top, var(--skybridge-paper),
+    color-mix(in srgb, var(--skybridge-paper) 20%, transparent) 45%, transparent);
 }
 
 .skybridge-diffusion {
@@ -609,4 +612,79 @@
     --skybridge-panel-heading: var(--skybridge-ink);
   }
   :root[data-theme="light"] .skybridge-work .skybridge-eyebrow { color: var(--skybridge-accent); }
+}
+
+.skybridge-contact-fields .field-label-row {
+  align-items: center;
+  min-block-size: 2rem;
+}
+
+.skybridge-contact-fields .skybridge-contact-share {
+  align-items: center;
+  flex: none;
+  gap: .35rem;
+  min-block-size: 2rem;
+  padding: .2rem .55rem;
+  font-size: .875rem;
+}
+
+.skybridge-contact-share input[type='checkbox'] { margin: 0; }
+
+@media (max-width: 60rem), (pointer: coarse) {
+  .skybridge-contact-fields :is(.field-label-row, .skybridge-contact-share) { min-block-size: 44px; }
+}
+
+.skybridge-contact-fields :is(.field-label, .field-error, .field-hint) {
+  overflow-wrap: anywhere;
+}
+
+:root[data-theme] .skybridge-work .skybridge-contact-fields :is(.input, .checkbox-row) {
+  --skybridge-field: rgb(1 24 35 / 59%);
+}
+
+.skybridge-contact-fields :is(.field-label, .field-error) {
+  position: relative;
+  isolation: isolate;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.skybridge-contact-fields :is(.field-label, .field-error)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -.2em -.5em;
+  border-radius: .55em;
+  background: rgb(7 27 42 / 65%);
+  filter: blur(.26rem);
+  pointer-events: none;
+}
+
+@media (max-width: 34rem) {
+  .skybridge-contact-fields { grid-template-columns: minmax(0, 1fr); }
+  .skybridge-contact-fields > * { grid-column: 1 / -1; }
+}
+
+.skybridge-upload-announcement {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (width > 60rem) {
+  .skybridge-work[data-section="contact"] h2 { margin-block: .54rem .4rem; }
+  .skybridge-contact-fields {
+    margin-block: .85rem .8rem;
+    row-gap: .7rem;
+  }
+  .skybridge-contact-fields > .checkbox-row { padding-block: .45rem; }
+  .skybridge-contact-fields :is(.field-label-row, .skybridge-contact-share) { min-block-size: 28px; }
+  .skybridge-work[data-section="contact"] .skybridge-save { padding-block-start: .8rem; }
+}
+
+@media (width > 60rem) and (pointer: coarse) {
+  .skybridge-contact-fields :is(.field-label-row, .skybridge-contact-share) { min-block-size: 44px; }
 }

@@ -539,6 +539,156 @@ class B02MySqlIntegrationTest {
     }
 
     @Test
+    void extendedContactsRequireIndividualConsentAndAnAcceptedUnblockedMatch() throws Exception {
+        var owner = roommateStudent("contact-owner", "FEMALE", "ANY");
+        var peer = roommateStudent("contact-peer", "MALE", "ANY");
+        String ownerRoute = "/api/profiles/" + owner.id();
+        saveContacts(owner, """
+                {"contactVisible":true,"phone":"0700000100","whatsappNumber":"0094 (77) 123-4567",
+                 "contactEmail":"campus+peer@GMAIL.COM","xUrl":"https://twitter.com/Campus_fixture/?s=1"}
+                """).andExpect(status().isOk())
+                .andExpect(jsonPath("$.whatsappNumber").value("+94771234567"))
+                .andExpect(jsonPath("$.contactEmail").value("campus+peer@gmail.com"))
+                .andExpect(jsonPath("$.xUrl").value("https://x.com/Campus_fixture"))
+                .andExpect(jsonPath("$.shareWhatsapp").value(false))
+                .andExpect(jsonPath("$.shareContactEmail").value(false))
+                .andExpect(jsonPath("$.shareX").value(false));
+        mvc.perform(get(ownerRoute).session(owner.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.contactEmail").value("campus+peer@gmail.com"))
+                .andExpect(jsonPath("$.email").doesNotExist());
+        mvc.perform(get("/api/profile/me").session(owner.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.contactEmail").doesNotExist())
+                .andExpect(jsonPath("$.whatsappNumber").doesNotExist())
+                .andExpect(jsonPath("$.xUrl").doesNotExist());
+        var request = sendConnection(peer, owner, "SOCIAL");
+        saveContacts(owner, """
+                {"shareWhatsapp":true,"shareContactEmail":true,"shareX":true}
+                """).andExpect(status().isOk());
+        mvc.perform(get(ownerRoute).session(peer.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.whatsappNumber").doesNotExist())
+                .andExpect(jsonPath("$.contactEmail").doesNotExist())
+                .andExpect(jsonPath("$.xUrl").doesNotExist());
+        acceptConnection(owner, request, "SOCIAL");
+        mvc.perform(get(ownerRoute).session(peer.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.phone").value("0700000100"))
+                .andExpect(jsonPath("$.whatsappNumber").value("+94771234567"))
+                .andExpect(jsonPath("$.contactEmail").value("campus+peer@gmail.com"))
+                .andExpect(jsonPath("$.xUrl").value("https://x.com/Campus_fixture"))
+                .andExpect(jsonPath("$.email").doesNotExist())
+                .andExpect(jsonPath("$.shareContactEmail").doesNotExist());
+        saveContacts(owner, """
+                {"contactEmail":"new@provider.example","whatsappNumber":"","xUrl":"","shareX":true}
+                """).andExpect(status().isOk())
+                .andExpect(jsonPath("$.whatsappNumber").doesNotExist())
+                .andExpect(jsonPath("$.xUrl").doesNotExist())
+                .andExpect(jsonPath("$.shareWhatsapp").value(false))
+                .andExpect(jsonPath("$.shareContactEmail").value(false))
+                .andExpect(jsonPath("$.shareX").value(false));
+        mvc.perform(get(ownerRoute).session(peer.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.contactEmail").doesNotExist());
+        saveContacts(owner, """
+                {"contactVisible":false,"shareContactEmail":true}
+                """).andExpect(status().isOk());
+        mvc.perform(get(ownerRoute).session(peer.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.contactEmail").doesNotExist());
+        mvc.perform(post("/api/safety/block/{id}", peer.id()).session(owner.session()).with(csrf()))
+                .andExpect(status().isOk());
+        mvc.perform(get(ownerRoute).session(peer.session())).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.contactEmail").doesNotExist());
+    }
+
+    @Test
+    void socialLinksPreserveLegacyOwnerEditsAndRequireAuthorizedValidDestinations() throws Exception {
+        var owner = roommateStudent("social-owner", "FEMALE", "ANY");
+        var peer = roommateStudent("social-peer", "MALE", "ANY");
+        String publicRoute = "/api/profiles/" + owner.id();
+        String facebook = "HTTPS://WWW.FACEBOOK.COM/profile";
+        String instagram = "https://instagram.com/profile/";
+        mvc.perform(put("/api/profile/me").session(owner.session()).with(csrf()).contentType(APPLICATION_JSON)
+                        .content("""
+                                {"gender":"FEMALE","contactVisible":true,"facebookUrl":"  HTTPS://WWW.FACEBOOK.COM/profile  ",
+                                 "instagramUrl":"https://instagram.com/profile/"}
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.facebookUrl").value(facebook))
+                .andExpect(jsonPath("$.instagramUrl").value(instagram));
+
+        var request = sendConnection(peer, owner, "SOCIAL");
+        mvc.perform(get(publicRoute).session(peer.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.facebookUrl").doesNotExist())
+                .andExpect(jsonPath("$.instagramUrl").doesNotExist());
+        acceptConnection(owner, request, "SOCIAL");
+        mvc.perform(get(publicRoute).session(peer.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.facebookUrl").value(facebook))
+                .andExpect(jsonPath("$.instagramUrl").value(instagram));
+        saveContacts(owner, "{\"contactVisible\":false}").andExpect(status().isOk());
+        mvc.perform(get(publicRoute).session(peer.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.facebookUrl").doesNotExist())
+                .andExpect(jsonPath("$.instagramUrl").doesNotExist());
+
+        String legacy = "https://example.invalid/legacy-profile";
+        jdbc.update("UPDATE profiles SET facebook_url = ?, instagram_url = ? WHERE user_id = ?", legacy, legacy, owner.id());
+        mvc.perform(get("/api/my/profile").session(owner.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.facebookUrl").value(legacy))
+                .andExpect(jsonPath("$.instagramUrl").value(legacy));
+        saveContacts(owner, "{\"bio\":\"An unrelated edit\",\"contactVisible\":true}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.bio").value("An unrelated edit"))
+                .andExpect(jsonPath("$.facebookUrl").value(legacy))
+                .andExpect(jsonPath("$.instagramUrl").value(legacy));
+        mvc.perform(get(publicRoute).session(peer.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.facebookUrl").doesNotExist())
+                .andExpect(jsonPath("$.instagramUrl").doesNotExist());
+
+        saveContacts(owner, """
+                {"facebookUrl":"https://facebook.com/updated","instagramUrl":"https://WWW.INSTAGRAM.COM/updated"}
+                """).andExpect(status().isOk())
+                .andExpect(jsonPath("$.facebookUrl").value("https://facebook.com/updated"))
+                .andExpect(jsonPath("$.instagramUrl").value("https://WWW.INSTAGRAM.COM/updated"));
+        saveContacts(owner, """
+                {"facebookUrl":"", "instagramUrl":" "}
+                """).andExpect(status().isOk())
+                .andExpect(jsonPath("$.facebookUrl").value(""))
+                .andExpect(jsonPath("$.instagramUrl").value(""));
+        mvc.perform(get(publicRoute).session(peer.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.facebookUrl").doesNotExist())
+                .andExpect(jsonPath("$.instagramUrl").doesNotExist());
+        mvc.perform(post("/api/safety/block/{id}", peer.id()).session(owner.session()).with(csrf()))
+                .andExpect(status().isOk());
+        mvc.perform(get(publicRoute).session(peer.session())).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void extendedContactValidationRejectsInvalidValuesWithoutChangingPriorSettings() throws Exception {
+        var owner = roommateStudent("contact-validation", "FEMALE", "ANY");
+        saveContacts(owner, """
+                {"whatsappNumber":"+44 7911 123456","contactEmail":"student@provider.example",
+                 "xUrl":"https://x.com/student","shareContactEmail":true}
+                """).andExpect(status().isOk());
+        saveContacts(owner, """
+                {"whatsappNumber":"0771234567","contactEmail":"student@example.com?subject=oops",
+                 "xUrl":"https://x.com.example.test/student","shareContactEmail":false}
+                """).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.whatsappNumber").exists())
+                .andExpect(jsonPath("$.errors.contactEmail").exists())
+                .andExpect(jsonPath("$.errors.xUrl").exists());
+        for (String url : List.of("javascript:alert(1)", "https://user@x.com/student", "https://x.com/intent",
+                "https://twitter.com/student/status/1", "https://x.com:443/student")) {
+            saveContacts(owner, "{\"xUrl\":\"" + url + "\"}").andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors.xUrl").exists());
+        }
+        mvc.perform(get("/api/my/profile").session(owner.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.whatsappNumber").value("+447911123456"))
+                .andExpect(jsonPath("$.contactEmail").value("student@provider.example"))
+                .andExpect(jsonPath("$.xUrl").value("https://x.com/student"))
+                .andExpect(jsonPath("$.shareContactEmail").value(true));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions saveContacts(RoommateStudent owner, String input) throws Exception {
+        return mvc.perform(put("/api/my/profile").session(owner.session()).with(csrf())
+                .contentType(APPLICATION_JSON).content(input));
+    }
+
+    @Test
     void requestsValidatePurposeAndKeepSocialAndRoommateAuthorizationDistinct() throws Exception {
         var male = roommateStudent("typed-male", "MALE", "ANY");
         var malePeer = roommateStudent("typed-male-peer", "male", "FEMALE");

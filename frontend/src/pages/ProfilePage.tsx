@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FocusEvent, type FormEvent } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FocusEvent, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { AppShell } from '../components/AppShell'
 import { FlowIcon } from '../components/FlowIcon'
 import { Button, Field, SkeletonCard, StatusBanner } from '../components/ui'
-import { api, ApiError, isSafeProfileUrl } from '../lib/api'
+import { api, ApiError } from '../lib/api'
+import { normalizeContactEmail, normalizeWhatsapp, normalizeXProfile, socialProfileLink } from '../lib/contactLinks'
 import { safeAvatarUrl } from '../lib/media'
 import { profileDirty, useProfileDraft, type ProfileField } from '../lib/profileDraft'
 import { useSession } from '../lib/session'
@@ -25,17 +26,31 @@ const controls: Record<ProfileField, [Section, string]> = {
   degree: ['academic', 'prof-degree'], yearOfStudy: ['academic', 'prof-year'],
   contactVisible: ['contact', 'prof-contact-visible'], phone: ['contact', 'prof-phone'],
   facebookUrl: ['contact', 'prof-facebook'], instagramUrl: ['contact', 'prof-instagram'],
+  whatsappNumber: ['contact', 'prof-whatsapp'], shareWhatsapp: ['contact', 'prof-share-whatsapp'],
+  contactEmail: ['contact', 'prof-contact-email'], shareContactEmail: ['contact', 'prof-share-email'],
+  xUrl: ['contact', 'prof-x'], shareX: ['contact', 'prof-share-x'],
 }
 
-function revealUploadRow(input: HTMLInputElement) {
+const additionalContacts = [
+  { field: 'whatsappNumber', consent: 'shareWhatsapp', label: 'WhatsApp number', shareLabel: 'Share WhatsApp number',
+    placeholder: '+94 77 123 4567', inputMode: 'tel', max: 40, normalize: normalizeWhatsapp,
+    error: 'Enter a WhatsApp number with a country code.' },
+  { field: 'contactEmail', consent: 'shareContactEmail', label: 'Contact email', shareLabel: 'Share contact email',
+    placeholder: 'name@example.com', inputMode: 'email', max: 254, normalize: normalizeContactEmail,
+    error: 'Enter a valid email address.' },
+  { field: 'xUrl', consent: 'shareX', label: 'X profile URL', shareLabel: 'Share X profile',
+    placeholder: 'https://x.com/username', inputMode: 'url', max: 300, normalize: normalizeXProfile,
+    error: 'Enter an HTTPS profile URL from x.com or twitter.com.' },
+] as const
+
+function revealEditorRow(input: HTMLInputElement, row: Element | null) {
   if (!matchMedia('(max-width: 60rem)').matches) return
-  const row = input.closest('.skybridge-upload')
   const shell = row?.closest('.flow-shell')
   const dock = shell?.querySelector('.flow-nav')
   const header = shell?.querySelector('.flow-header')
   if (!row || !dock || !header) return
 
-  // Let native focus scrolling finish before measuring the visible row around the file input.
+  // Measure the visible control after native focus scrolling has settled.
   requestAnimationFrame(() => {
     if (document.activeElement !== input) return
     const clearance = 8
@@ -49,7 +64,7 @@ function revealUploadRow(input: HTMLInputElement) {
 
 function focusEditorControl(control: HTMLElement | null | undefined) {
   if (control instanceof HTMLInputElement && control.type === 'file' && document.activeElement === control) {
-    revealUploadRow(control)
+    revealEditorRow(control, control.closest('.skybridge-upload'))
   } else {
     control?.focus()
   }
@@ -58,10 +73,15 @@ function focusEditorControl(control: HTMLElement | null | undefined) {
 function clearMobileDock(event: FocusEvent<HTMLElement>) {
   const { target } = event
   if (target instanceof HTMLInputElement && target.type === 'file') {
-    revealUploadRow(target)
+    revealEditorRow(target, target.closest('.skybridge-upload'))
     return
   }
   if (!matchMedia('(max-width: 60rem)').matches) return
+  if (target instanceof HTMLInputElement && target.closest('.skybridge-contact-fields')) {
+    const row = target.type === 'checkbox' ? target.closest('.checkbox-row') : target
+    revealEditorRow(target, row)
+    return
+  }
   const dock = event.currentTarget.closest('.flow-shell')?.querySelector('.flow-nav')
   if (dock && event.target.getBoundingClientRect().bottom > dock.getBoundingClientRect().top) {
     event.target.scrollIntoView({ block: 'center', inline: 'nearest' })
@@ -259,9 +279,10 @@ export function ProfilePage() {
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
-    if (store.get().pending || !store.get().profile) return
-    const { name, campus, faculty, degree, yearOfStudy, gender, moveInMonth,
-      bio, contactVisible, phone, facebookUrl, instagramUrl } = store.get().draft
+    const { pending, profile: saved, draft: currentDraft } = store.get()
+    if (pending || !saved) return
+    const { name, campus, faculty, degree, yearOfStudy, gender, moveInMonth, bio, contactVisible, phone,
+      facebookUrl, instagramUrl, whatsappNumber, contactEmail, xUrl, shareWhatsapp, shareContactEmail, shareX } = currentDraft
     const nextErrors: Record<string, string> = {}
     if (!name.trim()) nextErrors.name = 'Name cannot be blank.'
     else if (name.trim().length > 200) nextErrors.name = 'Name must be 200 characters or fewer.'
@@ -275,11 +296,17 @@ export function ProfilePage() {
     }
     if (bio.length > 800) nextErrors.bio = 'Bio must be 800 characters or fewer.'
     if (phone.length > 50) nextErrors.phone = 'Phone must be 50 characters or fewer.'
-    if (!isSafeProfileUrl(facebookUrl) || facebookUrl.trim().length > 300) {
-      nextErrors.facebookUrl = 'Enter a valid link up to 300 characters without script schemes.'
+    const facebookChanged = facebookUrl !== (saved.facebookUrl ?? '')
+    const instagramChanged = instagramUrl !== (saved.instagramUrl ?? '')
+    if (facebookChanged && facebookUrl.trim() && !socialProfileLink('facebook', facebookUrl)) {
+      nextErrors.facebookUrl = 'Enter a valid link from facebook.com using HTTPS.'
     }
-    if (!isSafeProfileUrl(instagramUrl) || instagramUrl.trim().length > 300) {
-      nextErrors.instagramUrl = 'Enter a valid link up to 300 characters without script schemes.'
+    if (instagramChanged && instagramUrl.trim() && !socialProfileLink('instagram', instagramUrl)) {
+      nextErrors.instagramUrl = 'Enter a valid link from instagram.com using HTTPS.'
+    }
+    for (const { field, normalize, max, error } of additionalContacts) {
+      const value = currentDraft[field]
+      if (value.trim() && (value.length > max || !normalize(value))) nextErrors[field] = error
     }
 
     if (Object.keys(nextErrors).length) {
@@ -301,8 +328,9 @@ export function ProfilePage() {
         bio: bio.trim(),
         contactVisible,
         phone: phone.trim(),
-        facebookUrl: facebookUrl.trim(),
-        instagramUrl: instagramUrl.trim(),
+        facebookUrl: facebookChanged ? facebookUrl : undefined,
+        instagramUrl: instagramChanged ? instagramUrl : undefined,
+        whatsappNumber, contactEmail, xUrl, shareWhatsapp, shareContactEmail, shareX,
       })
       if (!updated || updated.userId !== userId) {
         store.failed(snapshot, 'uncertain', 'The save could not be confirmed. Your edits are still here.')
@@ -485,7 +513,7 @@ export function ProfilePage() {
               ))}
               <p id="skybridge-upload-guidance">PNG, JPEG, or WebP up to 5 MB. Photos save when uploaded.</p>
             </section>
-            <div className="field-grid skybridge-fields" hidden={section !== 'contact'}>
+            <div className="field-grid skybridge-fields skybridge-contact-fields" hidden={section !== 'contact'}>
             <label className="checkbox-row field--span2" htmlFor="prof-contact-visible">
               <input
                 id="prof-contact-visible"
@@ -497,7 +525,7 @@ export function ProfilePage() {
               <div>
                 <div className="field-label">Share contact details with accepted matches</div>
                 <p id="prof-contact-visible-hint" className="field-hint">
-                  Phone and social links remain hidden from discovery and unaccepted visitors even when enabled.
+                  WhatsApp, contact email and X also need their own Share choice.
                 </p>
               </div>
             </label>
@@ -508,6 +536,7 @@ export function ProfilePage() {
                   id="prof-phone"
                   {...feedback('phone')}
                   className="input"
+                  inputMode="tel"
                   maxLength={50}
                   value={draft.phone}
                   onChange={(event) => store.edit('phone', event.target.value)}
@@ -535,13 +564,31 @@ export function ProfilePage() {
                   onChange={(event) => store.edit('instagramUrl', event.target.value)}
                 />
               </Field>
+              {additionalContacts.map(({ field, consent, label, shareLabel, inputMode, placeholder, max }) => {
+                const [, id] = controls[field]
+                const [, consentId] = controls[consent]
+                return <Field key={field} label={label} htmlFor={id} error={fieldErrors[field]} rightLabel={
+                  <label className="checkbox-row skybridge-contact-share" htmlFor={consentId}>
+                    <input id={consentId} type="checkbox" aria-label={shareLabel}
+                      checked={draft[consent]} disabled={!draft[field].trim()}
+                      onChange={event => store.edit(consent, event.target.checked)} />
+                    <span>Share</span>
+                  </label>
+                }>
+                  <input id={id} {...feedback(field)} className="input" inputMode={inputMode}
+                    autoCapitalize="none" maxLength={max} placeholder={placeholder}
+                    value={draft[field]} onChange={event => store.edit(field, event.target.value)} />
+                </Field>
+              })}
             </div>
-            {(['profile', 'cover'] as const).map(kind => upload[kind] && (
-              <p key={kind} className="skybridge-photo-status" role={upload[kind] === 'failed' ? 'alert' : 'status'}>
-                {upload[kind] === 'failed' ? uploadError[kind]
-                  : upload[kind] === 'busy' ? `Uploading ${kind} photograph…`
-                  : kind === 'profile' ? 'Profile photo updated.' : 'Cover photo updated.'}
-              </p>
+            {(['profile', 'cover'] as const).map(kind => (
+              <Fragment key={kind}>
+                <p className="skybridge-upload-announcement" role="status">
+                  {upload[kind] === 'saved' && (kind === 'profile' ? 'Profile photo updated.' : 'Cover photo updated.')}
+                </p>
+                {upload[kind] === 'failed' && <p className="skybridge-photo-status" role="alert">{uploadError[kind]}</p>}
+                {upload[kind] === 'busy' && <p className="skybridge-photo-status" role="status">Uploading {kind} photograph…</p>}
+              </Fragment>
             ))}
             <div className="skybridge-save">
               <p role="status">{pending ? 'Saving profile…'

@@ -16,11 +16,20 @@ export function profileFields(profile?: MyProfile) {
     phone: profile?.phone ?? '',
     facebookUrl: profile?.facebookUrl ?? '',
     instagramUrl: profile?.instagramUrl ?? '',
+    whatsappNumber: profile?.whatsappNumber ?? '',
+    contactEmail: profile?.contactEmail ?? '',
+    xUrl: profile?.xUrl ?? '',
+    shareWhatsapp: Boolean(profile?.shareWhatsapp),
+    shareContactEmail: Boolean(profile?.shareContactEmail),
+    shareX: Boolean(profile?.shareX),
   }
 }
 
 type Fields = ReturnType<typeof profileFields>
 export type ProfileField = keyof Fields
+const consentForValue: Partial<Record<ProfileField, 'shareWhatsapp' | 'shareContactEmail' | 'shareX'>> = {
+  whatsappNumber: 'shareWhatsapp', contactEmail: 'shareContactEmail', xUrl: 'shareX',
+}
 const keys = Object.keys(profileFields()) as ProfileField[]
 type Snapshot = { fields: Fields; revisions: Partial<Record<ProfileField, number>> }
 type State = {
@@ -91,8 +100,15 @@ function createDraftStore() {
       if (state.draft[key] === value) return
       const errors = { ...state.errors }
       delete errors[key]
-      patch({ draft: { ...state.draft, [key]: value },
-        revisions: { ...state.revisions, [key]: (state.revisions[key] ?? 0) + 1 }, errors })
+      const draft = { ...state.draft, [key]: value }
+      const revisions = { ...state.revisions, [key]: (state.revisions[key] ?? 0) + 1 }
+      const consent = consentForValue[key]
+      // A different destination requires a fresh choice. Keep its revision independent of an in-flight save.
+      if (consent) {
+        draft[consent] = false
+        revisions[consent] = (revisions[consent] ?? 0) + 1
+      }
+      patch({ draft, revisions, errors })
     },
     invalid(errors: State['errors']) {
       patch({ errors, error: 'Fix the highlighted profile fields before saving.', outcome: 'failed' })

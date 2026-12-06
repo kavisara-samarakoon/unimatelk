@@ -14,7 +14,19 @@ export type CurrentUser = {
 type Login = { email: string; password: string }
 type Signup = Login & { name: string }
 
-export type MyProfile = {
+type ExtendedContactValues = {
+  whatsappNumber?: string | null
+  contactEmail?: string | null
+  xUrl?: string | null
+}
+
+type ContactConsent = {
+  shareWhatsapp?: boolean
+  shareContactEmail?: boolean
+  shareX?: boolean
+}
+
+export type MyProfile = ExtendedContactValues & ContactConsent & {
   userId: number
   name: string
   campus?: string | null
@@ -32,7 +44,7 @@ export type MyProfile = {
   instagramUrl?: string | null
 }
 
-export type UpsertProfileInput = {
+export type UpsertProfileInput = ExtendedContactValues & ContactConsent & {
   name?: string
   campus?: string
   faculty?: string
@@ -47,7 +59,7 @@ export type UpsertProfileInput = {
   instagramUrl?: string
 }
 
-export type PublicProfile = {
+export type PublicProfile = ExtendedContactValues & {
   userId: number
   name: string
   campus?: string | null

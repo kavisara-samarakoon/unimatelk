@@ -95,7 +95,11 @@ This document defines the verified backend contract for the React + TypeScript f
   - `gender`, `genderPreference`, `moveInMonth`: max `20` chars
   - `bio`: max `800` chars
   - `phone`: max `50` chars
-  - `facebookUrl`, `instagramUrl`: max `300` chars, single-line, must not use `javascript:`, `data:`, or `vbscript:` schemes
+  - `facebookUrl`, `instagramUrl`: optional HTTPS URLs, max `300` chars. Exact hosts are `facebook.com` and `www.facebook.com` for Facebook, and `instagram.com` and `www.instagram.com` for Instagram. Credentials, ports and control characters are rejected. The partial update preserves omitted fields and accepts an empty string to clear a link. Public Profile omits invalid stored links.
+  - `whatsappNumber`: optional international number with `+` or `00` and a country code. Formatting separators are removed, and the returned value uses `+` and 8–15 digits. An ordinary phone number is never reused implicitly.
+  - `contactEmail`: optional separate address, max `254` chars. The server keeps the local part, lowercases the domain, and does not claim ownership verification or source it from the account email.
+  - `xUrl`: optional HTTPS profile URL from `x.com` or `twitter.com`, with a single username path. The server returns the canonical `https://x.com/<username>` URL. Unsupported paths, user information, port overrides, and other hosts are rejected.
+  - `shareWhatsapp`, `shareContactEmail`, `shareX`: per-field choices, all initially false. Omitted properties leave saved values unchanged. An empty string clears the value and its choice. A changed value without an explicit sharing choice is private.
   - `contactVisible`: `Boolean | null`
 - **Response (`200 OK`)**: Updated `MyProfile` DTO.
 
@@ -117,6 +121,7 @@ This document defines the verified backend contract for the React + TypeScript f
 - **Privacy & Visibility Rules**:
   - Returns `400 Bad Request` (`{ "message": "Profile not found" }`) if profile does not exist, or (for non-self, non-approved-admin viewers) if the target user is not `ACTIVE` or is mutually blocked.
   - `contactVisible` (`true`/`false`) and private contact fields (`phone`, `facebookUrl`, `instagramUrl`) are returned **only** when viewing your own profile, being an approved administrator, or having an `ACCEPTED` connection with a user who has enabled `contactVisible = true` (opt-out is strictly enforced server-side).
+- The owner can read their configured `whatsappNumber`, `contactEmail`, and `xUrl`. Another viewer receives each field only with an accepted connection, the owner's existing `contactVisible` setting, the relevant new sharing choice, and ordinary active-target and block checks. The legacy administrator override does not grant these new values by itself. The public response omits consent flags and account email.
 - **Response (`200 OK`)**: `PublicProfile` DTO (`userId`, `name`, `campus`, `degree`, `yearOfStudy`, `gender`, `genderPreference`, `moveInMonth`, `bio`, `profilePhotoPath`, `coverPhotoPath`, `contactVisible`, plus gated contact fields).
 
 #### `GET /api/users/{id}` (Lightweight summary)

@@ -13,8 +13,10 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 @RestController
 @RequestMapping("/api/my/profile")
@@ -86,7 +88,8 @@ public class MyProfileController {
         try {
             List<?> rows = em.createNativeQuery("""
                     SELECT campus, faculty, degree, year_of_study, gender, gender_preference, move_in_month,
-                           bio, profile_photo_path, cover_photo_path, contact_visible, phone, facebook_url, instagram_url
+                           bio, profile_photo_path, cover_photo_path, contact_visible, phone, facebook_url, instagram_url,
+                           whatsapp_number, contact_email, x_url, share_whatsapp, share_contact_email, share_x
                     FROM profiles
                     WHERE user_id = ?
                     LIMIT 1
@@ -200,6 +203,7 @@ public class MyProfileController {
         String phone = s(p[11]);
         String facebookUrl = s(p[12]);
         String instagramUrl = s(p[13]);
+        boolean hasNewContacts = p.length > 14;
 
         if (profilePhotoPath == null) profilePhotoPath = userPicture;
 
@@ -213,8 +217,62 @@ public class MyProfileController {
                 contactVisible,
                 phone,
                 facebookUrl,
-                instagramUrl
+                instagramUrl,
+                hasNewContacts ? s(p[14]) : null,
+                hasNewContacts ? s(p[15]) : null,
+                hasNewContacts ? s(p[16]) : null,
+                hasNewContacts && b(p[17]),
+                hasNewContacts && b(p[18]),
+                hasNewContacts && b(p[19])
         );
+    }
+
+    private static String normalizeContact(Map<String, String> errors, String field, String value,
+                                           UnaryOperator<String> normalize, String message) {
+        if (value == null) return null;
+        if (value.isBlank() && !ProfileContactValues.hasControls(value)) return null;
+        String normalized = normalize.apply(value);
+        if (normalized == null) errors.put(field, message);
+        return normalized;
+    }
+
+    private void updateNewContacts(Long userId, ProfileDtos.UpsertProfileRequest req) {
+        if (req.whatsappNumber() == null && req.contactEmail() == null && req.xUrl() == null
+                && req.shareWhatsapp() == null && req.shareContactEmail() == null && req.shareX() == null) return;
+
+        Map<String, String> errors = new LinkedHashMap<>();
+        String whatsapp = normalizeContact(errors, "whatsappNumber", req.whatsappNumber(), ProfileContactValues::whatsapp,
+                "Enter a WhatsApp number with a country code, such as +94 77 123 4567.");
+        String email = normalizeContact(errors, "contactEmail", req.contactEmail(), ProfileContactValues::email,
+                "Enter a valid email address, such as name@example.com.");
+        String xUrl = normalizeContact(errors, "xUrl", req.xUrl(), ProfileContactValues::xUrl,
+                "Enter an HTTPS profile URL from x.com or twitter.com.");
+        if (!errors.isEmpty()) throw new ProfileContactValues.InvalidContacts(errors);
+
+        // The existing ensureProfileRow write holds this row's lock for the entire save.
+        Object[] previous = (Object[]) em.createNativeQuery("""
+                SELECT whatsapp_number, contact_email, x_url, share_whatsapp, share_contact_email, share_x
+                FROM profiles WHERE user_id = ? FOR UPDATE
+                """).setParameter(1, userId).getSingleResult();
+        var nextWhatsapp = new ProfileContactValues.Value(s(previous[0]), b(previous[3]))
+                .update(req.whatsappNumber(), whatsapp, req.shareWhatsapp());
+        var nextEmail = new ProfileContactValues.Value(s(previous[1]), b(previous[4]))
+                .update(req.contactEmail(), email, req.shareContactEmail());
+        var nextX = new ProfileContactValues.Value(s(previous[2]), b(previous[5]))
+                .update(req.xUrl(), xUrl, req.shareX());
+        em.createNativeQuery("""
+                UPDATE profiles SET whatsapp_number = ?, contact_email = ?, x_url = ?,
+                    share_whatsapp = ?, share_contact_email = ?, share_x = ?
+                WHERE user_id = ?
+                """)
+                .setParameter(1, nextWhatsapp.value())
+                .setParameter(2, nextEmail.value())
+                .setParameter(3, nextX.value())
+                .setParameter(4, nextWhatsapp.shared())
+                .setParameter(5, nextEmail.shared())
+                .setParameter(6, nextX.shared())
+                .setParameter(7, userId)
+                .executeUpdate();
     }
 
     @PutMapping
@@ -222,6 +280,7 @@ public class MyProfileController {
     public ProfileDtos.MyProfile updateMyProfile(Authentication auth,
                                                  @Valid @RequestBody ProfileDtos.UpsertProfileRequest req) {
         AppUser me = currentUserService.requireUser(auth);
+        ProfileContactValues.validateSocialLinks(req);
         Long userId = me.getId();
 
         // Keep lock acquisition order consistent (users -> profiles) when updating name.
@@ -233,6 +292,8 @@ public class MyProfileController {
         }
 
         ensureProfileRow(userId);
+
+        updateNewContacts(userId, req);
 
         if (req.campus() != null) {
             em.createNativeQuery("UPDATE profiles SET campus = ? WHERE user_id = ?")

@@ -32,7 +32,9 @@ public class ProfileController {
 
     @PutMapping("/api/profile/me")
     public Profile updateMe(Authentication auth, @Valid @RequestBody ProfileDtos.UpsertProfileRequest incoming) {
-        Profile p = profileService.getOrCreate(current.requireUser(auth));
+        AppUser user = current.requireUser(auth);
+        ProfileContactValues.validateSocialLinks(incoming);
+        Profile p = profileService.getOrCreate(user);
 
         p.setCampus(incoming.campus() == null ? "" : incoming.campus().trim());
         p.setDegree(incoming.degree() == null ? "" : incoming.degree().trim());

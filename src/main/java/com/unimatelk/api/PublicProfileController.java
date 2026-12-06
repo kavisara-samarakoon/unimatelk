@@ -51,7 +51,11 @@ public class PublicProfileController {
 
         boolean matched = !isMe && matchRequestService.isMatched(me, p.getUser());
 
-        boolean showContact = isMe || isAdmin || (matched && p.isContactVisible());
+        boolean sharedWithMatch = matched && p.isContactVisible();
+        boolean showContact = isMe || isAdmin || sharedWithMatch;
+        // The legacy moderation bypass does not grant access to newly introduced contact values.
+        boolean showNewContacts = sharedWithMatch && (!isAdmin
+                || ("ACTIVE".equals(p.getUser().getStatus()) && !matchRequestService.isBlocked(me, p.getUser())));
 
         return new ProfileDtos.PublicProfile(
                 p.getUser().getId(),
@@ -67,8 +71,11 @@ public class PublicProfileController {
                 p.getCoverPhotoPath(),
                 showContact,
                 showContact ? p.getPhone() : null,
-                showContact ? p.getFacebookUrl() : null,
-                showContact ? p.getInstagramUrl() : null
+                showContact ? ProfileContactValues.facebookUrl(p.getFacebookUrl()) : null,
+                showContact ? ProfileContactValues.instagramUrl(p.getInstagramUrl()) : null,
+                isMe || (showNewContacts && p.isShareWhatsapp()) ? p.getWhatsappNumber() : null,
+                isMe || (showNewContacts && p.isShareContactEmail()) ? p.getContactEmail() : null,
+                isMe || (showNewContacts && p.isShareX()) ? p.getXUrl() : null
         );
     }
 }
