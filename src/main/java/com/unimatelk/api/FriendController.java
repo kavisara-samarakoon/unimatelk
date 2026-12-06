@@ -30,12 +30,12 @@ public class FriendController {
             AppUser other = request.getFromUser().getId().equals(me.getId())
                     ? request.getToUser() : request.getFromUser();
             if (!other.getId().equals(me.getId()) && "ACTIVE".equals(other.getStatus())) {
-                friends.putIfAbsent(other.getId(), new FriendCard(other.getId(), other.getName(), other.getEmail(),
+                friends.putIfAbsent(other.getId(), new FriendCard(other.getId(), other.getName(),
                         other.getPictureUrl(), other.getRole(), other.getStatus()));
             }
         }
         return List.copyOf(friends.values());
     }
 
-    public record FriendCard(Long id, String name, String email, String picture, String role, String status) {}
+    public record FriendCard(Long id, String name, String picture, String role, String status) {}
 }

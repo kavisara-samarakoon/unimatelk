@@ -305,7 +305,6 @@ export function ConnectionsPage() {
                   const roomId = current.rooms.find(room => room.otherUserId === friend.id)?.roomId
                   return <article key={friend.id} className="circle-card">
                     <Person id={friend.id} name={friend.name} picture={friend.picture}>
-                      {friend.email && <p>{friend.email}</p>}
                       <Purpose />
                     </Person>
                     <Link className="circle-chat circle-button" to={roomId ? `/messages/${roomId}` : '/messages'} aria-label={`Open chat with ${friend.name}`}>

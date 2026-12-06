@@ -9,6 +9,9 @@ import com.unimatelk.support.TestAccountSessions;
 import com.unimatelk.domain.Message;
 import com.unimatelk.domain.Profile;
 import com.unimatelk.repo.AppUserRepository;
+import com.unimatelk.repo.BlockRepository;
+import com.unimatelk.service.AdminAuthorization;
+import com.unimatelk.service.ProfileVisibility;
 import com.unimatelk.repo.ChatMemberRepository;
 import com.unimatelk.repo.MessageRepository;
 import com.unimatelk.repo.ProfileRepository;
@@ -25,6 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -56,7 +60,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = UploadedMediaController.class)
 @Import({SecurityConfig.class, StaticResourceConfig.class, WebConfig.class,
-        UploadedMediaService.class, PrivateImageStorage.class, CurrentUserService.class})
+        UploadedMediaService.class, PrivateImageStorage.class, CurrentUserService.class,
+        ProfileVisibility.class, AdminAuthorization.class})
+@TestPropertySource(properties = "app.approved-admin-account-ids=11")
 class UploadedMediaSecurityTest {
     private static final String NAME = "u11-1772437528169.jpg";
     private static final String CHAT_URL = "/uploads/chat/1/" + NAME;
@@ -68,6 +74,7 @@ class UploadedMediaSecurityTest {
     @MockitoBean ChatMemberRepository members;
     @MockitoBean MessageRepository messages;
     @MockitoBean ProfileRepository profiles;
+    @MockitoBean BlockRepository blocks;
     @TempDir Path storage;
 
     private AppUser viewer;
@@ -353,10 +360,43 @@ class UploadedMediaSecurityTest {
     void profileMediaIsVisibleToAnotherActiveUser() throws Exception {
         String url = "/uploads/profiles/12/cover-1772437528169.jpg";
         write(url, png);
+        AppUser owner = new AppUser();
+        owner.setId(12L);
+        owner.setStatus("ACTIVE");
+        when(users.findById(12L)).thenReturn(Optional.of(owner));
         Profile profile = new Profile();
         profile.setCoverPhotoPath(url);
         when(profiles.findByUserId(12L)).thenReturn(Optional.of(profile));
         mvc.perform(get(url).with(viewer())).andExpect(status().isOk());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/uploads/profiles/12/profile-123.png", "/uploads/profiles/12/cover-123.png",
+            "/uploads/profile-12-123.png", "/uploads/profile_12_a2ce6ead-3be6-42bb-a102-1f8340b05885.png"})
+    void profileMediaUsesPeerVisibilityButKeepsTheApprovedAdminException(String url) throws Exception {
+        write(url, png);
+        AppUser owner = new AppUser();
+        owner.setId(12L);
+        owner.setStatus("ACTIVE");
+        owner.setPictureUrl(url);
+        when(users.findById(12L)).thenReturn(Optional.of(owner));
+        when(blocks.existsEitherDirection(viewer, owner)).thenReturn(true);
+
+        for (var request : List.of(get(url), head(url))) {
+            mvc.perform(request.with(viewer()).header(HttpHeaders.IF_NONE_MATCH, "*")
+                            .header(HttpHeaders.IF_MODIFIED_SINCE, "Wed, 01 Jan 2031 00:00:00 GMT"))
+                    .andExpect(status().isNotFound()).andExpect(content().string(""))
+                    .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+        }
+        when(blocks.existsEitherDirection(viewer, owner)).thenReturn(false);
+        mvc.perform(get(url).with(viewer())).andExpect(status().isOk()).andExpect(content().bytes(png));
+
+        owner.setStatus("BANNED");
+        mvc.perform(get(url).with(viewer())).andExpect(status().isNotFound());
+        viewer.setRole("ADMIN");
+        mvc.perform(get(url).with(viewer())).andExpect(status().isOk());
+        owner.setPictureUrl(null);
+        mvc.perform(get(url).with(viewer())).andExpect(status().isNotFound());
     }
 
     @Test

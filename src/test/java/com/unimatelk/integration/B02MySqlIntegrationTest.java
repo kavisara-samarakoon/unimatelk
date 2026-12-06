@@ -499,7 +499,9 @@ class B02MySqlIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACCEPTED"))
                 .andExpect(jsonPath("$.purpose").value("SOCIAL"));
         mvc.perform(get("/api/friends").session(male.session())).andExpect(status().isOk())
-                .andExpect(jsonPath("$[*].id", hasItem(malePeer.id().intValue())));
+                .andExpect(jsonPath("$[*].id", hasItem(malePeer.id().intValue())))
+                .andExpect(jsonPath("$..email").isEmpty())
+                .andExpect(jsonPath("$..contactEmail").isEmpty());
         mvc.perform(get("/api/chat/rooms").session(male.session())).andExpect(status().isOk())
                 .andExpect(jsonPath("$[*].otherUserId", hasItem(malePeer.id().intValue())));
         assertEquals("ACCEPTED", matchRequests.findById(requestId).orElseThrow().getStatus());
@@ -569,6 +571,10 @@ class B02MySqlIntegrationTest {
                 .andExpect(jsonPath("$.contactEmail").doesNotExist())
                 .andExpect(jsonPath("$.xUrl").doesNotExist());
         acceptConnection(owner, request, "SOCIAL");
+        mvc.perform(get("/api/friends").session(peer.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(owner.id()))
+                .andExpect(jsonPath("$..email").isEmpty())
+                .andExpect(jsonPath("$..contactEmail").isEmpty());
         mvc.perform(get(ownerRoute).session(peer.session())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.phone").value("0700000100"))
                 .andExpect(jsonPath("$.whatsappNumber").value("+94771234567"))
@@ -589,6 +595,10 @@ class B02MySqlIntegrationTest {
         saveContacts(owner, """
                 {"contactVisible":false,"shareContactEmail":true}
                 """).andExpect(status().isOk());
+        mvc.perform(get("/api/friends").session(peer.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(owner.id()))
+                .andExpect(jsonPath("$..email").isEmpty())
+                .andExpect(jsonPath("$..contactEmail").isEmpty());
         mvc.perform(get(ownerRoute).session(peer.session())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.contactEmail").doesNotExist());
         mvc.perform(post("/api/safety/block/{id}", peer.id()).session(owner.session()).with(csrf()))

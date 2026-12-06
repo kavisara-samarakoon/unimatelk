@@ -5,6 +5,7 @@ import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.Preference;
 import com.unimatelk.domain.Profile;
 import com.unimatelk.repo.AppUserRepository;
+import com.unimatelk.repo.BlockRepository;
 import com.unimatelk.repo.PreferenceRepository;
 import com.unimatelk.repo.ProfileRepository;
 import com.unimatelk.service.*;
@@ -55,7 +56,7 @@ class PreferenceAndProfileValidationTest {
     @EnableWebMvc
     @EnableWebSecurity
     @Import({SecurityConfig.class, GlobalExceptionHandler.class, CurrentUserService.class,
-            AdminAuthorization.class, PreferenceService.class, ProfileService.class,
+            AdminAuthorization.class, PreferenceService.class, ProfileService.class, ProfileVisibility.class,
             PreferenceController.class, ProfileController.class, PublicProfileController.class})
     static class Fixture {
         @Bean
@@ -64,8 +65,8 @@ class PreferenceAndProfileValidationTest {
         }
 
         @Bean
-        MyProfileController myProfileController(CurrentUserService current, StorageService storage) {
-            return new MyProfileController(current, storage);
+        MyProfileController myProfileController(CurrentUserService current, ProfilePhotoService photos) {
+            return new MyProfileController(current, photos);
         }
 
         @Bean
@@ -79,7 +80,8 @@ class PreferenceAndProfileValidationTest {
     @MockitoBean PreferenceRepository prefs;
     @MockitoBean ProfileRepository profiles;
     @MockitoBean MatchRequestService matchRequests;
-    @MockitoBean StorageService storage;
+    @MockitoBean ProfilePhotoService photos;
+    @MockitoBean BlockRepository blocks;
     @MockitoBean EntityManager entityManager;
     @MockitoBean EntityManagerFactory entityManagerFactory;
 
@@ -396,12 +398,12 @@ class PreferenceAndProfileValidationTest {
                 .andExpect(jsonPath("$.instagramUrl").doesNotExist());
 
         // Blocked user (even if previously matched): hidden from student
-        when(matchRequests.isBlocked(student, other)).thenReturn(true);
+        when(blocks.existsEitherDirection(student, other)).thenReturn(true);
         mvc.perform(get("/api/profiles/22").with(studentAuth()))
                 .andExpect(status().isBadRequest());
 
         // Inactive user: hidden from student
-        when(matchRequests.isBlocked(student, other)).thenReturn(false);
+        when(blocks.existsEitherDirection(student, other)).thenReturn(false);
         other.setStatus("BANNED");
         mvc.perform(get("/api/profiles/22").with(studentAuth()))
                 .andExpect(status().isBadRequest());

@@ -4,7 +4,7 @@ Use the routes below for the React client. Each route requires a valid Spring Se
 
 ## Friends
 
-**`GET /api/friends`** returns a list of `{ id, name, email, picture, role, status }`. The `picture` field can be null. A friend is the other participant in an accepted request. Each friend appears once. Accounts hidden by a block in either direction or an inactive status are omitted. There is no separate friend creation or removal endpoint. Blocking via `POST /api/safety/block/{userId}` suppresses the relationship without deleting the accepted request or its messages. `DELETE /api/safety/block/{userId}` removes the caller’s block.
+**`GET /api/friends`** returns a list of `{ id, name, picture, role, status }`. The `picture` field can be null. Account email is private. Peers can see a separately configured contact email through Public Profile when the owner has granted access. A friend is the other participant in an accepted request. Each friend appears once. Accounts hidden by a block in either direction or an inactive status are omitted. There is no separate friend creation or removal endpoint. Blocking via `POST /api/safety/block/{userId}` suppresses the relationship without deleting the accepted request or its messages. `DELETE /api/safety/block/{userId}` removes the caller’s block.
 
 ## Roommate and friend requests
 

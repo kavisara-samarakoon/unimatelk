@@ -138,7 +138,6 @@ export type MatchRequestDto = {
 export type FriendDto = {
   id: number
   name: string
-  email?: string | null
   picture?: string | null
   role: string
   status: string

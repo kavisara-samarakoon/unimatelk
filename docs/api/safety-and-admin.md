@@ -8,7 +8,7 @@ All routes require an authenticated `ACTIVE` Spring Security session (`401` if u
 
 | Route | Method | Behavior & Responses |
 | --- | --- | --- |
-| `/api/safety/block/{userId}` | `POST` | Blocks `userId`. Rejects self-block, missing target, or duplicate block (`400`). Suppresses visibility in discovery, profiles, `/api/friends`, `/api/chat/rooms`, match requests, history, attachments, and WebSocket sends without deleting historical records. Returns `200 { blockedUserId, blockedName, createdAt }`. |
+| `/api/safety/block/{userId}` | `POST` | Blocks `userId`. Rejects self-block, missing target, or duplicate block (`400`). Suppresses ordinary peer visibility in discovery, profiles, local profile media, `/api/friends`, `/api/chat/rooms`, match requests, history, attachments, and WebSocket sends without deleting historical records. Returns `200 { blockedUserId, blockedName, createdAt }`. |
 | `/api/safety/block/{userId}` | `DELETE` | Removes the caller's own block against `userId`. Does not remove a block placed by the other user and does not recreate cancelled/rejected requests. Returns `200 { ok: true }`. |
 | `/api/safety/blocks` | `GET` | Returns the caller's active blocks ordered newest first: `[{ blockedUserId, blockedName, createdAt }]`. |
 

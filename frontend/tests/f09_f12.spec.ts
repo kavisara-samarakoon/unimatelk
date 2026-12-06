@@ -91,7 +91,7 @@ async function setupFullMockStack(
   ]
 
   let friends = [
-    { id: 30, name: 'Nimali Fernando', email: null, picture: null, role: 'STUDENT', status: 'ACTIVE' },
+    { id: 30, name: 'Nimali Fernando', picture: null, role: 'STUDENT', status: 'ACTIVE' },
   ]
 
   let rooms: {
@@ -295,7 +295,7 @@ async function setupFullMockStack(
       const target = incoming.find((r) => r.id === rid)
       incoming = incoming.filter((r) => r.id !== rid)
       if (target) {
-        friends = [...friends, { id: target.fromUserId, name: target.fromName, email: null, picture: null, role: 'STUDENT', status: 'ACTIVE' }]
+        friends = [...friends, { id: target.fromUserId, name: target.fromName, picture: null, role: 'STUDENT', status: 'ACTIVE' }]
         rooms = [...rooms, { roomId: 502, otherUserId: target.fromUserId, otherName: target.fromName, otherPicture: null, lastMessage: null, lastAt: null }]
         messagesByRoom[502] = []
       }

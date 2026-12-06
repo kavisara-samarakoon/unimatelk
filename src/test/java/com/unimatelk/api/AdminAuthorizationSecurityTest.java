@@ -7,12 +7,14 @@ import com.unimatelk.domain.Profile;
 import com.unimatelk.domain.Report;
 import com.unimatelk.domain.ReportStatus;
 import com.unimatelk.repo.AppUserRepository;
+import com.unimatelk.repo.BlockRepository;
 import com.unimatelk.support.TestAccountSessions;
 import com.unimatelk.repo.ProfileRepository;
 import com.unimatelk.repo.ReportRepository;
 import com.unimatelk.service.AdminService;
 import com.unimatelk.service.CurrentUserService;
 import com.unimatelk.service.MatchRequestService;
+import com.unimatelk.service.ProfileVisibility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -67,7 +69,7 @@ class AdminAuthorizationSecurityTest {
     @EnableWebMvc
     @EnableWebSecurity
     @Import({SecurityConfig.class, LocalAuthController.class, AdminController.class, AdminReportController.class,
-            PublicProfileController.class, CurrentUserService.class,
+            PublicProfileController.class, CurrentUserService.class, ProfileVisibility.class,
             GlobalExceptionHandler.class, AdminService.class, AppProps.class})
     @ComponentScan(basePackageClasses = CurrentUserService.class, useDefaultFilters = false,
             includeFilters = @ComponentScan.Filter(type = FilterType.REGEX,
@@ -80,6 +82,7 @@ class AdminAuthorizationSecurityTest {
     @MockitoBean ReportRepository reports;
     @MockitoBean ProfileRepository profiles;
     @MockitoBean MatchRequestService matches;
+    @MockitoBean BlockRepository blocks;
     private MockMvc mvc;
 
     @BeforeEach

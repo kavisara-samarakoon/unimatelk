@@ -104,10 +104,13 @@ This document defines the verified backend contract for the React + TypeScript f
 - **Response (`200 OK`)**: Updated `MyProfile` DTO.
 
 #### Profile & Cover Photo Uploads
-- `POST /api/my/profile/photo` (legacy UI path): Multipart form (`file`, `image`, or `photo` part, max `5MB`, PNG/JPEG/WebP verified by magic bytes/ImageIO). Updates `profiles.profile_photo_path` and `users.picture_url`. Returns `{ "url": "/uploads/profile_<id>_<uuid>.<ext>" }`.
-- `POST /api/profile/me/profile-photo` (canonical profile-photo path): Multipart form (`file` part, max `5MB`). Updates `profiles.profile_photo_path`. Returns `{ "url": "/uploads/profiles/<id>/profile-<uuid>.<ext>" }`.
+- `POST /api/my/profile/photo` (legacy UI path): Multipart form (`file`, `image`, or `photo` part, max `5MB`, PNG/JPEG/WebP verified by magic bytes/ImageIO). Updates the portrait. An empty account avatar is initialized from the legacy upload. Returns `{ "url": "/uploads/profile_<id>_<uuid>.<ext>" }`.
+- `POST /api/profile/me/profile-photo` (canonical profile-photo path): Multipart form (`file` part, max `5MB`). Updates the portrait. Returns `{ "url": "/uploads/profiles/<id>/profile-<uuid>.<ext>" }`.
 - `POST /api/profile/me/cover-photo` (canonical cover-photo path): Multipart form (`file` part, max `5MB`). Updates `profiles.cover_photo_path`. Returns `{ "url": "/uploads/profiles/<id>/cover-<uuid>.<ext>" }`.
-- Uploaded images are served exclusively via authenticated `GET /uploads/...` (`UploadedMediaController`) with `Cache-Control: no-store`.
+- `DELETE /api/profile/me/profile-photo` removes the caller's saved portrait reference and returns `204`. This session-authenticated write requires CSRF. An unrelated avatar can still appear as the account fallback.
+- Portrait replacement or removal updates an exact matching, owner-uploaded account avatar in the same transaction. Independent and external avatars are preserved. Previously stored files remain on disk.
+- Local profile images use authenticated `GET` and `HEAD` under `/uploads/...` with `Cache-Control: no-store`. An active owner can see their currently referenced photos. For ordinary peers, the viewer and owner must both be active with no block in either direction. Connection acceptance and contact preferences do not control photo access.
+- The existing approved-admin exception applies to local profile media. It requires an active local account on the approved ID list, the `ADMIN` role and a matching authenticated local principal and credential version. Both canonical and legacy routes require an exact current owner reference for every caller. A blocked or inactive owner produces an empty `404` for ordinary peers.
 
 ### Alternate Self-Profile Endpoints (Retained for Compatibility)
 

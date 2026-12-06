@@ -1,6 +1,7 @@
 package com.unimatelk.api;
 
 import com.jayway.jsonpath.JsonPath;
+import jakarta.persistence.EntityManagerFactory;
 import com.unimatelk.config.AppProps;
 import com.unimatelk.config.SecurityConfig;
 import com.unimatelk.domain.*;
@@ -8,9 +9,6 @@ import com.unimatelk.support.TestAccountSessions;
 import com.unimatelk.repo.*;
 import com.unimatelk.service.*;
 import com.unimatelk.support.UploadTestSupport;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.EntityManagerFactory;
-import jakarta.persistence.Query;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -46,7 +44,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = {ChatRestController.class, ProfileController.class, UploadedMediaController.class})
 @Import({SecurityConfig.class, CurrentUserService.class, ChatService.class, ChatImageUploadService.class,
-        StorageService.class, ProfileService.class, UploadedMediaService.class, PrivateImageStorage.class,
+        StorageService.class, ProfileService.class, ProfilePhotoService.class, UploadedMediaService.class,
+        PrivateImageStorage.class, ProfileVisibility.class, AdminAuthorization.class,
         ImageUploadSecurityTest.Configuration.class})
 class ImageUploadSecurityTest {
     private static final String CHAT_POST = "/api/chat/rooms/1/image";
@@ -63,7 +62,6 @@ class ImageUploadSecurityTest {
     @MockitoBean BlockRepository blocks;
     @MockitoBean ProfileRepository profiles;
     @MockitoBean SimpMessagingTemplate messaging;
-    @MockitoBean EntityManager entityManager;
     @MockitoBean EntityManagerFactory entityManagerFactory;
     @TempDir Path root;
 
@@ -76,9 +74,8 @@ class ImageUploadSecurityTest {
     static class Configuration {
         @Bean UploadTestSupport.Transactions transactionManager() { return new UploadTestSupport.Transactions(); }
 
-        @Bean MyProfileController myProfileController(CurrentUserService current, StorageService storage) {
-            // @PersistenceContext receives a shared proxy backed only by the mocked factory.
-            return new MyProfileController(current, storage);
+        @Bean MyProfileController myProfileController(CurrentUserService current, ProfilePhotoService photos) {
+            return new MyProfileController(current, photos);
         }
     }
 
@@ -88,8 +85,6 @@ class ImageUploadSecurityTest {
         transactions.rolledBack = false;
         transactions.failCommit = false;
         transactions.beforeCommit = () -> {};
-        when(entityManagerFactory.createEntityManager()).thenReturn(entityManager);
-        when(entityManagerFactory.createEntityManager(anyMap())).thenReturn(entityManager);
         when(props.getUploadsDir()).thenReturn(root.toString());
         viewer = new AppUser();
         viewer.setId(11L);
@@ -121,13 +116,10 @@ class ImageUploadSecurityTest {
         });
         profile = new Profile();
         profile.setUser(viewer);
-        when(profiles.findByUser(viewer)).thenReturn(Optional.of(profile));
+        when(users.lockById(11L)).thenReturn(Optional.of(viewer));
+        when(profiles.lockByUser(viewer)).thenReturn(Optional.of(profile));
         when(profiles.findByUserId(11L)).thenReturn(Optional.of(profile));
         when(profiles.save(any(Profile.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        Query query = mock(Query.class);
-        when(entityManager.createNativeQuery(anyString())).thenReturn(query);
-        when(query.setParameter(anyInt(), any())).thenReturn(query);
-        when(query.executeUpdate()).thenReturn(1);
     }
 
     private RequestPostProcessor viewer() {
@@ -292,9 +284,41 @@ class ImageUploadSecurityTest {
                 .andExpect(status().isOk()).andReturn();
         String url = JsonPath.read(result.getResponse().getContentAsString(), "$.url");
         assertTrue(url.matches("/uploads/profile_11_[a-f0-9-]{36}\\.webp"));
-        viewer.setPictureUrl(url);
-        when(users.findById(11L)).thenReturn(Optional.of(viewer));
+        assertEquals(url, viewer.getPictureUrl());
+        assertEquals(url, profile.getProfilePhotoPath());
         mvc.perform(get(url).with(viewer())).andExpect(status().isOk()).andExpect(content().contentType("image/webp"));
+    }
+
+    @Test
+    void replacingAndRemovingMirroredPortraitRetiresBothReferences() throws Exception {
+        var initial = mvc.perform(multipart("/api/my/profile/photo").file(image("png"))
+                        .with(viewer()).with(csrf())).andExpect(status().isOk()).andReturn();
+        String previous = JsonPath.read(initial.getResponse().getContentAsString(), "$.url");
+        var replacement = mvc.perform(multipart("/api/profile/me/profile-photo").file(image("png"))
+                        .with(viewer()).with(csrf())).andExpect(status().isOk()).andReturn();
+        String current = JsonPath.read(replacement.getResponse().getContentAsString(), "$.url");
+        assertEquals(current, viewer.getPictureUrl());
+        assertEquals(current, profile.getProfilePhotoPath());
+        mvc.perform(get(previous).with(viewer())).andExpect(status().isNotFound());
+        mvc.perform(delete("/api/profile/me/profile-photo").with(viewer())).andExpect(status().isForbidden());
+        mvc.perform(delete("/api/profile/me/profile-photo").with(viewer()).with(csrf()))
+                .andExpect(status().isNoContent());
+        assertNull(viewer.getPictureUrl());
+        assertNull(profile.getProfilePhotoPath());
+        mvc.perform(get(current).with(viewer())).andExpect(status().isNotFound());
+        assertEquals(2, files());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"https://avatars.example.invalid/independent.png", "/uploads/profile-11-123.png"})
+    void legacyUploadAndRemovalPreserveIndependentAvatars(String avatar) throws Exception {
+        viewer.setPictureUrl(avatar);
+        mvc.perform(multipart("/api/my/profile/photo").file(image("png"))
+                        .with(viewer()).with(csrf())).andExpect(status().isOk());
+        assertEquals(avatar, viewer.getPictureUrl());
+        mvc.perform(delete("/api/profile/me/profile-photo").with(viewer()).with(csrf()))
+                .andExpect(status().isNoContent());
+        assertEquals(avatar, viewer.getPictureUrl());
     }
 
     @ParameterizedTest
@@ -317,7 +341,7 @@ class ImageUploadSecurityTest {
 
     @Test
     void legacyProfilePersistenceFailureCleansUpNewFile() throws Exception {
-        when(entityManager.createNativeQuery(anyString())).thenThrow(new DataIntegrityViolationException("Synthetic SQL failure"));
+        when(profiles.save(any(Profile.class))).thenThrow(new DataIntegrityViolationException("Synthetic SQL failure"));
         mvc.perform(multipart("/api/my/profile/photo").file(image("png")).with(viewer()).with(csrf()))
                 .andExpect(status().isBadRequest());
         assertNoFilesOrBroadcast();

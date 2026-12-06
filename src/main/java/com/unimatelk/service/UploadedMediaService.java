@@ -11,7 +11,6 @@ import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Service
@@ -21,11 +20,6 @@ public class UploadedMediaService {
     private static final String UUID = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
     private static final String IMAGE_KEY = "(?:[1-9][0-9]{0,18}|" + UUID + ")";
     private static final Pattern CHAT_NAME = Pattern.compile("u" + ID + "-" + IMAGE_KEY + EXTENSION);
-    private static final Pattern PROFILE_NAME = Pattern.compile("(?:profile|cover)-" + IMAGE_KEY + EXTENSION);
-    private static final Pattern LEGACY_PROFILE = Pattern.compile(
-            "profile-(" + ID + ")-[1-9][0-9]{0,18}" + EXTENSION);
-    private static final Pattern UUID_PROFILE = Pattern.compile(
-            "profile_(" + ID + ")_" + UUID + EXTENSION);
 
     private final CurrentUserService current;
     private final ChatMemberRepository members;
@@ -33,16 +27,20 @@ public class UploadedMediaService {
     private final ProfileRepository profiles;
     private final AppUserRepository users;
     private final PrivateImageStorage storage;
+    private final ProfileVisibility visibility;
+    private final AdminAuthorization admins;
 
     public UploadedMediaService(CurrentUserService current, ChatMemberRepository members,
             MessageRepository messages, ProfileRepository profiles, AppUserRepository users,
-            PrivateImageStorage storage) {
+            PrivateImageStorage storage, ProfileVisibility visibility, AdminAuthorization admins) {
         this.current = current;
         this.members = members;
         this.messages = messages;
         this.profiles = profiles;
         this.users = users;
         this.storage = storage;
+        this.visibility = visibility;
+        this.admins = admins;
     }
 
     public PrivateImageStorage.Image chat(Authentication principal, String roomId, String filename) {
@@ -62,36 +60,29 @@ public class UploadedMediaService {
     }
 
     public PrivateImageStorage.Image profile(Authentication principal, String userId, String filename) {
-        current.requireUser(principal);
-        long owner = positiveId(userId);
-        requireName(PROFILE_NAME, filename);
-        String relative = "profiles/" + userId + "/" + filename;
-        requireProfileReference(owner, "/uploads/" + relative);
-        return storage.read(relative);
+        return readProfile(principal, "profiles/" + userId + "/" + filename);
     }
 
     public PrivateImageStorage.Image legacyProfile(Authentication principal, String filename) {
-        current.requireUser(principal);
-        Matcher matcher = LEGACY_PROFILE.matcher(filename);
-        if (!matcher.matches()) {
-            matcher = UUID_PROFILE.matcher(filename);
-            if (!matcher.matches()) throw notFound();
-        }
-        long owner = positiveId(matcher.group(1));
-        requireProfileReference(owner, "/uploads/" + filename);
-        return storage.read(filename);
+        if (filename.contains("/")) throw notFound();
+        return readProfile(principal, filename);
     }
 
-    private void requireProfileReference(long owner, String url) {
-        // PublicProfileController exposes both photos to active authenticated viewers.
-        // Its own/admin/matched restrictions apply only to contact details.
-        Profile profile = profiles.findByUserId(owner).orElse(null);
-        boolean referenced = profile != null && (url.equals(profile.getProfilePhotoPath())
-                || url.equals(profile.getCoverPhotoPath()));
-        if (!referenced) {
-            referenced = users.findById(owner).map(user -> url.equals(user.getPictureUrl())).orElse(false);
-        }
+    private PrivateImageStorage.Image readProfile(Authentication principal, String relative) {
+        AppUser viewer = current.requireUser(principal);
+        var path = ProfileMediaPath.parse(relative);
+        if (path == null) throw notFound();
+
+        AppUser owner = users.findById(path.ownerId()).orElseThrow(UploadedMediaService::notFound);
+        if (!viewer.getId().equals(owner.getId()) && !admins.isApprovedAdmin(principal, viewer)
+                && !visibility.canViewPeer(viewer, owner)) throw notFound();
+
+        String url = "/uploads/" + relative;
+        Profile profile = profiles.findByUserId(owner.getId()).orElse(null);
+        boolean referenced = url.equals(owner.getPictureUrl()) || (profile != null
+                && (url.equals(profile.getProfilePhotoPath()) || url.equals(profile.getCoverPhotoPath())));
         if (!referenced) throw notFound();
+        return storage.read(relative);
     }
 
     private static long positiveId(String value) {

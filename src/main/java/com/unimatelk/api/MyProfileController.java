@@ -2,7 +2,7 @@ package com.unimatelk.api;
 
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.service.CurrentUserService;
-import com.unimatelk.service.StorageService;
+import com.unimatelk.service.ProfilePhotoService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.validation.Valid;
@@ -27,11 +27,11 @@ public class MyProfileController {
     @PersistenceContext
     private EntityManager em;
 
-    private final StorageService storage;
+    private final ProfilePhotoService photos;
 
-    public MyProfileController(CurrentUserService currentUserService, StorageService storage) {
+    public MyProfileController(CurrentUserService currentUserService, ProfilePhotoService photos) {
         this.currentUserService = currentUserService;
-        this.storage = storage;
+        this.photos = photos;
     }
 
     /**
@@ -392,30 +392,12 @@ public class MyProfileController {
     }
 
     @PostMapping("/photo")
-    @Transactional
     public Map<String, String> uploadProfilePhoto(Authentication auth,
                                                   @RequestParam(value = "file", required = false) MultipartFile file,
                                                   @RequestParam(value = "image", required = false) MultipartFile image,
                                                   @RequestParam(value = "photo", required = false) MultipartFile photo) {
         AppUser me = currentUserService.requireUser(auth);
-        Long userId = me.getId();
         MultipartFile selected = file != null ? file : (image != null ? image : photo);
-        String urlPath = storage.storeLegacyProfileImage(userId, selected);
-
-        ensureProfileRow(userId);
-        // Retain the existing compatibility fallback for older profile schemas.
-        try {
-            em.createNativeQuery("UPDATE profiles SET profile_photo_path = ? WHERE user_id = ?")
-                    .setParameter(1, urlPath)
-                    .setParameter(2, userId)
-                    .executeUpdate();
-        } catch (Exception exception) {
-            if (!isUnknownColumn(exception)) throw exception;
-        }
-        em.createNativeQuery("UPDATE users SET picture_url = ? WHERE id = ?")
-                .setParameter(1, urlPath)
-                .setParameter(2, userId)
-                .executeUpdate();
-        return Map.of("url", urlPath);
+        return Map.of("url", photos.uploadPortrait(me, selected, true));
     }
 }

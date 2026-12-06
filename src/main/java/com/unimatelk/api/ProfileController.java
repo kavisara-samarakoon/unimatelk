@@ -2,10 +2,11 @@ package com.unimatelk.api;
 
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.Profile;
+import com.unimatelk.service.ProfilePhotoService;
 import com.unimatelk.service.ProfileService;
-import com.unimatelk.service.StorageService;
 import com.unimatelk.service.CurrentUserService;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -17,12 +18,12 @@ import java.util.Map;
 public class ProfileController {
     private final CurrentUserService current;
     private final ProfileService profileService;
-    private final StorageService storageService;
+    private final ProfilePhotoService photos;
 
-    public ProfileController(CurrentUserService current, ProfileService profileService, StorageService storageService) {
+    public ProfileController(CurrentUserService current, ProfileService profileService, ProfilePhotoService photos) {
         this.current = current;
         this.profileService = profileService;
-        this.storageService = storageService;
+        this.photos = photos;
     }
 
     @GetMapping("/api/profile/me")
@@ -31,6 +32,7 @@ public class ProfileController {
     }
 
     @PutMapping("/api/profile/me")
+    @Transactional
     public Profile updateMe(Authentication auth, @Valid @RequestBody ProfileDtos.UpsertProfileRequest incoming) {
         AppUser user = current.requireUser(auth);
         ProfileContactValues.validateSocialLinks(incoming);
@@ -55,28 +57,20 @@ public class ProfileController {
     }
 
     @PostMapping("/api/profile/me/profile-photo")
-    @Transactional
     public Map<String, Object> uploadProfile(Authentication auth,
                                              @RequestParam("file") MultipartFile file) {
-        AppUser u = current.requireUser(auth);
-        String url = storageService.storeProfileImage(u.getId(), file, "profile");
-        Profile p = profileService.getOrCreate(u);
-        p.setProfilePhotoPath(url);
-        profileService.save(p);
+        return Map.of("url", photos.uploadPortrait(current.requireUser(auth), file, false));
+    }
 
-        return Map.of("url", url);
+    @DeleteMapping("/api/profile/me/profile-photo")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removeProfilePhoto(Authentication auth) {
+        photos.removePortrait(current.requireUser(auth));
     }
 
     @PostMapping("/api/profile/me/cover-photo")
-    @Transactional
     public Map<String, Object> uploadCover(Authentication auth,
                                            @RequestParam("file") MultipartFile file) {
-        AppUser u = current.requireUser(auth);
-        String url = storageService.storeProfileImage(u.getId(), file, "cover");
-        Profile p = profileService.getOrCreate(u);
-        p.setCoverPhotoPath(url);
-        profileService.save(p);
-
-        return Map.of("url", url);
+        return Map.of("url", photos.uploadCover(current.requireUser(auth), file));
     }
 }
