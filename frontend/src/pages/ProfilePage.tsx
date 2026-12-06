@@ -1,135 +1,267 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FocusEvent, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { AppShell } from '../components/AppShell'
-import { Avatar, Button, Field, SkeletonCard, StatusBanner } from '../components/ui'
-import { api, ApiError, isSafeProfileUrl, type MyProfile } from '../lib/api'
+import { FlowIcon } from '../components/FlowIcon'
+import { Button, Field, SkeletonCard, StatusBanner } from '../components/ui'
+import { api, ApiError, isSafeProfileUrl } from '../lib/api'
+import { safeAvatarUrl } from '../lib/media'
+import { profileDirty, useProfileDraft, type ProfileField } from '../lib/profileDraft'
 import { useSession } from '../lib/session'
+import { useTheme } from '../lib/theme'
+import '../styles/profile-skybridge.css'
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 const ACCEPTED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
+const sections = {
+  personal: { title: 'Personal details', description: 'The information that introduces you to others.' },
+  academic: { title: 'Academic details & photographs', description: 'Share what and where you study, and manage your profile images.' },
+  contact: { title: 'Contact preferences', description: 'Choose what to share with accepted connections.' },
+}
+type Section = keyof typeof sections
+const controls: Record<ProfileField, [Section, string]> = {
+  name: ['personal', 'prof-name'], gender: ['personal', 'prof-gender'],
+  moveInMonth: ['personal', 'prof-movein'], bio: ['personal', 'prof-bio'],
+  campus: ['academic', 'prof-campus'], faculty: ['academic', 'prof-faculty'],
+  degree: ['academic', 'prof-degree'], yearOfStudy: ['academic', 'prof-year'],
+  contactVisible: ['contact', 'prof-contact-visible'], phone: ['contact', 'prof-phone'],
+  facebookUrl: ['contact', 'prof-facebook'], instagramUrl: ['contact', 'prof-instagram'],
+}
+
+function revealUploadRow(input: HTMLInputElement) {
+  if (!matchMedia('(max-width: 60rem)').matches) return
+  const row = input.closest('.skybridge-upload')
+  const shell = row?.closest('.flow-shell')
+  const dock = shell?.querySelector('.flow-nav')
+  const header = shell?.querySelector('.flow-header')
+  if (!row || !dock || !header) return
+
+  // Let native focus scrolling finish before measuring the visible row around the file input.
+  requestAnimationFrame(() => {
+    if (document.activeElement !== input) return
+    const clearance = 8
+    const bounds = row.getBoundingClientRect()
+    const top = header.getBoundingClientRect().bottom + clearance
+    const bottom = dock.getBoundingClientRect().top - clearance
+    const offset = bounds.bottom > bottom ? bounds.bottom - bottom : Math.min(0, bounds.top - top)
+    if (offset) window.scrollBy({ top: offset, behavior: 'instant' })
+  })
+}
+
+function focusEditorControl(control: HTMLElement | null | undefined) {
+  if (control instanceof HTMLInputElement && control.type === 'file' && document.activeElement === control) {
+    revealUploadRow(control)
+  } else {
+    control?.focus()
+  }
+}
+
+function clearMobileDock(event: FocusEvent<HTMLElement>) {
+  const { target } = event
+  if (target instanceof HTMLInputElement && target.type === 'file') {
+    revealUploadRow(target)
+    return
+  }
+  if (!matchMedia('(max-width: 60rem)').matches) return
+  const dock = event.currentTarget.closest('.flow-shell')?.querySelector('.flow-nav')
+  if (dock && event.target.getBoundingClientRect().bottom > dock.getBoundingClientRect().top) {
+    event.target.scrollIntoView({ block: 'center', inline: 'nearest' })
+  }
+}
+
+function SkybridgeArtwork() {
+  const theme = useTheme()
+  const artwork = useRef<HTMLDivElement>(null)
+  const diffusion = useRef<HTMLCanvasElement>(null)
+
+  useEffect(() => {
+    const frame = artwork.current
+    const canvas = diffusion.current
+    const image = frame?.querySelector('img')
+    const profile = frame?.parentElement
+    const identity = profile?.querySelector('.skybridge-identity')
+    const workspace = profile?.querySelector('.skybridge-work')
+    if (!frame || !canvas || !image || !identity || !workspace) return
+
+    const reducedTransparency = matchMedia('(prefers-reduced-transparency: reduce)')
+    const context = canvas.getContext('2d', { alpha: false })
+    if (!context || !CSS.supports('mask-image', 'radial-gradient(black, transparent)')) return
+
+    let source = ''
+    const sync = () => {
+      const bounds = frame.getBoundingClientRect()
+      if (frame.dataset.artworkTheme !== document.documentElement.dataset.theme
+        || reducedTransparency.matches || !image.complete || !image.naturalWidth
+        || !bounds.width || !bounds.height) return
+
+      // The photo already decoded for <picture> is the only input. A small
+      // backing store is sufficient for a layer that is always blurred.
+      const width = Math.min(960, Math.ceil(bounds.width / 2))
+      const height = Math.ceil(width * bounds.height / bounds.width)
+      const nextSource = image.currentSrc
+      if (width !== canvas.width || height !== canvas.height || nextSource !== source) {
+        const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight)
+        const drawnWidth = image.naturalWidth * scale
+        const drawnHeight = image.naturalHeight * scale
+        canvas.width = width
+        canvas.height = height
+        context.drawImage(image, (width - drawnWidth) / 2, (height - drawnHeight) / 2, drawnWidth, drawnHeight)
+        source = nextSource
+      }
+
+      const rail = identity.getBoundingClientRect()
+      const panel = workspace.getBoundingClientRect()
+      const radius = parseFloat(getComputedStyle(workspace).borderTopLeftRadius)
+      const x = panel.left - bounds.left
+      const y = panel.top - bounds.top
+      // Both reveals use the original photo coordinates. The editor's mask
+      // traces the actual responsive surface without filtering its contents.
+      const shape = `<svg xmlns="http://www.w3.org/2000/svg" width="${bounds.width}" height="${bounds.height}" viewBox="0 0 ${bounds.width} ${bounds.height}"><rect x="${x}" y="${y}" width="${panel.width}" height="${panel.height}" rx="${radius}"/></svg>`
+      const identityMask = `radial-gradient(ellipse ${rail.width * .7}px ${rail.height * .67}px at ${rail.left - bounds.left + rail.width * .34}px ${rail.top - bounds.top + rail.height * .43}px, #000a, #0004 65%, transparent)`
+      canvas.style.setProperty('--skybridge-diffusion-mask',
+        `${identityMask}, url("data:image/svg+xml,${encodeURIComponent(shape)}")`)
+    }
+
+    const observer = new ResizeObserver(sync)
+    observer.observe(frame)
+    observer.observe(identity)
+    observer.observe(workspace)
+    image.addEventListener('load', sync)
+    reducedTransparency.addEventListener('change', sync)
+    sync()
+    return () => {
+      observer.disconnect()
+      image.removeEventListener('load', sync)
+      reducedTransparency.removeEventListener('change', sync)
+    }
+  }, [theme])
+
+  const urls = (format: string) => [768, 1280, 1672].map(width =>
+    `${import.meta.env.BASE_URL}profile-skybridge/skybridge-${theme}-${width}.${format} ${width}w`).join(', ')
+  return <div key={theme} className="skybridge-artwork" data-artwork-theme={theme} aria-hidden="true" ref={artwork}>
+    <picture>
+      <source type="image/avif" srcSet={urls('avif')} sizes="100vw" />
+      <source type="image/webp" srcSet={urls('webp')} sizes="100vw" />
+      <img alt="" width={1672} height={941} fetchPriority="high" />
+    </picture>
+    <canvas ref={diffusion} className="skybridge-diffusion" />
+  </div>
+}
+
+function ProfilePhoto({ src, name, cover = false }: { src?: string | null; name: string; cover?: boolean }) {
+  const [failed, setFailed] = useState(false)
+  const url = safeAvatarUrl(src)
+  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase()).join('')
+  return <div className={cover ? 'skybridge-cover' : 'skybridge-portrait'}>
+    {url && !failed
+      ? <img alt={cover ? 'Profile cover photograph' : `${name} avatar`} src={url} onError={() => setFailed(true)} />
+      : cover ? (
+        <span role="img" aria-label="No cover photograph">
+          <svg aria-hidden="true" viewBox="0 0 56 50" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+            <rect x="2" y="2" width="52" height="46" rx="6" />
+            <circle cx="38" cy="15" r="4" />
+            <path d="m2 36 14-13a4 4 0 0 1 5 0l9 8 6-5a4 4 0 0 1 5 0l13 12" />
+          </svg>
+        </span>
+      ) : <span aria-hidden="true">{initials || '?'}</span>}
+  </div>
+}
 
 export function ProfilePage() {
   const session = useSession()
-  const currentUserId = session.status === 'authenticated' ? session.user.userId : 0
-  return <ProfileEditor key={currentUserId} currentUserId={currentUserId} />
-}
+  const userId = session.status === 'authenticated' ? session.user.userId : 0
+  const { store, state } = useProfileDraft()
+  const { profile, draft, errors: fieldErrors, pending, error, outcome, upload, uploadError } = state
+  const dirty = profileDirty(state)
+  const [selection, setSelection] = useState<{ owner: typeof store; filenames: Partial<Record<'profile' | 'cover', string>> }>()
+  const selectedFilenames = selection?.owner === store ? selection.filenames : undefined
+  const [section, setSection] = useState<Section>('personal')
+  const [focusTarget, setFocusTarget] = useState('')
+  const [loadError, setLoadError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const editor = useRef<HTMLDivElement>(null)
+  const currentSection = sections[section]
 
-function ProfileEditor({ currentUserId }: { currentUserId: number }) {
-  const session = useSession()
-  const currentUserIdRef = useRef(currentUserId)
   useEffect(() => {
-    currentUserIdRef.current = currentUserId
-  }, [currentUserId])
+    if (!userId || store.get().profile) return
+    const controller = new AbortController()
+    void api.myProfile(controller.signal).then(dto => {
+      if (controller.signal.aborted) return
+      if (dto.userId !== userId) {
+        setLoadError('Unable to load your profile.')
+        return
+      }
+      store.loaded(dto)
+    }).catch(reason => {
+      if (!controller.signal.aborted && !(reason instanceof ApiError && reason.status === 401)) {
+        setLoadError('Unable to load your profile. Try again.')
+      }
+    })
+    return () => controller.abort()
+  }, [attempt, store, userId])
 
-  const [profile, setProfile] = useState<MyProfile | null>(null)
-  const [name, setName] = useState('')
-  const [campus, setCampus] = useState('')
-  const [faculty, setFaculty] = useState('')
-  const [degree, setDegree] = useState('')
-  const [yearOfStudy, setYearOfStudy] = useState('1')
-  const [gender, setGender] = useState('')
-  const [moveInMonth, setMoveInMonth] = useState('')
-  const [bio, setBio] = useState('')
-  const [contactVisible, setContactVisible] = useState(false)
-  const [phone, setPhone] = useState('')
-  const [facebookUrl, setFacebookUrl] = useState('')
-  const [instagramUrl, setInstagramUrl] = useState('')
+  useLayoutEffect(() => {
+    if (focusTarget) focusEditorControl(editor.current?.querySelector<HTMLElement>('#' + focusTarget))
+  }, [focusTarget, section])
 
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [uploadingAvatar, setUploadingAvatar] = useState(false)
-  const [uploadingCover, setUploadingCover] = useState(false)
-  const [errorBanner, setErrorBanner] = useState<string | null>(null)
-  const [successBanner, setSuccessBanner] = useState<string | null>(null)
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
-
-  function syncFromDto(dto: MyProfile) {
-    setProfile(dto)
-    setName(dto.name ?? '')
-    setCampus(dto.campus ?? '')
-    setFaculty(dto.faculty ?? '')
-    setDegree(dto.degree ?? '')
-    setYearOfStudy(String(dto.yearOfStudy ?? 1))
-    setGender(dto.gender ?? '')
-    setMoveInMonth(dto.moveInMonth ?? '')
-    setBio(dto.bio ?? '')
-    setContactVisible(Boolean(dto.contactVisible))
-    setPhone(dto.phone ?? '')
-    setFacebookUrl(dto.facebookUrl ?? '')
-    setInstagramUrl(dto.instagramUrl ?? '')
+  function showErrors(errors: Record<string, string>) {
+    const key = (Object.keys(controls) as ProfileField[]).find(field => errors[field])
+    if (!key) return
+    const [next, id] = controls[key]
+    setSection(next)
+    setFocusTarget(id)
+    if (next === section) editor.current?.querySelector<HTMLElement>('#' + id)?.focus()
   }
 
-  useEffect(() => {
-    const ownerUserId = currentUserId
-    const controller = new AbortController()
-    async function load() {
-      try {
-        const dto = await api.myProfile(controller.signal)
-        if (!controller.signal.aborted && currentUserIdRef.current === ownerUserId) {
-          syncFromDto(dto)
-        }
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return
-        if (currentUserIdRef.current !== ownerUserId) return
-        if (err instanceof ApiError && err.status === 401) return
-        setErrorBanner(err instanceof Error ? err.message : 'Unable to load your profile.')
-      } finally {
-        if (!controller.signal.aborted && currentUserIdRef.current === ownerUserId) setLoading(false)
-      }
-    }
-    void load()
-    return () => controller.abort()
-  }, [currentUserId])
+  function selectSection(next: Section, target = 'skybridge-section-title') {
+    setSection(next)
+    setFocusTarget(target)
+    if (next === section) focusEditorControl(editor.current?.querySelector<HTMLElement>('#' + target))
+  }
 
-  async function handlePhotoUpload(
-    event: ChangeEvent<HTMLInputElement>,
-    kind: 'profile' | 'cover',
-  ) {
+  function feedback(field: ProfileField) {
+    const [, id] = controls[field]
+    const hint = field === 'moveInMonth' || field === 'contactVisible'
+    return {
+      'aria-invalid': Boolean(fieldErrors[field]) || undefined,
+      'aria-describedby': [hint ? id + '-hint' : '', fieldErrors[field] ? id + '-error' : ''].filter(Boolean).join(' ') || undefined,
+    }
+  }
+
+  async function handlePhotoUpload(event: ChangeEvent<HTMLInputElement>, kind: 'profile' | 'cover') {
     const file = event.target.files?.[0]
     event.target.value = ''
-    if (!file) return
-
-    setErrorBanner(null)
-    setSuccessBanner(null)
-
+    if (!file || store.get().upload[kind] === 'busy') return
+    setSelection(current => ({
+      owner: store,
+      filenames: { ...(current?.owner === store ? current.filenames : {}), [kind]: file.name },
+    }))
     if (!ACCEPTED_TYPES.has(file.type)) {
-      setErrorBanner('Only PNG, JPEG, or WebP images are supported.')
+      store.photo(kind, 'failed', 'Only PNG, JPEG, or WebP images are supported.')
       return
     }
     if (file.size > MAX_UPLOAD_BYTES) {
-      setErrorBanner('Image file must be 5 MB or smaller.')
+      store.photo(kind, 'failed', 'Image file must be 5 MB or smaller.')
       return
     }
-
-    const ownerUserId = currentUserIdRef.current
-    const setBusy = kind === 'profile' ? setUploadingAvatar : setUploadingCover
-    setBusy(true)
+    store.photo(kind, 'busy')
     try {
-      const result = kind === 'profile'
-        ? await api.uploadProfilePhoto(file)
-        : await api.uploadCoverPhoto(file)
-      if (currentUserIdRef.current !== ownerUserId) return
-      if (result?.url) {
-        setProfile((prev) => prev ? {
-          ...prev,
-          ...(kind === 'profile' ? { profilePhotoPath: result.url } : { coverPhotoPath: result.url }),
-        } : prev)
-        await session.refresh()
-        if (currentUserIdRef.current !== ownerUserId) return
-        setSuccessBanner(kind === 'profile' ? 'Profile photo updated.' : 'Cover photo updated.')
+      const result = kind === 'profile' ? await api.uploadProfilePhoto(file) : await api.uploadCoverPhoto(file)
+      if (!result?.url) {
+        store.photo(kind, 'failed', 'The photograph update could not be confirmed.')
+      } else if (store.photo(kind, 'saved', '', result.url)) {
+        void session.refresh().catch(() => undefined)
       }
-    } catch (err) {
-      if (currentUserIdRef.current !== ownerUserId) return
-      setErrorBanner(err instanceof Error ? err.message : 'Photo upload failed.')
-    } finally {
-      setBusy(false)
+    } catch (reason) {
+      store.photo(kind, 'failed', reason instanceof ApiError && reason.status < 500
+        ? reason.message : 'The photograph update could not be confirmed.')
     }
   }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
-    if (saving) return
-
+    if (store.get().pending || !store.get().profile) return
+    const { name, campus, faculty, degree, yearOfStudy, gender, moveInMonth,
+      bio, contactVisible, phone, facebookUrl, instagramUrl } = store.get().draft
     const nextErrors: Record<string, string> = {}
     if (!name.trim()) nextErrors.name = 'Name cannot be blank.'
     else if (name.trim().length > 200) nextErrors.name = 'Name must be 200 characters or fewer.'
@@ -150,18 +282,13 @@ function ProfileEditor({ currentUserId }: { currentUserId: number }) {
       nextErrors.instagramUrl = 'Enter a valid link up to 300 characters without script schemes.'
     }
 
-    setFieldErrors(nextErrors)
-    if (Object.keys(nextErrors).length > 0) {
-      setErrorBanner('Fix the highlighted profile fields before saving.')
-      setSuccessBanner(null)
+    if (Object.keys(nextErrors).length) {
+      store.invalid(nextErrors)
+      showErrors(nextErrors)
       return
     }
-
-    const ownerUserId = currentUserIdRef.current
-    setSaving(true)
-    setErrorBanner(null)
-    setSuccessBanner(null)
-
+    const snapshot = store.begin()
+    if (!snapshot) return
     try {
       const updated = await api.updateMyProfile({
         name: name.trim(),
@@ -177,174 +304,87 @@ function ProfileEditor({ currentUserId }: { currentUserId: number }) {
         facebookUrl: facebookUrl.trim(),
         instagramUrl: instagramUrl.trim(),
       })
-      if (currentUserIdRef.current !== ownerUserId) return
-      if (updated) {
-        syncFromDto(updated)
+      if (!updated || updated.userId !== userId) {
+        store.failed(snapshot, 'uncertain', 'The save could not be confirmed. Your edits are still here.')
+      } else if (store.saved(snapshot, updated)) {
+        void session.refresh().catch(() => undefined)
       }
-      await session.refresh()
-      if (currentUserIdRef.current !== ownerUserId) return
-      setSuccessBanner('Profile saved.')
-    } catch (err) {
-      if (currentUserIdRef.current !== ownerUserId) return
-      if (err instanceof ApiError && err.fieldErrors) {
-        setFieldErrors(err.fieldErrors)
-      }
-      setErrorBanner(err instanceof Error ? err.message : 'Unable to save your profile.')
-    } finally {
-      setSaving(false)
+    } catch (reason) {
+      const rejected = reason instanceof ApiError && reason.status < 500
+      const message = rejected ? reason.message : 'The save could not be confirmed. Your edits are still here.'
+      const errors = store.failed(snapshot, rejected ? 'failed' : 'uncertain', message,
+        reason instanceof ApiError ? reason.fieldErrors : undefined)
+      if (editor.current) showErrors(errors)
     }
   }
 
-  return (
-    <AppShell
-      eyebrow="Personal Profile"
-      title="Your student profile"
-      subtitle="Manage your academic background, photos, and contact sharing preferences."
-      actions={
-        profile ? (
-          <Link to={`/people/${profile.userId}`} className="btn btn--secondary btn--sm">
-            Preview public view
-          </Link>
-        ) : undefined
-      }
-    >
-      {loading ? (
-        <SkeletonCard />
-      ) : (
-        <div className="app-stack">
-          {errorBanner && (
-            <StatusBanner kind="danger">
-              <p>{errorBanner}</p>
-            </StatusBanner>
-          )}
-          {successBanner && (
-            <StatusBanner kind="success">
-              <p>{successBanner}</p>
-            </StatusBanner>
-          )}
-
-          <section className="app-card app-stack-sm" aria-labelledby="media-heading">
-            <h2 id="media-heading" className="app-h2">Photos</h2>
-            <div className="profile-cover">
-              {profile?.coverPhotoPath && (
-                <img src={profile.coverPhotoPath} alt="Your profile cover banner" />
-              )}
-            </div>
-
-            <div className="match-card-head" style={{ flexWrap: 'wrap', alignItems: 'center' }}>
-              <div className="match-card-person">
-                <Avatar src={profile?.profilePhotoPath} name={name || 'Student'} size="lg" />
-                <div>
-                  <div className="field-label">{name || 'Student'}</div>
-                  <p className="app-muted">PNG, JPEG, or WebP up to 5 MB.</p>
+  const entries = Object.entries(sections) as [Section, typeof sections[Section]][]
+  const savedIdentity = profile?.name || session.user?.name || 'Student'
+  return <AppShell title="My Profile" hidePageHeading>
+    <div className="skybridge" onFocusCapture={clearMobileDock}>
+      <SkybridgeArtwork />
+      <div className="skybridge-grid">
+        <aside className="skybridge-identity" aria-labelledby="skybridge-heading">
+          <p className="skybridge-eyebrow">My Profile</p>
+          <h1 id="skybridge-heading">Your journey.<br /><span>Your identity.</span></h1>
+          <p className="skybridge-copy">Make your student profile your own.</p>
+          <div inert={!profile} aria-hidden={!profile || undefined}>
+            <div className="skybridge-student">
+              <div className="skybridge-photo-pair">
+                <div className="skybridge-student-photo">
+                  <ProfilePhoto key={profile?.profilePhotoPath} src={profile?.profilePhotoPath} name={savedIdentity} />
+                  <button className="btn btn--primary btn--sm skybridge-edit-photo" type="button"
+                    aria-label="Edit profile photograph" onClick={() => selectSection('academic', 'upload-profile-photo')}>✎</button>
+                </div>
+                <div className="skybridge-student-photo">
+                  <ProfilePhoto cover key={profile?.coverPhotoPath} src={profile?.coverPhotoPath} name={savedIdentity} />
+                  <button className="btn btn--primary btn--sm skybridge-edit-photo" type="button"
+                    aria-label="Edit cover photograph" onClick={() => selectSection('academic', 'upload-cover-photo')}>✎</button>
                 </div>
               </div>
-
-              <div className="btn-row">
-                <label className="btn btn--secondary btn--sm" htmlFor="upload-profile-photo">
-                  {uploadingAvatar ? 'Uploading photo...' : 'Upload profile photo'}
-                  <input
-                    id="upload-profile-photo"
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    style={{ position: 'absolute', width: 1, height: 1, opacity: 0, overflow: 'hidden' }}
-                    disabled={uploadingAvatar}
-                    onChange={(event) => void handlePhotoUpload(event, 'profile')}
-                  />
-                </label>
-
-                <label className="btn btn--secondary btn--sm" htmlFor="upload-cover-photo">
-                  {uploadingCover ? 'Uploading cover...' : 'Upload cover photo'}
-                  <input
-                    id="upload-cover-photo"
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    style={{ position: 'absolute', width: 1, height: 1, opacity: 0, overflow: 'hidden' }}
-                    disabled={uploadingCover}
-                    onChange={(event) => void handlePhotoUpload(event, 'cover')}
-                  />
-                </label>
+              <div className="skybridge-student-info">
+                <h2>{savedIdentity}</h2>
+                <Link className="skybridge-preview" to={`/people/${userId}`}>Preview public view <span aria-hidden="true">↗</span></Link>
+                {dirty && <p className="skybridge-preview-hint">Preview shows the saved profile.</p>}
               </div>
             </div>
-          </section>
-
-          <form className="app-card app-stack" onSubmit={(event) => void handleSubmit(event)} noValidate>
-            <h2 className="app-h2">Academic &amp; roommate details</h2>
-
-            <div className="field-grid">
-              <Field label="Display name" htmlFor="prof-name" error={fieldErrors.name}>
+            <nav className="skybridge-sections" aria-label="Profile editing sections">
+              {entries.map(([key, item], index) => (
+                <button key={key} type="button" aria-pressed={section === key} onClick={() => selectSection(key)}>
+                  <span aria-hidden="true">0{index + 1}</span>{key === 'academic' ? 'Academic & photographs' : item.title}<FlowIcon name="arrow" />
+                </button>
+              ))}
+            </nav>
+          </div>
+        </aside>
+        <div className="skybridge-work" data-section={section} ref={editor}>
+          {!profile ? (loadError ? <StatusBanner kind="danger">
+            <p>{loadError}</p>
+            <Button type="button" kind="secondary" onClick={() => { setLoadError(''); setAttempt(value => value + 1) }}>Retry profile</Button>
+          </StatusBanner> : <div role="status" aria-label="Loading profile"><SkeletonCard /></div>) : (
+          <form onSubmit={event => void handleSubmit(event)} noValidate>
+            <p className="skybridge-eyebrow">Your profile</p>
+            <h2 id="skybridge-section-title" tabIndex={-1}>{currentSection.title}</h2>
+            <p className="skybridge-copy">{currentSection.description}</p>
+            {error && <StatusBanner kind="danger"><p>{error}</p></StatusBanner>}
+            <div className="field-grid skybridge-fields" hidden={section !== 'personal'}>
+              <Field span2 label="Display name" htmlFor="prof-name" error={fieldErrors.name}>
                 <input
                   id="prof-name"
+                  {...feedback('name')}
                   className="input"
                   maxLength={200}
-                  aria-invalid={Boolean(fieldErrors.name) || undefined}
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
+                  value={draft.name}
+                  onChange={(event) => store.edit('name', event.target.value)}
                 />
               </Field>
-
-              <Field label="Campus / University" htmlFor="prof-campus" error={fieldErrors.campus}>
-                <input
-                  id="prof-campus"
-                  className="input"
-                  maxLength={120}
-                  aria-invalid={Boolean(fieldErrors.campus) || undefined}
-                  value={campus}
-                  onChange={(event) => setCampus(event.target.value)}
-                />
-              </Field>
-
-              <Field label="Faculty" htmlFor="prof-faculty" error={fieldErrors.faculty}>
-                <input
-                  id="prof-faculty"
-                  className="input"
-                  maxLength={120}
-                  aria-invalid={Boolean(fieldErrors.faculty) || undefined}
-                  value={faculty}
-                  onChange={(event) => setFaculty(event.target.value)}
-                />
-              </Field>
-
-              <Field label="Degree / Programme" htmlFor="prof-degree" error={fieldErrors.degree}>
-                <input
-                  id="prof-degree"
-                  className="input"
-                  maxLength={200}
-                  aria-invalid={Boolean(fieldErrors.degree) || undefined}
-                  value={degree}
-                  onChange={(event) => setDegree(event.target.value)}
-                />
-              </Field>
-
-              <Field label="Year of study" htmlFor="prof-year" error={fieldErrors.yearOfStudy}>
-                <input
-                  id="prof-year"
-                  type="number"
-                  min={1}
-                  max={10}
-                  className="input"
-                  aria-invalid={Boolean(fieldErrors.yearOfStudy) || undefined}
-                  value={yearOfStudy}
-                  onChange={(event) => setYearOfStudy(event.target.value)}
-                />
-              </Field>
-
-              <Field label="Move-in month" htmlFor="prof-movein" hint="e.g. 2026-09">
-                <input
-                  id="prof-movein"
-                  className="input"
-                  maxLength={20}
-                  value={moveInMonth}
-                  onChange={(event) => setMoveInMonth(event.target.value)}
-                />
-              </Field>
-
               <Field label="Gender" htmlFor="prof-gender" error={fieldErrors.gender}>
                 <select
                   id="prof-gender"
+                  {...feedback('gender')}
                   className="select"
-                  value={gender}
-                  onChange={(event) => setGender(event.target.value)}
+                  value={draft.gender}
+                  onChange={(event) => store.edit('gender', event.target.value)}
                 >
                   <option value="">Not specified</option>
                   <option value="MALE">Male</option>
@@ -352,87 +392,167 @@ function ProfileEditor({ currentUserId }: { currentUserId: number }) {
                   <option value="OTHER">Other</option>
                 </select>
               </Field>
-
+              <Field label="Move-in month" htmlFor="prof-movein" hint="e.g. 2026-09" error={fieldErrors.moveInMonth}>
+                <input
+                  id="prof-movein"
+                  {...feedback('moveInMonth')}
+                  className="input"
+                  maxLength={20}
+                  placeholder="e.g. 2026-09"
+                  value={draft.moveInMonth}
+                  onChange={(event) => store.edit('moveInMonth', event.target.value)}
+                />
+              </Field>
               <Field
                 label="Short bio"
                 htmlFor="prof-bio"
                 span2
                 error={fieldErrors.bio}
-                rightLabel={<span className="app-caption">{bio.length}/800</span>}
+                rightLabel={<span className="app-caption">{draft.bio.length}/800</span>}
               >
                 <textarea
                   id="prof-bio"
+                  {...feedback('bio')}
                   className="textarea"
                   maxLength={800}
-                  aria-invalid={Boolean(fieldErrors.bio) || undefined}
-                  value={bio}
-                  onChange={(event) => setBio(event.target.value)}
+                  value={draft.bio}
+                  onChange={(event) => store.edit('bio', event.target.value)}
                 />
               </Field>
             </div>
-
-            <hr className="app-drawer-divider" />
-            <h2 className="app-h2">Contact &amp; privacy</h2>
-
-            <label className="checkbox-row" htmlFor="prof-contact-visible">
+            <div className="field-grid skybridge-fields" hidden={section !== 'academic'}>
+              <Field label="Campus / University" htmlFor="prof-campus" error={fieldErrors.campus}>
+                <input
+                  id="prof-campus"
+                  {...feedback('campus')}
+                  className="input"
+                  maxLength={120}
+                  value={draft.campus}
+                  onChange={(event) => store.edit('campus', event.target.value)}
+                />
+              </Field>
+              <Field label="Faculty" htmlFor="prof-faculty" error={fieldErrors.faculty}>
+                <input
+                  id="prof-faculty"
+                  {...feedback('faculty')}
+                  className="input"
+                  maxLength={120}
+                  value={draft.faculty}
+                  onChange={(event) => store.edit('faculty', event.target.value)}
+                />
+              </Field>
+              <Field label="Degree / Programme" htmlFor="prof-degree" error={fieldErrors.degree}>
+                <input
+                  id="prof-degree"
+                  {...feedback('degree')}
+                  className="input"
+                  maxLength={200}
+                  value={draft.degree}
+                  onChange={(event) => store.edit('degree', event.target.value)}
+                />
+              </Field>
+              <Field label="Year of study" htmlFor="prof-year" error={fieldErrors.yearOfStudy}>
+                <input
+                  id="prof-year"
+                  {...feedback('yearOfStudy')}
+                  type="number"
+                  min={1}
+                  max={10}
+                  className="input"
+                  value={draft.yearOfStudy}
+                  onChange={(event) => store.edit('yearOfStudy', event.target.value)}
+                />
+              </Field>
+            </div>
+            <section className="skybridge-photos" hidden={section !== 'academic'} aria-labelledby="skybridge-uploads-title">
+              <h3 id="skybridge-uploads-title">Photo uploads</h3>
+              {(['profile', 'cover'] as const).map(kind => (
+                <label key={kind} className="skybridge-upload" htmlFor={`upload-${kind}-photo`}>
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 16V3m-5 5 5-5 5 5M3 14v6h18v-6" />
+                  </svg>
+                  <span id={`upload-${kind}-label`}>Upload {kind} photo</span>
+                  <span aria-hidden="true" className="skybridge-upload-action">Choose file</span>
+                  <span className="skybridge-upload-filename" id={`upload-${kind}-selection`}>
+                    {selectedFilenames?.[kind] ?? 'No file chosen'}
+                  </span>
+                  <input id={`upload-${kind}-photo`} type="file" className="app-sr-only"
+                    aria-labelledby={`upload-${kind}-label`}
+                    aria-describedby={`skybridge-upload-guidance upload-${kind}-selection`}
+                    accept="image/png,image/jpeg,image/webp" disabled={upload[kind] === 'busy'}
+                    onChange={event => void handlePhotoUpload(event, kind)} />
+                </label>
+              ))}
+              <p id="skybridge-upload-guidance">PNG, JPEG, or WebP up to 5 MB. Photos save when uploaded.</p>
+            </section>
+            <div className="field-grid skybridge-fields" hidden={section !== 'contact'}>
+            <label className="checkbox-row field--span2" htmlFor="prof-contact-visible">
               <input
                 id="prof-contact-visible"
                 type="checkbox"
-                checked={contactVisible}
-                onChange={(event) => setContactVisible(event.target.checked)}
+                checked={draft.contactVisible}
+                  {...feedback('contactVisible')}
+                onChange={(event) => store.edit('contactVisible', event.target.checked)}
               />
               <div>
                 <div className="field-label">Share contact details with accepted matches</div>
-                <p className="field-hint">
+                <p id="prof-contact-visible-hint" className="field-hint">
                   Phone and social links remain hidden from discovery and unaccepted visitors even when enabled.
                 </p>
               </div>
             </label>
 
-            <div className="field-grid">
+
               <Field label="Phone number" htmlFor="prof-phone" error={fieldErrors.phone}>
                 <input
                   id="prof-phone"
+                  {...feedback('phone')}
                   className="input"
                   maxLength={50}
-                  value={phone}
-                  onChange={(event) => setPhone(event.target.value)}
+                  value={draft.phone}
+                  onChange={(event) => store.edit('phone', event.target.value)}
                 />
               </Field>
-
               <Field label="Facebook profile URL" htmlFor="prof-facebook" error={fieldErrors.facebookUrl}>
                 <input
                   id="prof-facebook"
+                  {...feedback('facebookUrl')}
                   className="input"
                   maxLength={300}
                   placeholder="https://facebook.com/username"
-                  aria-invalid={Boolean(fieldErrors.facebookUrl) || undefined}
-                  value={facebookUrl}
-                  onChange={(event) => setFacebookUrl(event.target.value)}
+                  value={draft.facebookUrl}
+                  onChange={(event) => store.edit('facebookUrl', event.target.value)}
                 />
               </Field>
-
               <Field label="Instagram profile URL" htmlFor="prof-instagram" error={fieldErrors.instagramUrl}>
                 <input
                   id="prof-instagram"
+                  {...feedback('instagramUrl')}
                   className="input"
                   maxLength={300}
                   placeholder="https://instagram.com/username"
-                  aria-invalid={Boolean(fieldErrors.instagramUrl) || undefined}
-                  value={instagramUrl}
-                  onChange={(event) => setInstagramUrl(event.target.value)}
+                  value={draft.instagramUrl}
+                  onChange={(event) => store.edit('instagramUrl', event.target.value)}
                 />
               </Field>
             </div>
-
-            <div className="btn-row" style={{ justifyContent: 'flex-end' }}>
-              <Button type="submit" loading={saving}>
-                {saving ? 'Saving profile...' : 'Save profile'}
-              </Button>
+            {(['profile', 'cover'] as const).map(kind => upload[kind] && (
+              <p key={kind} className="skybridge-photo-status" role={upload[kind] === 'failed' ? 'alert' : 'status'}>
+                {upload[kind] === 'failed' ? uploadError[kind]
+                  : upload[kind] === 'busy' ? `Uploading ${kind} photograph…`
+                  : kind === 'profile' ? 'Profile photo updated.' : 'Cover photo updated.'}
+              </p>
+            ))}
+            <div className="skybridge-save">
+              <p role="status">{pending ? 'Saving profile…'
+                : outcome === 'saved' ? (dirty ? 'Profile saved. Newer edits remain unsaved.' : 'Profile saved.')
+                : dirty ? 'Unsaved changes' : 'No unsaved changes'}</p>
+              <Button type="submit" size="sm" loading={Boolean(pending)}>Save profile</Button>
             </div>
           </form>
+          )}
         </div>
-      )}
-    </AppShell>
-  )
+      </div>
+    </div>
+  </AppShell>
 }

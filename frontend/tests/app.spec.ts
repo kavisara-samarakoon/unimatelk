@@ -188,7 +188,7 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
     }
 
     if (path === '/api/profile/me/profile-photo' && req.method() === 'POST') {
-      const nextUrl = '/uploads/profiles/11/profile-synthetic.png'
+      const nextUrl = '/uploads/profiles/11/profile-11.png'
       profile.profilePhotoPath = nextUrl
       user.picture = nextUrl
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ url: nextUrl }) })
@@ -196,7 +196,7 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
     }
 
     if (path === '/api/profile/me/cover-photo' && req.method() === 'POST') {
-      const nextUrl = '/uploads/profiles/11/cover-synthetic.png'
+      const nextUrl = '/uploads/profiles/11/cover-11.png'
       profile.coverPhotoPath = nextUrl
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ url: nextUrl }) })
       return
@@ -437,15 +437,18 @@ test('F06 profile edit, safe URL validation, PNG photo uploads, and F07 nullable
   await setupMockBackend(page, { authenticated: true })
   await page.goto('/welcome/profile')
 
+  await page.getByRole('button', { name: 'Contact preferences' }).click()
   await page.getByLabel('Facebook profile URL').fill('javascript:alert(1)')
   await page.getByRole('button', { name: 'Save profile' }).click()
   await expect(page.getByText(/without script schemes/i)).toBeVisible()
 
   await page.getByLabel('Facebook profile URL').fill('https://facebook.com/kasun.perera')
+  await page.getByRole('button', { name: 'Personal details' }).click()
   await page.getByLabel('Short bio').fill('Early riser looking for quiet roommates.')
   await page.getByRole('button', { name: 'Save profile' }).click()
   await expect(page.getByText('Profile saved.')).toBeVisible()
 
+  await page.getByRole('button', { name: 'Academic & photographs', exact: true }).click()
   await page.locator('#upload-profile-photo').setInputFiles({
     name: 'avatar.png',
     mimeType: 'image/png',
@@ -1025,7 +1028,7 @@ test('T04-02 & T04-03 session logout stays truthful on failure/ambiguity and rej
   serverAuthed = true
   scenario = { logoutStatus: 200, postLogoutMeStatus: 200 }
   await page.goto('/welcome/profile')
-  await expect(page.getByRole('heading', { name: 'Your student profile' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Your journey. Your identity.' })).toBeVisible()
   scenario = { logoutStatus: 200, postLogoutMeStatus: 200, delayedPreLogoutMe: true }
   await page.getByRole('button', { name: 'Save profile' }).click()
   // Wait briefly for PUT /api/my/profile to start delayed refresh /api/me, then sign out
@@ -1379,3 +1382,456 @@ test('UXR-03 keeps available dashboard activity visible when recommendations fai
   await expect(page.getByRole('link', { name: /Connection requests/ })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
 })
+
+test('Skybridge keeps a single draft across sections, theme, navigation and public preview', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.route('**/api/profiles/11', route => route.fulfill({
+    json: { userId: 11, name: 'Confirmed profile', gender: 'MALE', bio: 'Previously saved bio' },
+  }))
+  await page.goto('/welcome/profile')
+  const name = page.getByLabel('Display name')
+  await expect(name).toHaveValue('Kasun Perera')
+  await expect(page.getByText('No unsaved changes', { exact: true })).toBeVisible()
+  await name.fill('Unpublished replacement')
+  await page.getByRole('button', { name: 'Academic & photographs' }).click()
+  await page.getByLabel('Faculty').fill('Unpublished faculty')
+  await page.getByRole('button', { name: /switch to .* theme/i }).click()
+  await expect(page.getByLabel('Faculty')).toHaveValue('Unpublished faculty')
+  await page.getByRole('link', { name: 'Preview public view' }).click()
+  await expect(page.getByRole('heading', { name: 'Confirmed profile' })).toBeVisible()
+  await expect(page.getByText('Unpublished replacement')).toHaveCount(0)
+  await page.goBack()
+  await expect(name).toHaveValue('Unpublished replacement')
+  await page.getByRole('button', { name: 'Academic & photographs' }).click()
+  await expect(page.getByLabel('Faculty')).toHaveValue('Unpublished faculty')
+  await page.getByRole('link', { name: 'Discover', exact: true }).first().click()
+  await page.goBack()
+  await expect(name).toHaveValue('Unpublished replacement')
+  await expect(page.getByText('Unsaved changes', { exact: true })).toBeVisible()
+  const storage = await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))
+  expect(storage).not.toContain('Unpublished replacement')
+  await page.reload()
+  await expect(name).toHaveValue('Kasun Perera')
+})
+
+test('Skybridge identity photograph actions reuse uploads and keep geometry stable', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.goto('/welcome/profile')
+  const identity = page.getByRole('complementary', { name: /Your journey/ })
+  const pair = identity.locator('.skybridge-photo-pair')
+  const portrait = pair.locator('.skybridge-portrait')
+  const cover = pair.locator('.skybridge-cover')
+  await expect(portrait).toHaveText('KP')
+  await expect(cover.getByRole('img', { name: 'No cover photograph' })).toBeVisible()
+  const sizes = await pair.locator('.skybridge-portrait, .skybridge-cover').evaluateAll(elements =>
+    elements.map(element => [element.getBoundingClientRect().width, element.getBoundingClientRect().height]))
+  const portraitHeight = await portrait.evaluate(element => element.getBoundingClientRect().height)
+  expect(sizes.map(([, height]) => height)).toEqual([portraitHeight, portraitHeight])
+  const image = { name: 'profile-picture.png', mimeType: 'image/png', buffer: ONE_BY_ONE_PNG }
+
+  await identity.getByRole('button', { name: 'Edit cover photograph' }).click()
+  const uploadCover = page.getByLabel('Upload cover photo')
+  await expect(uploadCover).toBeFocused()
+  await uploadCover.setInputFiles(image)
+  await expect(cover.getByRole('img', { name: 'Profile cover photograph' })).toHaveAttribute('src', '/uploads/profiles/11/cover-11.png')
+  await expect(page.locator('.skybridge-work img')).toHaveCount(0)
+
+  await identity.getByRole('button', { name: 'Edit profile photograph' }).click()
+  const uploadPortrait = page.getByLabel('Upload profile photo')
+  await expect(uploadPortrait).toBeFocused()
+  await uploadPortrait.setInputFiles(image)
+  await expect(portrait.getByRole('img', { name: 'Kasun Perera avatar' })).toHaveAttribute('src', '/uploads/profiles/11/profile-11.png')
+  await expect.poll(() => pair.locator('img').evaluateAll(images =>
+    images.every(imageNode => (imageNode as HTMLImageElement).naturalWidth > 0))).toBe(true)
+  expect(await pair.locator('.skybridge-portrait, .skybridge-cover').evaluateAll(elements =>
+    elements.map(element => [element.getBoundingClientRect().width, element.getBoundingClientRect().height]))).toEqual(sizes)
+})
+
+test('Skybridge glass sections retain a single draft and the academic university field', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.goto('/welcome/profile')
+  const identity = page.getByRole('complementary', { name: /Your journey/ })
+  const sections = page.getByRole('navigation', { name: 'Profile editing sections' })
+  const personal = sections.getByRole('button', { name: 'Personal details' })
+  const academic = sections.getByRole('button', { name: 'Academic & photographs' })
+  await expect(sections.getByRole('button')).toHaveCount(3)
+  await expect(sections.getByRole('button').locator('span[aria-hidden=true]')).toHaveText(['01', '02', '03'])
+  await expect(sections.getByRole('button', { name: 'Photographs', exact: true })).toHaveCount(0)
+  await expect(identity.getByRole('heading', { name: 'Kasun Perera' })).toBeVisible()
+  await expect(identity.getByText('University of Colombo')).toHaveCount(0)
+  await expect(personal).toHaveAttribute('aria-pressed', 'true')
+  const name = page.getByLabel('Display name')
+  expect(parseFloat(await name.evaluate(el => getComputedStyle(el).borderTopLeftRadius))).toBeGreaterThan(0)
+  await name.fill('Unsaved display name')
+  await page.getByLabel('Gender', { exact: true }).selectOption('FEMALE')
+  await academic.focus()
+  await page.keyboard.press('Enter')
+  await expect(academic).toHaveAttribute('aria-pressed', 'true')
+  await expect(personal).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByRole('heading', { name: 'Academic details & photographs' })).toBeFocused()
+  await expect(page.getByLabel('Campus / University')).toHaveValue('University of Colombo')
+  for (const label of ['Faculty', 'Degree / Programme', 'Year of study', 'Upload profile photo', 'Upload cover photo']) {
+    await expect(page.getByLabel(label, { exact: true })).toBeAttached()
+  }
+  await expect(page.locator('.skybridge-work .skybridge-cover, .skybridge-work .skybridge-portrait')).toHaveCount(0)
+  await page.getByLabel('Year of study').fill('11')
+  await personal.click()
+  await expect(name).toHaveValue('Unsaved display name')
+  await expect(page.getByLabel('Gender', { exact: true })).toHaveValue('FEMALE')
+  await page.getByRole('button', { name: 'Save profile' }).click()
+  await expect(page.getByLabel('Year of study')).toBeFocused()
+  await expect(page.getByLabel('Year of study')).toHaveAccessibleDescription('Study year must be between 1 and 10.')
+})
+
+test('Skybridge combined workspace retains a saved cover and academic draft when replacement fails', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const release = deferred<void>()
+  const started = deferred<void>()
+  let attempts = 0
+  await page.route('**/api/profile/me/cover-photo', async route => {
+    if (++attempts === 1) return route.fallback()
+    started.resolve()
+    await release.promise
+    await route.fulfill({ status: 422, json: { message: 'Cover photo rejected.' } })
+  })
+  const coverFile = { name: 'review-cover.png', mimeType: 'image/png', buffer: ONE_BY_ONE_PNG }
+  try {
+    await page.goto('/welcome/profile')
+    await page.getByRole('button', { name: 'Edit cover photograph' }).click()
+    const coverInput = page.getByLabel('Upload cover photo', { exact: true })
+    await expect(coverInput).toBeFocused()
+    await coverInput.setInputFiles(coverFile)
+    const cover = page.getByRole('img', { name: 'Profile cover photograph' })
+    await expect(cover).toHaveAttribute('src', '/uploads/profiles/11/cover-11.png')
+    const faculty = page.getByLabel('Faculty')
+    await faculty.fill('Faculty draft')
+    await coverInput.setInputFiles({ ...coverFile, name: 'replacement-cover.png' })
+    await started.promise
+    await expect(coverInput).toBeDisabled()
+    await expect(page.getByText('replacement-cover.png', { exact: true })).toBeVisible()
+    await expect(page.getByRole('status').filter({ hasText: 'Uploading cover photograph' })).toBeVisible()
+    release.resolve()
+    await expect(page.getByRole('alert').filter({ hasText: 'Cover photo rejected.' })).toBeVisible()
+    await expect(cover).toHaveAttribute('src', '/uploads/profiles/11/cover-11.png')
+    await expect(faculty).toHaveValue('Faculty draft')
+    await page.getByRole('button', { name: 'Save profile' }).click()
+    await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible()
+    await expect(faculty).toHaveValue('Faculty draft')
+  } finally {
+    release.resolve()
+  }
+})
+
+for (const status of [200, 503]) {
+  test(`Skybridge preserves newer edits during a delayed ${status} save`, async ({ page }) => {
+    await setupMockBackend(page, { authenticated: true })
+    const started = deferred<void>()
+    const release = deferred<void>()
+    const writes: { name: string; bio: string }[] = []
+    await page.route('**/api/my/profile', async route => {
+      if (route.request().method() !== 'PUT') return route.fallback()
+      const input = route.request().postDataJSON() as { name: string; bio: string }
+      writes.push(input)
+      if (writes.length === 1) {
+        started.resolve()
+        await release.promise
+      }
+      const code = writes.length === 1 ? status : 200
+      await route.fulfill({ status: code, json: code === 200 ? {
+        ...input, userId: 11, name: input.name.toUpperCase(),
+      } : {} })
+    })
+    try {
+      await page.goto('/welcome/profile')
+      const name = page.getByLabel('Display name')
+      const bio = page.getByLabel('Short bio')
+      const save = page.getByRole('button', { name: 'Save profile' })
+      await name.fill('   initial write   ')
+      await bio.fill('Initial bio')
+      await save.click()
+      await started.promise
+      await expect(save).toBeDisabled()
+      await bio.fill('Newer bio')
+      await expect(bio).toBeEnabled()
+      release.resolve()
+      await expect(page.getByText(status === 200
+        ? 'Profile saved. Newer edits remain unsaved.' : 'The save could not be confirmed. Your edits are still here.')).toBeVisible()
+      await expect(name).toHaveValue(status === 200 ? 'INITIAL WRITE' : '   initial write   ')
+      await expect(bio).toHaveValue('Newer bio')
+      expect(writes.map(write => write.bio)).toEqual(['Initial bio'])
+      await save.click()
+      await expect(page.getByText('Profile saved.', { exact: true })).toBeVisible()
+      expect(writes.map(write => write.bio)).toEqual(['Initial bio', 'Newer bio'])
+    } finally {
+      release.resolve()
+    }
+  })
+}
+
+test('Skybridge focuses the first invalid field in a different section and preserves other edits', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.goto('/welcome/profile')
+  await page.getByRole('button', { name: 'Academic & photographs' }).click()
+  await page.getByLabel('Year of study').fill('11')
+  await page.getByRole('button', { name: 'Personal details' }).click()
+  await page.getByLabel('Display name').fill('Still unsaved')
+  await page.getByRole('button', { name: 'Save profile' }).click()
+  await expect(page.getByLabel('Year of study')).toBeFocused()
+  await expect(page.getByLabel('Year of study')).toHaveAccessibleDescription('Study year must be between 1 and 10.')
+  await page.getByRole('button', { name: 'Personal details' }).click()
+  await expect(page.getByLabel('Display name')).toHaveValue('Still unsaved')
+})
+
+test('Skybridge photo updates remain independent of the draft and report failed replacements', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const uploaded = deferred<void>()
+  const release = deferred<void>()
+  let attempts = 0
+  await page.route('**/api/profile/me/profile-photo', async route => {
+    if (++attempts === 1) {
+      uploaded.resolve()
+      await release.promise
+      return route.fallback()
+    }
+    await route.fulfill({ status: 422, json: { message: 'Invalid photo content.' } })
+  })
+  const image = { name: 'avatar.png', mimeType: 'image/png', buffer: ONE_BY_ONE_PNG }
+  try {
+    await page.goto('/welcome/profile')
+    await page.getByRole('button', { name: 'Academic & photographs', exact: true }).click()
+    await page.getByLabel('Faculty').fill('Unsaved academic value')
+    await page.locator('#upload-profile-photo').setInputFiles(image)
+    await uploaded.promise
+    await expect(page.getByRole('status').filter({ hasText: 'Uploading profile photograph' })).toBeVisible()
+    await page.getByRole('button', { name: 'Personal details' }).click()
+    await page.getByLabel('Display name').fill('Keep this newer edit')
+    release.resolve()
+    await expect(page.getByText('Profile photo updated.')).toBeVisible()
+    await expect(page.getByLabel('Display name')).toHaveValue('Keep this newer edit')
+    await page.getByRole('button', { name: 'Academic & photographs', exact: true }).click()
+    await page.locator('#upload-profile-photo').setInputFiles(image)
+    await expect(page.getByText('Invalid photo content.')).toBeVisible()
+    await expect(page.getByLabel('Faculty')).toHaveValue('Unsaved academic value')
+    await expect(page.locator('.skybridge-identity img[alt$=" avatar"]')).toHaveAttribute('src', '/uploads/profiles/11/profile-11.png')
+  } finally { release.resolve() }
+})
+
+test('Skybridge isolates an old upload and draft after signing in as another account', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const started = deferred<void>()
+  const release = deferred<void>()
+  const oldResponse = deferred<void>()
+  let switched = false
+  await page.route('**/api/profile/me/profile-photo', async route => {
+    started.resolve()
+    await release.promise
+    try { await route.fulfill({ json: { url: '/uploads/profiles/11/profile-11.png' } }) }
+    finally { oldResponse.resolve() }
+  })
+  await page.route('**/api/auth/login', route => {
+    switched = true
+    return route.fallback()
+  })
+  await page.route('**/api/me', route => switched
+    ? route.fulfill({ json: { authenticated: true, userId: 12, id: 12, name: 'Second student', status: 'ACTIVE' } })
+    : route.fallback())
+  await page.route('**/api/my/profile', route => switched && route.request().method() === 'GET'
+    ? route.fulfill({ json: { userId: 12, name: 'Second student', campus: 'Campus', degree: 'Computing', yearOfStudy: 2, gender: 'FEMALE' } })
+    : route.fallback())
+
+  try {
+    await page.goto('/welcome/profile')
+    const name = page.getByLabel('Display name')
+    await name.fill('Private first account draft')
+    await page.getByRole('button', { name: 'Academic & photographs', exact: true }).click()
+    await page.locator('#upload-profile-photo').setInputFiles({
+      name: 'avatar.png', mimeType: 'image/png', buffer: ONE_BY_ONE_PNG,
+    })
+    await started.promise
+    await page.getByRole('button', { name: 'Account menu' }).click()
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+    await expect(page).toHaveURL(/\/welcome\/signin/)
+    await page.locator('[name=email]').fill('second@campus.invalid')
+    await page.locator('[name=password]').fill('synthetic-password')
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(page).toHaveURL(/\/(?:dashboard|profile)(?:$|\?)/)
+    if (!new URL(page.url()).pathname.endsWith('/profile')) {
+      await page.getByRole('button', { name: 'Account menu' }).click()
+      await page.getByRole('link', { name: /my profile/i }).click()
+    }
+    await expect(name).toHaveValue('Second student')
+    release.resolve()
+    await oldResponse.promise
+    await expect(name).toHaveValue('Second student')
+    await expect(page.getByText('Profile photo updated.')).toHaveCount(0)
+    await expect(page.locator('img[src="/uploads/profiles/11/profile-11.png"]')).toHaveCount(0)
+  } finally { release.resolve() }
+})
+
+test('Skybridge can retry an initial failed profile read', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.route('**/api/my/profile', route => route.fulfill({ status: 503, json: {} }), { times: 1 })
+  await page.goto('/welcome/profile')
+  await expect(page.getByRole('button', { name: 'Save profile' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Retry profile' }).click()
+  await expect(page.getByLabel('Display name')).toHaveValue('Kasun Perera')
+})
+
+test('Skybridge R01 announces readable validation and focuses the invalid control in each section', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.addInitScript(() => localStorage.setItem('unimatelk-theme', 'light'))
+  await page.goto('/welcome/profile')
+
+  for (const [section, field, invalid, restored, description] of [
+    ['Personal details', 'Display name', '', 'Kasun Perera', 'Name cannot be blank.'],
+    ['Academic & photographs', 'Year of study', '11', '2', 'Study year must be between 1 and 10.'],
+    ['Contact preferences', 'Facebook profile URL', 'data:text/plain,fixture', 'https://facebook.com/kasun', 'Enter a valid link'],
+  ] as const) {
+    await page.getByRole('button', { name: section, exact: true }).click()
+    const input = page.getByLabel(field, { exact: true })
+    await input.fill(invalid)
+    const otherSection = section === 'Contact preferences' ? 'Personal details' : 'Contact preferences'
+    await page.getByRole('button', { name: otherSection, exact: true }).click()
+    await page.getByRole('button', { name: 'Save profile' }).click()
+
+    const alert = page.getByRole('alert').filter({ hasText: 'Fix the highlighted profile fields' })
+    await expect(alert).toBeVisible()
+    await expect(input).toBeFocused()
+    await expect(input).toHaveAccessibleDescription(new RegExp(description))
+    const contrast = await alert.evaluate(element => {
+      const style = getComputedStyle(element)
+      function luminance(color: string) {
+        const channels = color.match(/\d+/g)?.map(Number)
+        if (!channels || channels.length !== 3) throw new Error('Expected an opaque color')
+        const [red, green, blue] = channels
+        if (red === undefined || green === undefined || blue === undefined) throw new Error('Expected RGB channels')
+        const linear = (value: number) => {
+          const channel = value / 255
+          return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4
+        }
+        return .2126 * linear(red) + .7152 * linear(green) + .0722 * linear(blue)
+      }
+      const ink = luminance(style.color)
+      const background = luminance(style.backgroundColor)
+      return (Math.max(ink, background) + .05) / (Math.min(ink, background) + .05)
+    })
+    expect(contrast).toBeGreaterThanOrEqual(4.5)
+    await input.fill(restored)
+  }
+})
+
+test('Skybridge R02 keeps localized contrast support on upload and save announcements', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const started = deferred<void>()
+  const release = deferred<void>()
+  await page.route('**/api/my/profile', async route => {
+    if (route.request().method() === 'PUT') {
+      started.resolve()
+      await release.promise
+    }
+    await route.fallback()
+  })
+  await page.route('**/api/profile/me/cover-photo', route =>
+    route.fulfill({ status: 422, json: { message: 'Cover photo rejected.' } }))
+
+  try {
+    await page.setViewportSize({ width: 1366, height: 768 })
+    await page.addInitScript(() => localStorage.setItem('unimatelk-theme', 'light'))
+    await page.goto('/welcome/profile')
+    await page.getByRole('button', { name: 'Academic & photographs' }).click()
+    const status = page.locator('.skybridge-save').getByRole('status')
+    const hasLocalBacking = (element: Element) => {
+      const backing = getComputedStyle(element, '::before')
+      return backing.backgroundImage.match(/radial-gradient/g)?.length === 3 && backing.maskImage.includes('linear-gradient')
+    }
+    const guidance = page.getByText('PNG, JPEG, or WebP up to 5 MB. Photos save when uploaded.')
+    await expect(guidance).toBeVisible()
+    expect(await guidance.evaluate(hasLocalBacking)).toBe(true)
+    await expect(status).toHaveText('No unsaved changes')
+    await page.getByLabel('Faculty').fill('Draft faculty')
+    await expect(status).toHaveText('Unsaved changes')
+    await page.getByRole('button', { name: 'Save profile' }).click()
+    await started.promise
+    await expect(status).toHaveText('Saving profile…')
+    expect(await status.evaluate(hasLocalBacking)).toBe(true)
+    release.resolve()
+    await expect(status).toHaveText('Profile saved.')
+
+    await page.getByLabel('Upload cover photo', { exact: true }).setInputFiles({
+      name: 'cover.png', mimeType: 'image/png', buffer: ONE_BY_ONE_PNG,
+    })
+    const error = page.getByRole('alert').filter({ hasText: 'Cover photo rejected.' })
+    await expect(error).toBeVisible()
+    expect(await error.evaluate(hasLocalBacking)).toBe(true)
+  } finally {
+    release.resolve()
+  }
+})
+
+test('Skybridge R04 changes only the initials foreground across themes', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.addInitScript(() => localStorage.setItem('unimatelk-theme', 'light'))
+  await page.goto('/welcome/profile')
+  const portrait = page.locator('.skybridge-portrait')
+  await expect(portrait).toHaveText('KP')
+  const material = (element: Element) => {
+    const style = getComputedStyle(element)
+    const { width, height } = element.getBoundingClientRect()
+    return { color: style.color, fill: style.backgroundImage, width, height }
+  }
+  const light = await portrait.evaluate(material)
+  await page.getByRole('button', { name: /switch to dark theme/i }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  const dark = await portrait.evaluate(material)
+  expect(dark.color).not.toBe(light.color)
+  expect(dark).toEqual({ ...light, color: dark.color })
+})
+
+for (const width of [320, 390]) {
+  test(`Skybridge R03 and R05 keep both file inputs operable with the full focus ring visible at ${width}px`, async ({ page, browserName }) => {
+    await setupMockBackend(page, { authenticated: true })
+    await page.setViewportSize({ width, height: 844 })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.goto('/welcome/profile')
+    await page.getByRole('button', { name: 'Academic & photographs' }).click()
+    const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
+    const portrait = page.getByLabel('Upload profile photo', { exact: true })
+    const cover = page.getByLabel('Upload cover photo', { exact: true })
+
+    for (const theme of ['dark', 'light']) {
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+      await page.getByLabel('Year of study').focus()
+      for (const [input, shortcut] of [
+        [portrait, 'Edit profile photograph'],
+        [cover, 'Edit cover photograph'],
+      ] as const) {
+        await page.keyboard.press(tab)
+        await expect(input).toBeFocused()
+        const measure = () => input.evaluate(element => {
+          const row = (element as HTMLInputElement).labels?.[0]
+          if (!row) throw new Error('Expected the visible upload label')
+          const dock = document.querySelector('.flow-nav')?.getBoundingClientRect()
+          const header = document.querySelector('.flow-header')?.getBoundingClientRect()
+          if (!dock || !header) throw new Error('Expected the mobile dock and header')
+          const bounds = row.getBoundingClientRect()
+          const style = getComputedStyle(row)
+          return { clearance: Math.min(dock.top - bounds.bottom, bounds.top - header.bottom),
+            outline: parseFloat(style.outlineWidth), companion: style.boxShadow }
+        })
+        await expect.poll(async () => (await measure()).clearance).toBeGreaterThanOrEqual(6)
+        expect((await measure()).outline).toBe(2)
+        expect((await measure()).companion).toContain('6px')
+        const chooser = page.waitForEvent('filechooser')
+        await page.keyboard.press('Space')
+        expect(await (await chooser).element().getAttribute('id')).toBe(await input.getAttribute('id'))
+
+        await page.getByRole('button', { name: shortcut }).click()
+        await expect(input).toBeFocused()
+        await expect.poll(async () => (await measure()).clearance).toBeGreaterThanOrEqual(6)
+      }
+      await page.keyboard.press(tab === 'Alt+Tab' ? 'Alt+Shift+Tab' : 'Shift+Tab')
+      await expect(portrait).toBeFocused()
+      if (theme === 'dark') await page.getByRole('button', { name: /switch to light theme/i }).click()
+    }
+  })
+}

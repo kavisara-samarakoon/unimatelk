@@ -1,0 +1,612 @@
+.flow-shell:has(.skybridge) {
+  --skybridge-paper: #102a35;
+  --skybridge-ink: #fcf8f3;
+  --skybridge-muted: #e1edf3;
+  --skybridge-accent: #ffc3a5;
+  --skybridge-edge: rgb(220 245 255 / 72%);
+  --skybridge-rim: rgb(209 240 253 / 63%);
+  --skybridge-panel-solid: #1b3947;
+  --skybridge-panel-tint: rgb(17 41 53 / 15%);
+  --skybridge-panel-glint: rgb(225 249 255 / 31%);
+  --skybridge-panel-heading: #030e18;
+  --skybridge-initials: #fff5eb;
+  --skybridge-danger-ink: #6e2925;
+  --skybridge-danger-fill: #fff2ed;
+  --skybridge-danger-edge: #be7063;
+  --skybridge-field: rgb(1 24 35 / 12%);
+  --skybridge-chip: rgb(33 72 89 / 46%);
+  --skybridge-chip-active: rgb(121 60 43 / 51%);
+  color: var(--skybridge-ink);
+  background: var(--skybridge-paper);
+}
+
+:root[data-theme="dark"] .flow-shell:has(.skybridge) {
+  --skybridge-paper: #071523;
+  --skybridge-panel-solid: #112b41;
+  --skybridge-panel-tint: rgb(14 33 53 / 15%);
+  --skybridge-panel-glint: rgb(188 230 255 / 35%);
+  --skybridge-panel-heading: #f1f7fe;
+  --skybridge-initials: #eef8ff;
+  --skybridge-danger-ink: #ffe5dd;
+  --skybridge-danger-fill: #40252e;
+  --skybridge-danger-edge: #af716f;
+}
+
+.flow-shell:has(.skybridge) > .app-main {
+  width: min(100% - 10.65vw, 100rem);
+  max-width: none;
+  margin-inline: max(6.65vw, calc((100% - 100rem) / 2)) auto;
+  padding: 0;
+}
+
+.skybridge-artwork {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto;
+  height: max(42rem, 100svh);
+  pointer-events: none;
+}
+
+:root[data-theme="light"] .skybridge-artwork[data-artwork-theme="dark"],
+:root[data-theme="dark"] .skybridge-artwork[data-artwork-theme="light"] { visibility: hidden; }
+
+.skybridge-artwork picture { display: block; height: 100%; }
+.skybridge-artwork img { width: 100%; height: 100%; object-fit: cover; object-position: center; }
+
+/* On scrollable layouts, blend only where the photograph meets the page background. */
+@media (max-width: 60rem), (max-height: 48rem) {
+  .skybridge-artwork::after {
+    position: absolute;
+    inset: auto 0 0;
+    height: 2.5rem;
+    content: '';
+    background: linear-gradient(to top, var(--skybridge-paper),
+      color-mix(in srgb, var(--skybridge-paper) 20%, transparent) 45%, transparent);
+  }
+}
+
+.skybridge-diffusion {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  mask-image: var(--skybridge-diffusion-mask, linear-gradient(transparent, transparent));
+  filter: blur(7px);
+  opacity: .86;
+}
+
+.skybridge-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 38%) minmax(0, 51.35%);
+  justify-content: space-between;
+  align-items: start;
+  gap: 1.25rem;
+  padding: clamp(2rem, 5.35svh, 3.15rem) 0 3.65rem;
+}
+
+.skybridge-identity {
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  padding-inline-start: clamp(0rem, .48vw, .5rem);
+}
+
+/* A feathered shadow under the identity protects light text over exposed rock. */
+.skybridge-identity::before {
+  position: absolute;
+  inset: -2rem 8% -1.25rem -3rem;
+  z-index: -1;
+  pointer-events: none;
+  content: '';
+  background:
+    radial-gradient(ellipse at 33% 12%, rgb(3 17 25 / 81%) 12%, transparent 66%),
+    radial-gradient(ellipse at 35% 64%, rgb(7 27 34 / 72%), transparent 72%);
+}
+
+.skybridge h1 {
+  font-size: clamp(2.35rem, 3.83vw, 4rem);
+  line-height: 1;
+  font-weight: 750;
+  letter-spacing: -.055em;
+  margin: .72rem 0 .52rem;
+}
+
+.skybridge h1 span, .skybridge-preview, .skybridge-eyebrow { color: var(--skybridge-accent); }
+.skybridge h2 {
+  font-size: clamp(1.65rem, 2.79vw, 2.92rem);
+  line-height: 1.12;
+  font-weight: 720;
+  letter-spacing: -.038em;
+  margin: .78rem 0 .68rem;
+  overflow-wrap: anywhere;
+}
+
+.skybridge-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: .94rem;
+  font-size: clamp(.76rem, .98vw, 1rem);
+  font-weight: 740;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.skybridge-eyebrow::before { content: ''; flex: 0 0 2.35rem; height: 2px; background: currentColor; }
+.skybridge-copy { color: var(--skybridge-ink); font-size: clamp(1rem, 1.24vw, 1.32rem); line-height: 1.4; }
+
+.skybridge-student { margin: clamp(1rem, 1.16vw, 1.22rem) 0 1.35rem; }
+.skybridge-photo-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.06fr);
+  gap: clamp(.75rem, 1.26vw, 1.32rem);
+  width: min(100%, 31.5rem);
+  margin-bottom: clamp(.75rem, 1vw, 1.05rem);
+}
+
+.skybridge-student-photo { position: relative; min-width: 0; }
+.skybridge-portrait, .skybridge-cover {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--skybridge-rim);
+  border-radius: 1.55rem;
+  background:
+    radial-gradient(ellipse at 4% 4%, rgb(235 255 251 / 57%), transparent 59%),
+    linear-gradient(135deg, rgb(122 176 174 / 30%), rgb(35 92 130 / 34%));
+  box-shadow: inset 0 1px 1px rgb(245 254 255 / 50%), inset 0 -3px 12px rgb(185 223 250 / 22%), 0 5px 15px rgb(4 25 44 / 27%);
+}
+
+.skybridge-portrait { aspect-ratio: 1; font-weight: 770; font-size: clamp(1.85rem, 3.3vw, 3.4rem); color: var(--skybridge-initials); }
+.skybridge-portrait > span { position: relative; isolation: isolate; }
+.skybridge-portrait > span::before {
+  content: '';
+  position: absolute;
+  inset: -.18em -.46em;
+  z-index: -1;
+  background: radial-gradient(ellipse 73% 73% at center, rgb(7 27 38 / 53%) 48%, transparent 88%);
+}
+.skybridge-cover { aspect-ratio: 3 / 1; }
+.skybridge-photo-pair :is(.skybridge-portrait, .skybridge-cover) {
+  aspect-ratio: auto;
+  height: clamp(5rem, 8.2vw, 8.56rem);
+  border-radius: clamp(1.15rem, 2vw, 2.05rem);
+}
+
+.skybridge-portrait img, .skybridge-cover img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; min-height: 0;
+}
+
+.skybridge-portrait img { object-position: center 20%; }
+
+.skybridge-cover [role="img"] { display: grid; place-items: center; color: #deedf5; }
+.skybridge-cover svg { width: clamp(2.2rem, 3.4vw, 3.55rem); }
+
+.skybridge-edit-photo {
+  position: absolute;
+  right: -.24rem;
+  bottom: -.4rem;
+  width: clamp(2.75rem, 2.96vw, 3.1rem);
+  min-height: clamp(2.75rem, 2.96vw, 3.1rem);
+  padding: 0;
+  border-radius: 50%;
+  font-size: 1.3rem;
+}
+
+.skybridge-student-info { max-width: 100%; overflow-wrap: anywhere; }
+.skybridge-student-info h2 { margin: 0; font-size: clamp(1.4rem, 1.86vw, 1.96rem); }
+.skybridge-preview {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: .3rem;
+  font-size: clamp(.96rem, 1.12vw, 1.15rem);
+  font-weight: 660;
+}
+.skybridge-preview-hint { font-size: .82rem; color: var(--skybridge-muted); }
+
+.skybridge-sections { display: grid; width: min(100%, 30.9rem); gap: .55rem; margin-inline-start: -.5rem; }
+.skybridge-sections button {
+  min-width: 0;
+  min-height: clamp(2.75rem, 3.07vw, 3.2rem);
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: clamp(.65rem, 1.6vw, 1.68rem);
+  color: var(--skybridge-ink);
+  text-align: start;
+  padding: .35rem clamp(.85rem, 1.63vw, 1.7rem);
+  border: 1px solid rgb(201 234 248 / 60%);
+  border-radius: 999px;
+  background: radial-gradient(ellipse at 83% 117%, rgb(197 232 250 / 28%), transparent 56%), linear-gradient(95deg, rgb(2 20 28 / 29%), transparent 87%), var(--skybridge-chip);
+  box-shadow: inset 0 1px 5px rgb(218 243 255 / 29%), inset 0 -3px 12px rgb(178 225 245 / 18%);
+  font-size: clamp(.92rem, 1.13vw, 1.2rem);
+  font-weight: 560;
+}
+
+.skybridge-sections button[aria-pressed="true"] {
+  color: #ffe5d7;
+  border-color: #f5bfa6;
+  background: radial-gradient(ellipse at 49% 120%, rgb(255 159 111 / 28%), transparent 65%), linear-gradient(95deg, rgb(35 12 5 / 28%), transparent 91%), var(--skybridge-chip-active);
+  box-shadow: inset 0 1px 8px rgb(255 214 191 / 36%), inset 0 -2px 7px rgb(242 157 114 / 30%);
+  font-weight: 680;
+}
+
+.skybridge-sections button svg { width: 1.32rem; height: 1.32rem; }
+
+.skybridge-work {
+  --skybridge-ink: #fff;
+  --skybridge-edge: rgb(239 250 255 / 85%);
+  --skybridge-rim: rgb(218 244 255 / 72%);
+  position: relative;
+  min-width: 0;
+  min-height: clamp(33rem, 76svh, 45.7rem);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--skybridge-rim);
+  border-radius: clamp(2.45rem, 4.37vw, 4.56rem);
+  padding: clamp(1.55rem, 2.09vw, 2.2rem) clamp(1.3rem, 3.19vw, 3.33rem) clamp(1.6rem, 2.3vw, 2.4rem);
+  background:
+    radial-gradient(ellipse at 3% 0%, var(--skybridge-panel-glint), transparent 13%),
+    radial-gradient(ellipse at 100% 102%, var(--skybridge-panel-glint), transparent 15%),
+    var(--skybridge-panel-contrast, linear-gradient(transparent, transparent)),
+    var(--skybridge-panel-tint);
+  box-shadow: inset 0 1px 2px rgb(236 253 255 / 50%), inset 0 -2px 8px rgb(194 232 250 / 18%),
+    0 9px 28px rgb(2 19 36 / 12%);
+}
+
+.skybridge-photos :is(h3, p) { width: fit-content; max-width: 100%; }
+
+.skybridge-work form > .skybridge-copy,
+.skybridge-photos :is(h3, p),
+.skybridge-save p,
+.skybridge-photo-status { position: relative; isolation: isolate; }
+.skybridge-work form > .skybridge-copy::before,
+.skybridge-photos :is(h3, p)::before,
+.skybridge-save p::before,
+.skybridge-photo-status::before {
+  content: '';
+  position: absolute;
+  inset: -.8em -1.25em;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse closest-side, rgb(3 21 29 / 70%) 42%, transparent);
+}
+
+/* The bridge deck runs behind the start of these lines. Keep the support rounded and local. */
+.skybridge-photos :is(h3, p)::before,
+.skybridge-save p::before,
+.skybridge-photo-status::before {
+  inset: -.85em -2em;
+  background:
+    radial-gradient(ellipse 6em 48% at 2.5em 50%, rgb(5 23 34 / 60%) 26%, rgb(5 23 34 / 40%) 58%, transparent),
+    radial-gradient(ellipse 7em 48% at calc(100% - 2.6em) 50%, rgb(5 23 34 / 56%) 27%, rgb(5 23 34 / 35%) 62%, transparent),
+    radial-gradient(ellipse 54% 48% at center, rgb(5 23 34 / 41%) 43%, rgb(5 23 34 / 30%) 72%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 1.65em, #000 calc(100% - 1.65em), transparent);
+}
+
+/* Daylight reflected at the upper edge supports the existing dark display type. */
+@media (width > 60rem) {
+  :root[data-theme="light"] .skybridge-work {
+    --skybridge-panel-contrast: radial-gradient(ellipse 95% 11rem at 40% 0,
+      rgb(155 217 255 / 62%) 44%, transparent);
+  }
+}
+
+@media (60rem < width <= 88rem) {
+  :root[data-theme="light"] .skybridge-work {
+    --skybridge-panel-contrast:
+      radial-gradient(ellipse 95% 11rem at 40% 0, rgb(155 217 255 / 62%) 44%, transparent),
+      radial-gradient(ellipse 49% 39% at 5% 52%, rgb(5 24 34 / 31%) 31%, transparent);
+  }
+}
+.skybridge-work form { flex: 1; display: flex; flex-direction: column; }
+.skybridge-work h2 { color: var(--skybridge-panel-heading); }
+.skybridge-work[data-section="academic"] h2 { font-size: clamp(1.65rem, 2.42vw, 2.55rem); margin-block: .54rem .48rem; }
+.skybridge-work[data-section="academic"] .skybridge-fields {
+  margin-block: clamp(.95rem, 1.08vw, 1.13rem) 0;
+  row-gap: clamp(.78rem, .92vw, 1rem);
+}
+.skybridge-work[data-section="academic"] form > .skybridge-copy {
+  font-size: clamp(1rem, 1.16vw, 1.21rem);
+}
+:root[data-theme="light"] .skybridge-work .skybridge-eyebrow { color: #632607; }
+.skybridge-work .banner { margin-top: .65rem; }
+.skybridge-work .banner--danger {
+  color: var(--skybridge-danger-ink);
+  background: var(--skybridge-danger-fill);
+  border-color: var(--skybridge-danger-edge);
+}
+
+:root[data-theme="dark"] .skybridge-work .skybridge-eyebrow { color: #ffe0cd; }
+
+.skybridge-fields, .skybridge-photos { margin: clamp(1.15rem, 1.66vw, 1.75rem) 0; }
+.skybridge-fields[hidden], .skybridge-photos[hidden] { display: none; }
+.skybridge-photos { display: grid; gap: .53rem; margin-block: 1.05rem .72rem; }
+.skybridge-photos h3 {
+  margin: 0;
+  color: var(--skybridge-accent);
+  font-size: clamp(.9rem, 1.08vw, 1.125rem);
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+.skybridge-photos > p { margin: 0; color: var(--skybridge-muted); font-size: .78rem; }
+.skybridge-upload {
+  display: grid;
+  position: relative;
+  grid-template-columns: 1.4rem minmax(0, 1.3fr) auto minmax(0, 1fr);
+  align-items: center;
+  min-height: 48px;
+  gap: .7rem;
+  padding: .55rem clamp(.85rem, 1.9vw, 2rem);
+  border: 1px solid;
+  border-radius: 1.6rem;
+  font-size: clamp(.9rem, 1.06vw, 1.08rem);
+  font-weight: 600;
+  cursor: pointer;
+}
+.skybridge-upload svg { width: 1.35rem; height: 1.35rem; }
+.skybridge-upload-action { border-inline-start: 1px solid var(--skybridge-rim); padding-inline-start: .8rem; }
+.skybridge-upload-filename {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--skybridge-muted);
+  font-size: .86em;
+  font-weight: 500;
+}
+.skybridge-upload input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.skybridge-upload:has(input:disabled) { cursor: wait; }
+@media (max-width: 37rem) {
+  .skybridge-upload { grid-template-columns: 1.35rem minmax(0,1fr) auto; }
+  .skybridge-upload-filename { grid-column: 2 / -1; }
+}
+.skybridge-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(.9rem, 1.54vw, 1.6rem) clamp(.8rem, 1.85vw, 1.94rem); }
+.skybridge-work :is(.field, .checkbox-row) { min-width: 0; }
+.skybridge-work .field { gap: .42rem; }
+.skybridge-work :is(.field-label, .field-hint, .app-caption) { color: var(--skybridge-ink); }
+.skybridge-work :is(.field-label, .app-caption) { font-size: clamp(.93rem, 1.12vw, 1.17rem); }
+.skybridge-work .field-error { color: #ffddd1; }
+.skybridge-work :is(.input, .select, .textarea) {
+  width: 100%;
+  color: var(--skybridge-ink);
+  background: var(--skybridge-field);
+  border: 1px solid var(--skybridge-edge);
+  border-radius: clamp(.68rem, .9vw, .94rem);
+  min-height: clamp(2.75rem, 3vw, 3.14rem);
+  padding: .56rem clamp(.7rem, 1.4vw, 1.45rem);
+  font-size: clamp(1rem, 1.25vw, 1.32rem);
+  box-shadow: inset 0 1px 2px rgb(193 224 240 / 9%);
+}
+
+.skybridge-work .textarea { min-height: clamp(6rem, 6.88vw, 7.2rem); }
+/* Keep the native select interaction and match the field box in WebKit. */
+.skybridge-work .select {
+  appearance: none;
+  padding-inline-end: 2.15rem;
+  background:
+    linear-gradient(48deg, transparent 47%, currentColor 49% 66%, transparent 68%) right 1rem center / 8px 8px no-repeat,
+    linear-gradient(-48deg, transparent 47%, currentColor 49% 66%, transparent 68%) right .56rem center / 8px 8px no-repeat,
+    var(--skybridge-field);
+}
+
+.skybridge-work :is(.select, .input[type="number"]) { color-scheme: dark; }
+.skybridge-work .select option { background: var(--skybridge-panel-solid); color: var(--skybridge-ink); }
+.skybridge-work input::placeholder { color: var(--skybridge-ink); opacity: 1; }
+.skybridge-work :is(.input, .select, .textarea)[aria-invalid="true"] { border-color: #ffc2ae; }
+.skybridge #prof-movein-hint {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.skybridge-save {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .65rem;
+  margin-top: auto;
+  border-top: 1px solid var(--skybridge-edge);
+  padding-top: clamp(1rem, 1.42vw, 1.5rem);
+}
+
+.skybridge-save p { color: var(--skybridge-ink); font-size: clamp(.9rem, 1.15vw, 1.22rem); overflow-wrap: anywhere; }
+.skybridge { --skybridge-action-hover: var(--flow-active); }
+:root[data-theme="dark"] .skybridge { --skybridge-action-hover: var(--app-accent-hover); }
+
+.skybridge :is(.skybridge-save .btn, .skybridge-edit-photo) {
+  background: var(--flow-peach);
+  border-color: rgb(255 227 209 / 94%);
+  box-shadow: inset 0 1px 1px rgb(255 247 235 / 75%), 0 4px 12px rgb(8 30 43 / 19%);
+  color: #10273e;
+}
+
+.skybridge :is(.skybridge-save .btn, .skybridge-edit-photo):active:not(:disabled) {
+  background: var(--skybridge-action-hover);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .skybridge :is(.skybridge-save .btn, .skybridge-edit-photo):hover:not(:disabled) {
+    background: var(--skybridge-action-hover);
+  }
+}
+
+.skybridge-save .btn {
+  border-radius: 999px;
+  min-height: clamp(2.875rem, 3.65vw, 3.82rem);
+  padding-inline: clamp(1.25rem, 1.95vw, 2.05rem);
+  font-size: clamp(1rem, 1.34vw, 1.4rem);
+  font-weight: 740;
+}
+
+.skybridge-work :is(.skybridge-upload, .checkbox-row) {
+  background: var(--skybridge-field);
+  border-color: var(--skybridge-edge);
+  color: var(--skybridge-ink);
+}
+.skybridge-work .skybridge-upload {
+  background: radial-gradient(ellipse 46% 110% at 22% 50%, rgb(5 26 37 / 25%), transparent),
+    var(--skybridge-field);
+}
+.skybridge-work .skybridge-upload:is(:hover,:focus-within) {
+  background: rgb(8 34 49 / 28%);
+  color: var(--skybridge-ink);
+}
+.skybridge-photo-status { width: fit-content; max-width: 100%; margin-bottom: .75rem; color: var(--skybridge-muted); }
+.skybridge-photo-status[role="alert"] { color: #ffddd1; }
+
+.skybridge .skybridge-upload:focus-within,
+.skybridge .checkbox-row:has(input:focus-visible),
+.skybridge :is(.skybridge-identity, .skybridge-work) :is(button, a, input:not([type="file"], [type="checkbox"]), textarea, select):focus-visible {
+  outline: 2px solid #ffd4bc;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px #102735;
+}
+.skybridge :is(input,textarea,select,button) { scroll-margin-block-end: calc(6.5rem + env(safe-area-inset-bottom)); }
+
+/* Local daylight contrast over the sky and bridge deck. */
+:root[data-theme="light"] .skybridge-identity > .skybridge-copy {
+  position: relative;
+  isolation: isolate;
+}
+
+:root[data-theme="light"] .skybridge-identity > .skybridge-copy::before {
+  content: '';
+  position: absolute;
+  inset: -.6em -1.1em;
+  z-index: -1;
+  pointer-events: none;
+}
+
+:root[data-theme="light"] .skybridge-identity > .skybridge-copy::before,
+:root[data-theme="light"] .skybridge-work form > .skybridge-copy::before {
+  background: radial-gradient(ellipse 60% 57% at 50% 50%, rgb(3 21 29 / 63%) 56%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 .9em, #000 calc(100% - .9em), transparent);
+}
+
+:root[data-theme="light"] .skybridge-sections {
+  --skybridge-chip: rgb(19 51 66 / 66%);
+  --skybridge-chip-active: rgb(104 50 36 / 73%);
+}
+
+:root[data-theme="light"] .skybridge-work :is(.input, .select, .textarea) {
+  --skybridge-field: rgb(1 24 35 / 32%);
+}
+
+@media (width > 60rem) {
+  :root[data-theme="light"] :is(.skybridge-work [for="prof-instagram"], .skybridge-work[data-section="contact"] h2) {
+    position: relative;
+    isolation: isolate;
+  }
+
+  :root[data-theme="light"] :is(.skybridge-work [for="prof-instagram"], .skybridge-work[data-section="contact"] h2)::before {
+    content: '';
+    position: absolute;
+    inset: -.55em -.9em;
+    z-index: -1;
+    pointer-events: none;
+  }
+
+  :root[data-theme="light"] .skybridge-work [for="prof-instagram"]::before {
+    background: radial-gradient(ellipse 7em 55% at 6em 50%, rgb(3 21 29 / 49%) 60%, transparent);
+  }
+
+  :root[data-theme="light"] .skybridge-work[data-section="contact"] h2::before {
+    background: radial-gradient(ellipse 9em 56% at 4.9em 50%, rgb(155 217 255 / 31%) 56%, transparent);
+  }
+
+  :root[data-theme="dark"] .skybridge-sections {
+    --skybridge-chip-active: rgb(104 50 36 / 71%);
+  }
+}
+
+@media (width > 60rem) {
+  .flow-shell:has(.skybridge) > .app-main {
+    /* Keep the approved content origin after restoring the shared header height. */
+    padding-block-start: calc(clamp(4.25rem, 8.05svh, 4.76rem) - 4.25rem);
+  }
+}
+
+@media (max-width: 60rem) {
+  .flow-shell:has(.skybridge) > .app-main {
+    width: min(100% - 2 * max(1rem, env(safe-area-inset-left), env(safe-area-inset-right)), 46rem);
+    margin-inline: auto;
+  }
+
+  .skybridge-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: clamp(1.5rem, 3.6vw, 2.15rem);
+    padding-block: 1.65rem calc(5.5rem + env(safe-area-inset-bottom));
+  }
+
+  .skybridge-artwork { height: max(48rem, 100svh); }
+  .skybridge-diffusion { filter: blur(5px); }
+  .skybridge h1 { font-size: clamp(2.45rem, 9vw, 3.85rem); }
+  .skybridge-identity { padding-inline: .25rem; }
+  .skybridge-identity::before { inset-inline: -1rem; }
+  .skybridge-photo-pair { width: min(100%, 26rem); }
+  .skybridge-photo-pair :is(.skybridge-portrait, .skybridge-cover) { height: clamp(5.2rem, 26vw, 8.5rem); }
+  .skybridge-sections { margin-inline-start: 0; width: min(100%, 26rem); }
+  .skybridge-work { min-height: 0; border-radius: clamp(1.65rem, 5vw, 2.8rem); }
+  .skybridge-work form { min-height: 0; }
+  /* The stacked editor crosses the bright bridge deck, rather than the forest. */
+  .skybridge-work {
+    --skybridge-panel-contrast: radial-gradient(ellipse 72% 17rem at 50% 4rem,
+      rgb(5 24 34 / 57%) 51%, transparent);
+  }
+  :root[data-theme="light"] .skybridge-work { --skybridge-panel-heading: #f1f7fe; }
+  :root[data-theme="light"] .skybridge-work .skybridge-eyebrow { color: #ffe9dd; }
+  .skybridge-save { margin-top: .45rem; }
+}
+
+@media (max-width: 25rem) {
+  .skybridge-fields { column-gap: .64rem; }
+  .skybridge-eyebrow::before { flex-basis: 1.65rem; }
+  .skybridge-work .input { padding-inline: .62rem; }
+  .skybridge-identity::before { background: radial-gradient(ellipse at 32% 13%, rgb(3 17 25 / 84%) 28%, transparent 76%), radial-gradient(ellipse at 34% 65%, rgb(4 21 30 / 76%), transparent 76%); }
+}
+
+@media (max-width: 22.5rem) {
+  .skybridge-fields { grid-template-columns: minmax(0,1fr); }
+  .skybridge-fields > * { grid-column: 1 / -1; }
+}
+
+@supports not (mask-image: radial-gradient(black, transparent)) {
+  .skybridge-diffusion { display: none; }
+  .skybridge-work {
+    --skybridge-panel-tint: var(--skybridge-panel-solid);
+    --skybridge-panel-contrast: linear-gradient(transparent, transparent);
+    --skybridge-panel-heading: var(--skybridge-ink);
+  }
+  :root[data-theme="light"] .skybridge-work .skybridge-eyebrow { color: var(--skybridge-accent); }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .skybridge-diffusion { display: none; }
+  .skybridge-identity { background: var(--skybridge-panel-solid); border-radius: 1.2rem; }
+  .flow-shell:has(.skybridge) .flow-header::before,
+  .flow-shell:has(.skybridge) .flow-nav {
+    background: var(--flow-nav-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .skybridge-work {
+    background: var(--skybridge-panel-solid);
+    --skybridge-panel-heading: var(--skybridge-ink);
+  }
+  :root[data-theme="light"] .skybridge-work .skybridge-eyebrow { color: var(--skybridge-accent); }
+}
