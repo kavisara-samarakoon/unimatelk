@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
+import { FlowIcon } from '../components/FlowIcon'
 import { AppShell } from '../components/AppShell'
-import { Button, SkeletonCard, StatusBanner } from '../components/ui'
+import { Button, StatusBanner } from '../components/ui'
 import { api, ApiError, countConfiguredPreferences, type PreferencesDto } from '../lib/api'
 import {
   BOOLEAN_FIELDS,
@@ -10,6 +11,68 @@ import {
   SCALE_FIELDS,
   validatePreferences,
 } from '../lib/preferences'
+
+import { useTheme } from '../lib/theme'
+import '../styles/living-preferences.css'
+
+const artworkSizes = '(max-width: 48rem) max(100vw, 105svh), 100vw'
+
+function CelestialArtwork() {
+  const theme = useTheme()
+  const base = `${import.meta.env.BASE_URL}celestial-rhythm/celestial-${theme}`
+  return (
+    <picture className="living-artwork" aria-hidden="true">
+      <source type="image/avif" sizes={artworkSizes}
+        srcSet={`${base}-768.avif 768w, ${base}-1280.avif 1280w, ${base}-1672.avif 1672w`} />
+      <img alt="" src={`${base}-1280.webp`} sizes={artworkSizes}
+        srcSet={`${base}-768.webp 768w, ${base}-1280.webp 1280w, ${base}-1672.webp 1672w`} />
+    </picture>
+  )
+}
+
+function PreferenceChoices<T extends number | boolean>({
+  name, label, selected, canUnset, options, hint, disabled, onChange,
+}: {
+  name: keyof PreferencesDto
+  label: string
+  selected: T | null
+  canUnset: boolean
+  options: ReadonlyArray<{ label: string; value: T }>
+  hint?: string
+  disabled: boolean
+  onChange: (value: T | null) => void
+}) {
+  const labelId = `living-${name}-label`
+  const hintId = `living-${name}-hint`
+  const choices = canUnset ? [{ label: 'Not set', value: null }, ...options] : options
+
+  return (
+    <div className={hint ? 'living-binary' : 'living-row'}>
+      <p className="living-label" id={labelId}>{label}</p>
+      <div className="living-choices" role="radiogroup" aria-labelledby={labelId}
+        aria-describedby={hint ? hintId : undefined}>
+        {choices.map(({ label: choiceLabel, value }) => (
+          <label className="living-choice" key={String(value)}>
+            <input type="radio" name={name} value={String(value)} checked={selected === value}
+              disabled={disabled} onChange={() => onChange(value)} />
+            <span>{choiceLabel}</span>
+          </label>
+        ))}
+      </div>
+      {hint && <p className="living-hint" id={hintId}>{hint}</p>}
+    </div>
+  )
+}
+
+const scaleChoices = SCALE_FIELDS.map((item) => ({
+  ...item,
+  options: item.options.map((label, index) => ({ label, value: index + 1 })),
+}))
+
+const binaryChoices = BOOLEAN_FIELDS.map((item) => ({
+  ...item,
+  options: [{ label: item.trueLabel, value: true }, { label: item.falseLabel, value: false }],
+}))
 
 export function PreferencesPage() {
   const navigate = useNavigate()
@@ -81,140 +144,80 @@ export function PreferencesPage() {
   }
 
   return (
-    <AppShell
-      eyebrow="Lifestyle Matching"
-      title="Roommate preferences"
-      subtitle="Score how you prefer to live on a 1–5 scale, or leave unset criteria neutral."
-      actions={
-        <Link to="/discover" className="btn btn--secondary btn--sm">View matches</Link>
-      }
-    >
-      {loading ? (
-        <SkeletonCard />
-      ) : (
-        <form className="app-card app-stack" onSubmit={(event) => void handleSubmit(event)} noValidate>
-          <div className="app-page-head" style={{ marginBottom: 0 }}>
-            <div>
-              <h2 className="app-h2">Habits &amp; household norms</h2>
-              <p className="app-muted">
-                {configuredCount} of 7 items configured. Unset items stay neutral until chosen; saved ratings stay intact unless updated.
-              </p>
-            </div>
-            <span className="badge badge--accent">{configuredCount}/7 configured</span>
+    <AppShell title="Living preferences" hidePageHeading>
+      <div className="living-preferences">
+        <CelestialArtwork />
+        <section className="living-editorial" aria-labelledby="living-title">
+          <p className="living-eyebrow">Your living rhythm</p>
+          <h1 id="living-title">Living <br className="living-title-break" />preferences<span>.</span></h1>
+          <p className="living-intro">Find someone who fits your everyday life and living style.</p>
+          <div className="living-summary">
+            {!loading && (
+              <div className="living-progress" role="status">
+                <svg viewBox="0 0 120 120" aria-hidden="true">
+                  <circle className="living-progress-track" cx="60" cy="60" r="54" />
+                  {configuredCount > 0 && (
+                    <circle className="living-progress-value" cx="60" cy="60" r="54" pathLength="7"
+                      strokeDasharray={`${configuredCount} 7`} transform="rotate(-90 60 60)" />
+                  )}
+                </svg>
+                <div><strong>{configuredCount}/7</strong><span>Preferences configured</span></div>
+              </div>
+            )}
+            <Link to="/discover" className="btn btn--secondary living-matches">
+              View matches <FlowIcon name="arrow" />
+            </Link>
           </div>
+        </section>
 
-          {errorBanner && (
-            <StatusBanner kind="danger">
-              <p>{errorBanner}</p>
-            </StatusBanner>
+        <form className="living-workspace" aria-labelledby="living-workspace-title"
+          onSubmit={(event) => void handleSubmit(event)} noValidate>
+          <header className="living-workspace-head">
+            <h2 id="living-workspace-title">Habits &amp; household norms</h2>
+            <p>Unset preferences stay neutral. Saved choices stay in place until updated.</p>
+          </header>
+          {loading ? (
+            <p role="status">Loading preferences…</p>
+          ) : (
+            <>
+              {errorBanner && <StatusBanner kind="danger"><p>{errorBanner}</p></StatusBanner>}
+              {successBanner && <StatusBanner kind="success"><p>{successBanner}</p></StatusBanner>}
+              <div className="living-scales">
+                {scaleChoices.map((item) => (
+                  <PreferenceChoices key={item.key} name={item.key} label={item.label}
+                    selected={draft[item.key]} canUnset={saved[item.key] === null}
+                    options={item.options} disabled={saving}
+                    onChange={(value) => setDraft((prev) => ({ ...prev, [item.key]: value }))} />
+                ))}
+              </div>
+              <div className="living-binaries">
+                {binaryChoices.map((item) => (
+                  <PreferenceChoices key={item.key} name={item.key} label={item.label} hint={item.hint}
+                    selected={draft[item.key]} canUnset={saved[item.key] === null}
+                    options={item.options} disabled={saving}
+                    onChange={(value) => setDraft((prev) => ({ ...prev, [item.key]: value }))} />
+                ))}
+              </div>
+              <div className="living-actions">
+                <Button type="button" kind="ghost" disabled={!isDirty || saving} onClick={() => {
+                  setDraft(saved)
+                  setErrorBanner(null)
+                  setSuccessBanner(null)
+                }}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"
+                    strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M21 4v5h-5m4.4-.4a9 9 0 1 0 .6 5.4" />
+                  </svg>
+                  Reset changes
+                </Button>
+                <Button type="submit" loading={saving}>
+                  {saving ? 'Saving preferences…' : 'Save preferences'}
+                </Button>
+              </div>
+            </>
           )}
-          {successBanner && (
-            <StatusBanner kind="success">
-              <p>{successBanner}</p>
-            </StatusBanner>
-          )}
-
-          <div className="app-stack-sm">
-            {SCALE_FIELDS.map((item) => {
-              const selected = draft[item.key]
-              const persistedValue = saved[item.key]
-              return (
-                <div key={item.key} className="scale-group">
-                  <div className="scale-head">
-                    <span className="field-label">{item.label}</span>
-                    <span className="app-caption">1 = {item.lowLabel} · 5 = {item.highLabel}</span>
-                  </div>
-                  <div className="scale-options" role="group" aria-label={item.label}>
-                    {persistedValue === null && (
-                      <button
-                        type="button"
-                        className="scale-pill"
-                        aria-pressed={selected === null}
-                        onClick={() => setDraft((prev) => ({ ...prev, [item.key]: null }))}
-                      >
-                        Not set
-                      </button>
-                    )}
-                    {item.options.map((optLabel, idx) => {
-                      const score = idx + 1
-                      return (
-                        <button
-                          key={score}
-                          type="button"
-                          className="scale-pill"
-                          aria-pressed={selected === score}
-                          onClick={() => setDraft((prev) => ({ ...prev, [item.key]: score }))}
-                        >
-                          {score} — {optLabel}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-
-          <div className="app-grid-2">
-            {BOOLEAN_FIELDS.map((item) => {
-              const selected = draft[item.key]
-              const persistedValue = saved[item.key]
-              return (
-                <div key={item.key} className="scale-group">
-                  <span className="field-label">{item.label}</span>
-                  <span className="field-hint">{item.hint}</span>
-                  <div className="scale-options" role="group" aria-label={item.label}>
-                    {persistedValue === null && (
-                      <button
-                        type="button"
-                        className="scale-pill"
-                        aria-pressed={selected === null}
-                        onClick={() => setDraft((prev) => ({ ...prev, [item.key]: null }))}
-                      >
-                        Not set
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="scale-pill"
-                      aria-pressed={selected === true}
-                      onClick={() => setDraft((prev) => ({ ...prev, [item.key]: true }))}
-                    >
-                      {item.trueLabel}
-                    </button>
-                    <button
-                      type="button"
-                      className="scale-pill"
-                      aria-pressed={selected === false}
-                      onClick={() => setDraft((prev) => ({ ...prev, [item.key]: false }))}
-                    >
-                      {item.falseLabel}
-                    </button>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-
-          <div className="btn-row" style={{ justifyContent: 'space-between' }}>
-            <Button
-              type="button"
-              kind="ghost"
-              disabled={!isDirty || saving}
-              onClick={() => {
-                setDraft(saved)
-                setErrorBanner(null)
-                setSuccessBanner(null)
-              }}
-            >
-              Reset changes
-            </Button>
-            <Button type="submit" loading={saving}>
-              {saving ? 'Saving preferences...' : 'Save preferences'}
-            </Button>
-          </div>
         </form>
-      )}
+      </div>
     </AppShell>
   )
 }

@@ -433,7 +433,7 @@ test('F05 application navigation, approved admin gate and mobile account focus',
   await expect(you).toBeFocused()
 })
 
-test('F06 profile edit, safe URL validation, PNG photo uploads, and F07 nullable preferences', async ({ page }) => {
+test('F06 profile edit, safe URL validation, and PNG photo uploads', async ({ page }) => {
   await setupMockBackend(page, { authenticated: true })
   await page.goto('/welcome/profile')
 
@@ -464,17 +464,111 @@ test('F06 profile edit, safe URL validation, PNG photo uploads, and F07 nullable
   })
   await expect(page.locator('.skybridge-upload-announcement').filter({ hasText: 'Cover photo updated.' })).toHaveAttribute('role', 'status')
   await expect(page.locator('.skybridge-photo-status')).toHaveCount(0)
+})
 
-  // F07 Preferences
+test('Living preferences opens from the account menu and saves a new rating', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.goto('/welcome/dashboard')
   await page.getByRole('button', { name: 'Account menu' }).click()
   await page.getByRole('link', { name: 'Living preferences', exact: true }).click()
   await expect(page).toHaveURL(/\/welcome\/preferences$/)
-  await expect(page.getByText('5/7 configured')).toBeVisible()
-  await expect(page.getByRole('group', { name: 'Noise tolerance' }).getByRole('button', { name: 'Not set' })).toHaveAttribute('aria-pressed', 'true')
-  await page.getByRole('group', { name: 'Noise tolerance' }).getByRole('button', { name: /Low noise/ }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Preferences configured' })).toContainText('5/7')
+  const noise = page.getByRole('radiogroup', { name: 'Noise tolerance' })
+  await expect(noise.getByRole('radio', { name: 'Not set' })).toBeChecked()
+  await noise.getByText('Low noise', { exact: true }).click()
   await page.getByRole('button', { name: 'Save preferences' }).click()
   await expect(page.getByText('Roommate preferences saved.')).toBeVisible()
-  await expect(page.getByText('6/7 configured')).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'Preferences configured' })).toContainText('6/7')
+})
+
+test('Living preferences keyboard choices preserve unset, saved values and reset', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.goto('/welcome/preferences')
+
+  const count = page.getByRole('status').filter({ hasText: 'Preferences configured' })
+  const noise = page.getByRole('radiogroup', { name: 'Noise tolerance' })
+  const unset = noise.getByRole('radio', { name: 'Not set' })
+  const reset = page.getByRole('button', { name: 'Reset changes' })
+  await expect(count).toContainText('5/7')
+  await expect(reset).toBeDisabled()
+  await expect(page.getByRole('radiogroup', { name: 'Sleep schedule' }).getByRole('radio', { name: 'Not set' })).toHaveCount(0)
+  await unset.focus()
+  await unset.press('ArrowRight')
+  await expect(noise.getByRole('radio', { name: 'Silent' })).toBeFocused()
+  await expect(noise.getByRole('radio', { name: 'Silent' })).toBeChecked()
+  await expect(count).toContainText('6/7')
+  await noise.getByRole('radio', { name: 'Silent' }).press('ArrowLeft')
+  await expect(unset).toBeChecked()
+  await expect(reset).toBeDisabled()
+  await noise.getByText('Moderate', { exact: true }).click()
+  await reset.click()
+  await expect(unset).toBeChecked()
+
+  const alcohol = page.getByRole('radiogroup', { name: 'Alcohol tolerance' })
+  await alcohol.getByText('No drinking', { exact: true }).click()
+  await expect(count).toContainText('6/7')
+  await page.getByRole('button', { name: 'Save preferences' }).click()
+  await expect(page.getByText('Roommate preferences saved.')).toBeVisible()
+  await page.reload()
+  await expect(alcohol.getByRole('radio', { name: 'No drinking' })).toBeChecked()
+  await expect(alcohol.getByRole('radio', { name: 'Not set' })).toHaveCount(0)
+  await expect(unset).toBeChecked()
+  await page.getByRole('link', { name: 'View matches' }).click()
+  await expect(page).toHaveURL(/\/welcome\/discover$/)
+})
+
+test('Living preferences exposes loading, saving and errors accessibly', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const load = deferred()
+  await page.route('**/api/my/prefs', async (route) => {
+    await load.promise
+    await route.fallback()
+  }, { times: 1 })
+  await page.goto('/welcome/preferences')
+  await expect(page.getByRole('status').filter({ hasText: 'Loading preferences' })).toBeVisible()
+  load.resolve()
+  const noise = page.getByRole('radiogroup', { name: 'Noise tolerance' })
+  await noise.getByText('Low noise', { exact: true }).click()
+
+  const save = deferred()
+  await page.route('**/api/my/prefs', async (route) => {
+    await save.promise
+    await route.fulfill({ status: 500, json: { message: 'Preferences could not be saved.' } })
+  }, { times: 1 })
+  await page.getByRole('button', { name: 'Save preferences' }).click()
+  await expect(page.getByRole('button', { name: 'Saving preferences…' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Reset changes' })).toBeDisabled()
+  await expect(noise.getByRole('radio', { name: 'Moderate' })).toBeDisabled()
+  save.resolve()
+  await expect(page.getByRole('alert')).toContainText('Preferences could not be saved.')
+  await expect(noise.getByRole('radio', { name: 'Low noise' })).toBeChecked()
+  await expect(page.getByRole('button', { name: 'Save preferences' })).toBeEnabled()
+
+  await page.route('**/api/my/prefs', route => route.fulfill({
+    status: 503, json: { message: 'Preferences could not be loaded.' },
+  }), { times: 1 })
+  await page.reload()
+  await expect(page.getByRole('alert')).toContainText('Preferences could not be loaded.')
+})
+
+test('Living preferences passes focused accessibility checks in both themes', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.goto('/welcome/preferences')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  for (const [width, height] of [[1366, 768], [390, 844]]) {
+    await page.setViewportSize({ width, height })
+    for (const mode of ['dark', 'light']) {
+      const html = page.locator('html')
+      if (await html.getAttribute('data-theme') !== mode) {
+        await page.getByRole('button', { name: `Switch to ${mode} theme` }).click()
+      }
+      await expect(html).toHaveAttribute('data-theme', mode)
+      await expect(page.getByRole('radiogroup')).toHaveCount(7)
+      const axe = await new AxeBuilder({ page }).include('.living-preferences')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()
+      expect(axe.violations, `${width}px ${mode}`).toEqual([])
+    }
+  }
 })
 
 test('F08 discovery filters, Why matched modal, send request, pagination, and F06 contact privacy', async ({ page }) => {
