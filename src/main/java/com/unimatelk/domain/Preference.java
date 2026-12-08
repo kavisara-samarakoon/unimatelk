@@ -1,6 +1,7 @@
 package com.unimatelk.domain;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.ColumnTransformer;
 
 @Entity
 @Table(name = "preferences")
@@ -28,9 +29,11 @@ public class Preference {
     private Integer guests;          // 1 never .. 5 often ok
 
     @Column(name = "smoking_ok")
+    @ColumnTransformer(read = "CASE WHEN smoking_ok IN (0, 1) THEN smoking_ok END")
     private Boolean smokingOk;
 
     @Column(name = "drinking_ok")
+    @ColumnTransformer(read = "CASE WHEN drinking_ok IN (0, 1) THEN drinking_ok END")
     private Boolean drinkingOk;
 
     @Column(name = "introvert", columnDefinition = "TINYINT")

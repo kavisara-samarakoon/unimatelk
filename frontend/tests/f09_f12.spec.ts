@@ -384,7 +384,9 @@ async function setupFullMockStack(
       })
     }
     if (p.startsWith('/api/matches/explain/')) {
-      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ userId: 30, matchPercent: 88, whyMatched: [] }) })
+      return route.fulfill({ json: {
+        userId: 30, matchPercent: 88, comparablePreferenceCount: 7, totalPreferenceCount: 7, whyMatched: [],
+      } })
     }
 
     if (p.startsWith('/api/admin/')) {

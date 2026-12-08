@@ -102,7 +102,7 @@ async function load() {
         el("pageText").textContent = `Page ${feed.page + 1} · Showing ${feed.items.length} of ${feed.total}`;
 
         if (feed.items.length === 0) {
-            setMsg("No matches found. Try broader filters or complete more profile/preference info.");
+            setMsg("No eligible students found. Try broader filters or review your profile.");
             el("list").innerHTML = "";
             return;
         }
@@ -121,6 +121,12 @@ async function load() {
             const reasons = (m.whyMatched || [])
                 .map(x => `<span class="reason-chip">${escapeHtml(x)}</span>`)
                 .join("");
+            const scoreAvailable = Number.isFinite(m.matchPercent);
+            const matchLabel = scoreAvailable ? `${m.matchPercent}% match`
+                : m.comparablePreferenceCount === 0 ? "Insufficient preference data" : "Limited preference data";
+            const coverage = `${m.comparablePreferenceCount} of ${m.totalPreferenceCount} preferences compared`;
+            const coverageNote = m.comparablePreferenceCount === m.totalPreferenceCount
+                ? " · Complete comparison" : scoreAvailable ? " · Based on shared answers" : "";
 
             const outgoingReq = outgoingByUser.get(m.userId);
             const roomId = roomByUser.get(m.userId);
@@ -149,9 +155,10 @@ async function load() {
                             <div class="match-meta">
                                 ${escapeHtml(m.campus || "")} · ${escapeHtml(m.degree || "")} · Year ${m.yearOfStudy ?? ""}
                             </div>
+                            <div class="match-meta">${escapeHtml(coverage)}${coverageNote}</div>
                         </div>
 
-                        <span class="badge match-badge">${m.matchPercent}% match</span>
+                        <span class="badge match-badge">${matchLabel}</span>
                     </div>
 
                     ${reasons ? `<div class="reason-list">${reasons}</div>` : ``}

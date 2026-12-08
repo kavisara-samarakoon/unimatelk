@@ -178,7 +178,7 @@
 .flow-peer > div { min-width: 0; }
 .flow-peer h3 { font-size: clamp(.84rem, 1.15vw, 1.14rem); font-weight: 720; line-height: 1.24; overflow-wrap: anywhere; }
 .flow-peer p { color: var(--flow-copy); font-size: clamp(.72rem, .94vw, .94rem); overflow-wrap: anywhere; margin-block: .32rem; }
-.flow-match { display: inline-flex; background: var(--flow-active); padding: .21rem .55rem; border-radius: 999px; font-size: clamp(.68rem, .89vw, .82rem); font-weight: 700; white-space: nowrap; }
+.flow-match { display: inline-flex; background: var(--flow-active); padding: .21rem .55rem; border-radius: 999px; font-size: clamp(.68rem, .89vw, .82rem); font-weight: 700; }
 .flow-suggestion-state {
   color: var(--flow-copy);
   max-width: 46ch;

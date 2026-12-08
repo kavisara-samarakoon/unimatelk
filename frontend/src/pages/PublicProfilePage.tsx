@@ -6,6 +6,7 @@ import { BlockUserDialog, ReportUserDialog } from '../components/SafetyModals'
 import { Avatar, Button, StatusBanner } from '../components/ui'
 import { api, ApiError, type ExplainMatchResponse, type PublicProfile } from '../lib/api'
 import { contactEmailLink, normalizeWhatsapp, normalizeXProfile, phoneLink, socialProfileLink } from '../lib/contactLinks'
+import { matchCoverageLabel, matchScoreLabel } from '../lib/matchComparison'
 import { safeAvatarUrl } from '../lib/media'
 import { useSession } from '../lib/session'
 import { useTheme } from '../lib/theme'
@@ -389,10 +390,11 @@ function StudentProfile({ id, viewerId, onBlocked }: { id: number; viewerId: num
       {!self && explain && (
         <section className="identity-compatibility" aria-labelledby="identity-compatibility">
           <h2 id="identity-compatibility">Compatibility breakdown</h2>
-          <p className="identity-match">{explain.matchPercent}% compatible</p>
+          <p className="identity-match">{matchScoreLabel(explain, 'compatible')}</p>
+          <p className="identity-muted">{matchCoverageLabel(explain)}</p>
           {explain.whyMatched.length ? (
             <ul>{explain.whyMatched.map((reason, index) => <li key={index}>{reason}</li>)}</ul>
-          ) : <p className="identity-muted">Configure lifestyle preferences on both profiles for detailed signals.</p>}
+          ) : null}
         </section>
       )}
 

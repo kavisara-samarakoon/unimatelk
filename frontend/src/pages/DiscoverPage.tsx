@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { AppShell } from '../components/AppShell'
 import { FlowIcon } from '../components/FlowIcon'
+import { matchCoverageLabel, matchScoreLabel } from '../lib/matchComparison'
 import { safeAvatarUrl } from '../lib/media'
 import { useTheme } from '../lib/theme'
 import '../styles/social-gallery.css'
@@ -309,11 +310,7 @@ export function DiscoverPage() {
     const controller = new AbortController()
     explanation.current = controller
     setExplainTarget(candidate)
-    setExplainData({
-      userId: candidate.userId,
-      matchPercent: candidate.matchPercent,
-      whyMatched: candidate.whyMatched,
-    })
+    setExplainData(candidate)
     setExplainError(null)
     setExplainLoading(true)
     try {
@@ -337,6 +334,7 @@ export function DiscoverPage() {
   const loadError = loading ? null : feedState.error
   const totalPages = feed ? Math.max(1, Math.ceil(feed.total / Math.max(1, feed.size))) : 1
   const currentPage = feed?.page ?? activePage
+  const breakdown = explainData ?? explainTarget
 
   return (
     <AppShell title="Discover roommates" hidePageHeading>
@@ -396,13 +394,15 @@ export function DiscoverPage() {
                   return <article className="gallery-tile" key={candidate.userId}>
                     <div className="gallery-photo">
                       <GalleryPortrait candidate={candidate} />
-                      {Number.isFinite(candidate.matchPercent) && <span className="gallery-score">
+                      <span className="gallery-score">
                         <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
                           <circle cx="16" cy="16" r="13" />
-                          <circle cx="16" cy="16" r="13" pathLength="100" strokeDasharray={`${candidate.matchPercent} 100`} />
+                          {candidate.matchPercent !== null && candidate.matchPercent > 0 &&
+                            <circle cx="16" cy="16" r="13" pathLength="100" strokeDasharray={`${candidate.matchPercent} 100`} />}
                         </svg>
-                        <span><strong>{candidate.matchPercent}%</strong><small>Match</small></span>
-                      </span>}
+                        <span>{candidate.matchPercent === null ? <small>No score</small>
+                          : <><strong>{candidate.matchPercent}%</strong><small>Match</small></>}</span>
+                      </span>
                     </div>
                     <div className="gallery-tile-copy">
                       <h3>{candidate.name}</h3>
@@ -411,6 +411,8 @@ export function DiscoverPage() {
                         {candidate.yearOfStudy ? <span><GalleryIcon name="year" />Year {candidate.yearOfStudy}</span> : null}
                         {candidate.campus && <span className="gallery-campus"><GalleryIcon name="campus" />{candidate.campus}</span>}
                       </div>
+                      {candidate.matchPercent === null && <p className="gallery-coverage">{matchScoreLabel(candidate)}</p>}
+                      <p className="gallery-coverage">{matchCoverageLabel(candidate)}</p>
                       <Link to={`/people/${candidate.userId}`} className="gallery-profile-link" aria-label={`View profile: ${candidate.name}`}>
                         <FlowIcon name="arrow" />
                       </Link>
@@ -427,7 +429,7 @@ export function DiscoverPage() {
                 })}
               </div>
               <div key="count" className="gallery-count">
-                <p>Showing {feed.items.length} of {feed.total} compatible students (Page {currentPage + 1} of {totalPages})</p>
+                <p>Showing {feed.items.length} of {feed.total} eligible students (Page {currentPage + 1} of {totalPages})</p>
               </div>
               {totalPages > 1 && <nav className="gallery-pagination" aria-label="Pagination">
                 <button type="button" className="gallery-quiet" disabled={currentPage <= 0}
@@ -443,17 +445,18 @@ export function DiscoverPage() {
 
       <ModalDialog
         open={explainTarget !== null}
-        title={explainTarget ? `Why you matched with ${explainTarget.name}` : 'Match breakdown'}
+        title={explainTarget ? `Compatibility with ${explainTarget.name}` : 'Match breakdown'}
         onClose={() => { explanation.current?.abort(); setExplainTarget(null) }}
       >
-        {explainTarget && (
+        {explainTarget && breakdown && (
           <div className="app-stack-sm">
             <div className="btn-row">
               <span className="badge badge--accent">
-                {explainData?.matchPercent ?? explainTarget.matchPercent}% compatibility score
+                {matchScoreLabel(breakdown, 'compatibility score')}
               </span>
               {explainLoading && <span className="app-caption">Refreshing breakdown...</span>}
             </div>
+            <p className="app-muted">{matchCoverageLabel(breakdown)}</p>
 
             {explainError && (
               <StatusBanner kind="warning">
@@ -461,16 +464,12 @@ export function DiscoverPage() {
               </StatusBanner>
             )}
 
-            {explainData && explainData.whyMatched.length > 0 ? (
+            {breakdown.whyMatched.length > 0 && (
               <ul className="match-reasons">
-                {explainData.whyMatched.map((item) => (
+                {breakdown.whyMatched.map((item) => (
                   <li key={item}>{item}</li>
                 ))}
               </ul>
-            ) : (
-              <p className="app-muted">
-                No detailed lifestyle overlaps were listed for this recommendation.
-              </p>
             )}
 
             <div className="btn-row" style={{ justifyContent: 'flex-end', marginTop: '0.5rem' }}>

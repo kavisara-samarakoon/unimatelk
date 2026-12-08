@@ -29,7 +29,16 @@ test('landing uses the canonical desktop capsule and university-neutral copy', a
   expect(box?.width).toBeCloseTo(1195.19, 1)
   expect(box?.height).toBeCloseTo(68, 1)
   await expect(header).toHaveCSS('position', 'sticky')
-  await expect(header.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page')
+  const nav = header.getByRole('navigation', { name: 'Main navigation' })
+  const links = nav.getByRole('link')
+  await expect(links).toHaveText(['Home', 'Discover', 'Safety'])
+  await expect(nav.getByRole('button', { name: 'About', exact: true })).toHaveCount(0)
+  await expect(nav.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page')
+  const slotWidth = (await nav.boundingBox())!.width / 3
+  for (const link of await links.all()) {
+    expect((await link.boundingBox())?.width).toBeCloseTo(slotWidth, 1)
+  }
+  expect((await nav.locator('.flow-nav-indicator').boundingBox())?.width).toBeCloseTo(slotWidth, 1)
 })
 
 test('default dark, instant keyboard toggle and persistence without system tracking', async ({ page }) => {
@@ -80,9 +89,11 @@ test('mobile disclosure, keyboard focus, Escape and orientation changes', async 
   await page.keyboard.press('Escape')
   await expect(menu).toBeFocused()
   await menu.click()
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'About' }).click()
-  await expect(page.getByRole('dialog')).toBeVisible()
-  await page.keyboard.press('Escape')
+  const nav = page.getByRole('navigation', { name: 'Main navigation' })
+  await expect(nav.getByRole('link')).toHaveText(['Home', 'Discover', 'Safety', 'Sign in', 'Create account'])
+  await expect(nav.getByRole('button', { name: 'About', exact: true })).toHaveCount(0)
+  await nav.getByRole('link', { name: 'Home', exact: true }).click()
+  await expect(menu).toHaveAttribute('aria-expanded', 'false')
   await expect(menu).toBeFocused()
   for (let repeat = 0; repeat < 3; repeat++) {
     await menu.click()
@@ -176,11 +187,13 @@ test.describe('Chrome touch emulation', () => {
   test('touch navigation and the skip link work in a narrow scrollable viewport', async ({ page }) => {
     await page.goto('/welcome/')
     expect(await page.evaluate(() => matchMedia('(hover: none) and (pointer: coarse)').matches)).toBe(true)
-    await page.getByRole('button', { name: 'Menu' }).tap()
-    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'About' }).tap()
-    await expect(page.getByRole('dialog')).toBeVisible()
-    await page.getByRole('button', { name: 'Close' }).tap()
-    await expect(page.getByRole('button', { name: 'Menu' })).toBeFocused()
+    const menu = page.getByRole('button', { name: 'Menu' })
+    await menu.tap()
+    const nav = page.getByRole('navigation', { name: 'Main navigation' })
+    await nav.getByRole('link', { name: 'Home', exact: true }).tap()
+    await expect(page).toHaveURL(/\/welcome\/$/)
+    await expect(menu).toHaveAttribute('aria-expanded', 'false')
+    await expect(menu).toBeFocused()
     const skip = page.getByRole('link', { name: 'Skip to content' })
     await skip.focus()
     await expect(skip).toBeFocused()

@@ -52,6 +52,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -906,6 +907,45 @@ class B02MySqlIntegrationTest {
         mvc.perform(post("/api/requests/{id}/accept", id).session(recipient.session()).with(csrf()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACCEPTED"))
                 .andExpect(jsonPath("$.purpose").value(purpose));
+    }
+
+    @Test
+    void matchingApiUsesExplicitNullForUnavailableScoresAndRejectsInvalidPersistedAnswers() throws Exception {
+        var viewer = roommateStudent("comparison-viewer", "MALE", "ANY");
+        var candidate = roommateStudent("comparison-candidate", "MALE", "ANY");
+        mvc.perform(put("/api/my/prefs").session(viewer.session()).with(csrf()).contentType(APPLICATION_JSON)
+                        .content("""
+                                {"sleepSchedule":3,"cleanliness":3,"noiseTolerance":3,"smokingOk":true,"drinkingOk":false}
+                                """))
+                .andExpect(status().isOk());
+        mvc.perform(put("/api/my/prefs").session(candidate.session()).with(csrf()).contentType(APPLICATION_JSON)
+                        .content("""
+                                {"sleepSchedule":3,"cleanliness":3,"noiseTolerance":3,"smokingOk":true}
+                                """))
+                .andExpect(status().isOk());
+        jdbc.update("UPDATE preferences SET noise_tolerance=6, smoking_ok=2 WHERE user_id=?", candidate.id());
+
+        mvc.perform(get("/api/matches/feed").session(viewer.session()).param("keyword", "comparison-candidate"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].matchPercent").hasJsonPath())
+                .andExpect(jsonPath("$.items[0].matchPercent").value(nullValue()))
+                .andExpect(jsonPath("$.items[0].comparablePreferenceCount").value(2))
+                .andExpect(jsonPath("$.items[0].totalPreferenceCount").value(7))
+                .andExpect(jsonPath("$.items[0].whyMatched.length()").value(2));
+        mvc.perform(get("/api/matches/explain/{id}", candidate.id()).session(viewer.session()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.matchPercent").value(nullValue()))
+                .andExpect(jsonPath("$.comparablePreferenceCount").value(2));
+
+        mvc.perform(put("/api/my/prefs").session(candidate.session()).with(csrf()).contentType(APPLICATION_JSON)
+                        .content("{\"drinkingOk\":false}"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/matches/explain/{id}", candidate.id()).session(viewer.session()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.matchPercent").value(100))
+                .andExpect(jsonPath("$.comparablePreferenceCount").value(3))
+                .andExpect(jsonPath("$.whyMatched[2]").value("✅ Same drinking preference"));
     }
 
     private record RoommateStudent(Long id, MockHttpSession session) {}

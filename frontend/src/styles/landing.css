@@ -151,7 +151,13 @@ body {
 .coast .coast-brand .app-brand-mark { width: 1.38em; height: 1.38em; color: var(--coast-accent); }
 .coast .coast-brand .app-brand-accent { color: var(--coast-accent); }
 
-.coast-nav { --nav-index: 0; --nav-from: 0; }
+.coast .coast-nav {
+  --nav-index: 0;
+  --nav-from: 0;
+  --coast-nav-columns: 3;
+  grid-template-columns: repeat(var(--coast-nav-columns), minmax(0, 1fr));
+}
+.coast-nav .flow-nav-indicator { width: calc(100% / var(--coast-nav-columns)); }
 .coast-desktop-account {
   display: flex;
   align-items: center;
@@ -454,19 +460,6 @@ html:has(.coast-info[open]) { overflow: hidden; scrollbar-gutter: stable; }
 @media (max-width: 40rem) {
   .coast-footer-meta { justify-content: flex-start; }
 }
-
-.coast-about {
-  margin: auto;
-  width: min(31rem, calc(100% - 2rem));
-  padding: clamp(1.35rem, 4vw, 2rem);
-  color: var(--coast-ink);
-  background: var(--coast-paper);
-  border: 1px solid var(--coast-glass-edge);
-  border-radius: var(--coast-radius);
-}
-.coast-about::backdrop { background: rgb(8 23 42 / 73%); }
-.coast-about h2 { font-size: 1.6rem; font-weight: 720; }
-.coast-about p { margin-block: .75rem 1.25rem; line-height: 1.6; }
 
 @media (hover: hover) and (pointer: fine) {
   .coast-footer-links button:hover { background: var(--flow-active); }

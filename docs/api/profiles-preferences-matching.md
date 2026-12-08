@@ -147,7 +147,9 @@ This document defines the verified backend contract for the React + TypeScript f
   - `page` (`int`, default `0`): Zero-based page index (`< 0` clamped to `0`).
   - `size` (`int`, default `10`): Page size (`<= 0` or `> 50` defaults to `10`).
 - **Exclusions**: Automatically excludes self, non-`ACTIVE` users, mutually blocked users, and profiles outside the caller's eligible gender. Only declared Male–Male and Female–Female pairs are eligible. A missing profile, blank gender, or unsupported value yields no recommendations. Filtering happens before scoring, total count and pagination.
-- **Ordering**: Sorted deterministically by `matchPercent DESC`, then `userId ASC`.
+- **Ordering**: Scored candidates first, by `matchPercent` descending, then by `comparablePreferenceCount` descending on equal scores and `userId` ascending. Unscored candidates follow by `userId` ascending. Eligible candidates are included in pagination and totals regardless of score availability.
+- **Comparison**: Both endpoints return `matchPercent` (integer 0–100 or explicit JSON `null`), `comparablePreferenceCount`, `totalPreferenceCount` (7), and `whyMatched`. A numerical score requires at least three valid shared answers. A real 0 is a score. Match values and reasons reveal no raw preference answers.
+- **Scoring**: Sleep schedule and cleanliness are worth 20 points each, noise tolerance and guests 15 each, social energy and each boolean 10. Numeric groups use the historical `round(weight × (1 − |a − b| / 4))`; observed booleans earn full weight if equal, zero otherwise. The percentage is `round(100 × earned / comparable weight)`. Null, invalid, or one-sided answers supply neither points nor comparable weight. Reasons are limited to the three highest-earning comparable groups, using their established order when points tie.
 - **Response (`200 OK`)**:
   ```json
   {
@@ -161,6 +163,8 @@ This document defines the verified backend contract for the React + TypeScript f
         "gender": "FEMALE",
         "profilePhotoPath": "/uploads/profiles/24/profile-...",
         "matchPercent": 88,
+        "comparablePreferenceCount": 7,
+        "totalPreferenceCount": 7,
         "whyMatched": [
           "✅ Similar sleep schedule",
           "✅ Same smoking preference",
@@ -181,12 +185,10 @@ This document defines the verified backend contract for the React + TypeScript f
   ```json
   {
     "userId": 24,
-    "matchPercent": 88,
-    "whyMatched": [
-      "✅ Similar sleep schedule",
-      "✅ Same smoking preference",
-      "👍 Compatible cleanliness"
-    ]
+    "matchPercent": null,
+    "comparablePreferenceCount": 0,
+    "totalPreferenceCount": 7,
+    "whyMatched": []
   }
   ```
 

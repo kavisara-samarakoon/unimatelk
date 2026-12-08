@@ -127,7 +127,7 @@ class AdminAuthorizationSecurityTest {
         mvc.perform(get("/api/admin/reports").session(session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isArray());
         var report = new Report();
-        when(reports.findById(7L)).thenReturn(Optional.of(report));
+        when(reports.findByIdForUpdate(7L)).thenReturn(Optional.of(report));
         mvc.perform(post("/api/admin/reports/7/resolve").session(session).with(csrf())).andExpect(status().isOk());
         assertEquals(41L, report.getResolvedByUserId());
         verify(reports).save(report);

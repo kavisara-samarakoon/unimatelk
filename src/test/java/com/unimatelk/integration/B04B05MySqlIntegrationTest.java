@@ -2,18 +2,29 @@ package com.unimatelk.integration;
 
 import com.jayway.jsonpath.JsonPath;
 import com.unimatelk.domain.AppUser;
+import com.unimatelk.domain.Report;
 import com.unimatelk.repo.AppUserRepository;
+import com.unimatelk.repo.ModerationCaseRepository;
 import com.unimatelk.repo.ReportRepository;
 import com.unimatelk.support.UploadTestSupport;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import org.aopalliance.intercept.MethodInterceptor;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.mock.web.MockMultipartFile;
@@ -43,18 +54,22 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup;
 
 @SpringBootTest
+@Import(B04B05MySqlIntegrationTest.ProbeConfiguration.class)
 @ContextConfiguration(initializers = B04B05MySqlIntegrationTest.DisposableDatabaseGuard.class)
 @EnabledIfEnvironmentVariable(named = "UNIMATELK_DISPOSABLE_MYSQL_TEST", matches = "true")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class B04B05MySqlIntegrationTest {
     private static final String PASSWORD = "Synthetic-b04-password-1";
     private static final long APPROVED_ADMIN_ID = 9001L;
+    private static final long SECOND_APPROVED_ADMIN_ID = 9002L;
     private static Path tempUploadsDir;
 
     @Autowired WebApplicationContext context;
     @Autowired AppUserRepository users;
     @Autowired ReportRepository reports;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ResolutionProbe probe;
+    @PersistenceContext EntityManager entityManager;
 
     private final List<Long> createdUserIds = new ArrayList<>();
     private final List<Long> createdRoomIds = new ArrayList<>();
@@ -69,7 +84,7 @@ class B04B05MySqlIntegrationTest {
                 throw new IllegalStateException("Failed to create temporary uploads directory", e);
             }
             properties.put("app.uploads-dir", tempUploadsDir.toString());
-            properties.put("app.approved-admin-account-ids", String.valueOf(APPROVED_ADMIN_ID));
+            properties.put("app.approved-admin-account-ids", APPROVED_ADMIN_ID + "," + SECOND_APPROVED_ADMIN_ID);
             properties.put("app.recovery.enabled", false);
             properties.put("app.docs.enabled", false);
             properties.put("app.report-threshold", 3);
@@ -194,19 +209,7 @@ class B04B05MySqlIntegrationTest {
         mvc.perform(get("/api/admin/users").session(carol)).andExpect(status().isForbidden());
 
         // 5. Authenticate explicitly approved synthetic LOCAL ADMIN (9001L), review/ban, then restore ACTIVE
-        String adminEmail = "synthetic-approved-admin-" + System.nanoTime() + "@example.invalid";
-        String hash = new BCryptPasswordEncoder(4).encode(PASSWORD);
-        Instant now = Instant.now();
-        jdbc.update("""
-                INSERT INTO users (id, email, name, role, status, auth_provider, password_hash, created_at, last_active_at)
-                VALUES (?, ?, 'Approved Admin', 'ADMIN', 'ACTIVE', 'LOCAL', ?, ?, ?)
-                """, APPROVED_ADMIN_ID, adminEmail, hash, Timestamp.from(now), Timestamp.from(now));
-        createdUserIds.add(APPROVED_ADMIN_ID);
-
-        MvcResult adminLogin = mvc.perform(post("/api/auth/login").with(csrf()).contentType(APPLICATION_JSON)
-                        .content("{\"email\":\"%s\",\"password\":\"%s\"}".formatted(adminEmail, PASSWORD)))
-                .andExpect(status().isOk()).andReturn();
-        MockHttpSession adminSession = (MockHttpSession) adminLogin.getRequest().getSession(false);
+        MockHttpSession adminSession = approvedAdmin(mvc, APPROVED_ADMIN_ID);
 
         MvcResult listReports = mvc.perform(get("/api/admin/reports?status=OPEN").session(adminSession))
                 .andExpect(status().isOk())
@@ -237,6 +240,210 @@ class B04B05MySqlIntegrationTest {
         mvc.perform(get("/actuator/flyway")).andExpect(status().isUnauthorized());
         mvc.perform(get("/actuator/info")).andExpect(status().isUnauthorized());
         mvc.perform(get("/v3/api-docs")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void competingModeratorsCanResolveTheSameReportOnlyOnce() throws Exception {
+        MockMvc mvc = webAppContextSetup(context).apply(springSecurity()).build();
+        MockHttpSession first = approvedAdmin(mvc, APPROVED_ADMIN_ID);
+        MockHttpSession second = approvedAdmin(mvc, SECOND_APPROVED_ADMIN_ID);
+        String reporterEmail = "resolution-reporter-" + System.nanoTime() + "@example.invalid";
+        String targetEmail = "resolution-target-" + System.nanoTime() + "@example.invalid";
+        MockHttpSession reporter = signup(mvc, reporterEmail, "Resolution reporter");
+        signup(mvc, targetEmail, "Resolution target");
+        long target = userId(targetEmail);
+        long reportId = report(mvc, reporter, target);
+
+        int firstStatus;
+        int secondStatus;
+        boolean secondReadBeforeFirstCommit;
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var winner = pool.submit(() -> resolveWithProbe(mvc, first, reportId, "BAN", "first decision", Side.FIRST));
+            Future<Integer> competitor;
+            try {
+                await(probe.firstRead);
+                competitor = pool.submit(() -> resolveWithProbe(mvc, second, reportId,
+                        "TEMP_BLOCK", "second decision", Side.SECOND));
+                await(probe.secondStarted);
+                secondReadBeforeFirstCommit = probe.secondRead.await(2, TimeUnit.SECONDS);
+                probe.releaseFirst.countDown();
+                firstStatus = winner.get(10, TimeUnit.SECONDS);
+            } finally {
+                probe.releaseFirst.countDown();
+                probe.releaseSecond.countDown();
+            }
+            secondStatus = competitor.get(10, TimeUnit.SECONDS);
+        }
+
+        Report resolved = reports.findById(reportId).orElseThrow();
+        String account = users.findById(target).orElseThrow().getStatus();
+        var history = jdbc.queryForList("""
+                SELECT status, action, resolution_note, resolved_by_user_id, resolved_at
+                FROM moderation_cases WHERE reported_user_id = ? ORDER BY id
+                """, target);
+        System.out.printf("QA02 F016 overlapRead=%s first=%d second=%d report=%s resolver=%d account=%s cases=%s%n",
+                secondReadBeforeFirstCommit, firstStatus, secondStatus, resolved.getStatus(),
+                resolved.getResolvedByUserId(), account, history);
+        assertEquals(200, firstStatus);
+        assertEquals(409, secondStatus);
+        assertFalse(secondReadBeforeFirstCommit, "Competing read must wait for the report lock");
+        assertEquals("RESOLVED", resolved.getStatus().name());
+        assertEquals(APPROVED_ADMIN_ID, resolved.getResolvedByUserId());
+        assertNotNull(resolved.getResolvedAt());
+        assertEquals("BANNED", account);
+        assertEquals(1, history.size());
+        var entry = history.getFirst();
+        assertEquals("RESOLVED", entry.get("status"));
+        assertEquals("BAN", entry.get("action"));
+        assertEquals("first decision", entry.get("resolution_note"));
+        assertEquals(APPROVED_ADMIN_ID, ((Number) entry.get("resolved_by_user_id")).longValue());
+        assertNotNull(entry.get("resolved_at"));
+        assertEquals(409, resolve(mvc, first, reportId, "UNBLOCK", "repeat action"));
+        assertEquals("BANNED", users.findById(target).orElseThrow().getStatus());
+    }
+
+    @Test
+    void failedCaseWriteRollsBackReportAndAccountAndAllowsIndependentResolution() throws Exception {
+        MockMvc mvc = webAppContextSetup(context).apply(springSecurity()).build();
+        MockHttpSession admin = approvedAdmin(mvc, APPROVED_ADMIN_ID);
+        String reporterEmail = "rollback-reporter-" + System.nanoTime() + "@example.invalid";
+        String targetEmail = "rollback-target-" + System.nanoTime() + "@example.invalid";
+        String otherEmail = "independent-target-" + System.nanoTime() + "@example.invalid";
+        MockHttpSession reporter = signup(mvc, reporterEmail, "Rollback reporter");
+        MockHttpSession unapproved = signup(mvc, targetEmail, "Rollback target");
+        signup(mvc, otherEmail, "Independent target");
+        long target = userId(targetEmail);
+        long other = userId(otherEmail);
+        long reportId = report(mvc, reporter, target);
+        long independentId = report(mvc, reporter, other);
+
+        assertEquals(403, resolve(mvc, reporter, reportId, "BAN", "student attempt"));
+        jdbc.update("UPDATE users SET role='ADMIN' WHERE id=?", target);
+        assertEquals(403, resolve(mvc, unapproved, reportId, "BAN", "unapproved role attempt"));
+        probe.caseSaveFailure.set(() -> {
+            entityManager.flush();
+            throw new DataIntegrityViolationException("Synthetic case persistence failure after flush");
+        });
+        try {
+            assertEquals(400, resolve(mvc, admin, reportId, "BAN", "must roll back"));
+        } finally {
+            probe.caseSaveFailure.remove();
+        }
+        var reopened = reports.findById(reportId).orElseThrow();
+        assertEquals("OPEN", reopened.getStatus().name());
+        assertNull(reopened.getResolvedAt());
+        assertNull(reopened.getResolvedByUserId());
+        assertEquals("ACTIVE", users.findById(target).orElseThrow().getStatus());
+        assertEquals(0, count("moderation_cases where reported_user_id = ?", target));
+
+        assertEquals(200, resolve(mvc, admin, independentId, "NO_ACTION", "independent report"));
+        assertEquals(200, resolve(mvc, admin, reportId, "TEMP_BLOCK", "retried after rollback"));
+        assertEquals("TEMP_BLOCKED", users.findById(target).orElseThrow().getStatus());
+        assertEquals("ACTIVE", users.findById(other).orElseThrow().getStatus());
+        assertEquals(1, count("moderation_cases where reported_user_id = ? and action = 'TEMP_BLOCK'", target));
+        assertEquals(1, count("moderation_cases where reported_user_id = ? and action = 'NO_ACTION'", other));
+        System.out.println("QA02 F016 rollback=OPEN/ACTIVE/zero cases, independent and retried resolutions=200");
+    }
+
+    private long report(MockMvc mvc, MockHttpSession reporter, long target) throws Exception {
+        var result = mvc.perform(post("/api/safety/report/{id}", target).session(reporter).with(csrf())
+                        .contentType(APPLICATION_JSON).content("{\"reason\":\"Synthetic resolution fixture\"}"))
+                .andReturn();
+        assertEquals(200, result.getResponse().getStatus(), result.getResponse().getContentAsString());
+        return JsonPath.<Number>read(result.getResponse().getContentAsString(), "$.reportId").longValue();
+    }
+
+    private MockHttpSession approvedAdmin(MockMvc mvc, long id) throws Exception {
+        String email = "synthetic-approved-admin-" + id + "-" + System.nanoTime() + "@example.invalid";
+        String hash = new BCryptPasswordEncoder(4).encode(PASSWORD);
+        Timestamp now = Timestamp.from(Instant.now());
+        jdbc.update("""
+                INSERT INTO users (id, email, name, role, status, auth_provider, password_hash, created_at, last_active_at)
+                VALUES (?, ?, 'Approved Admin', 'ADMIN', 'ACTIVE', 'LOCAL', ?, ?, ?)
+                """, id, email, hash, now, now);
+        createdUserIds.add(id);
+        var result = mvc.perform(post("/api/auth/login").with(csrf()).contentType(APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"%s\"}".formatted(email, PASSWORD)))
+                .andExpect(status().isOk()).andReturn();
+        return (MockHttpSession) result.getRequest().getSession(false);
+    }
+
+    private int resolveWithProbe(MockMvc mvc, MockHttpSession admin, long reportId,
+                                 String action, String note, Side side) throws Exception {
+        probe.side.set(side);
+        try {
+            return resolve(mvc, admin, reportId, action, note);
+        } finally {
+            probe.side.remove();
+        }
+    }
+
+    private int resolve(MockMvc mvc, MockHttpSession admin, long reportId, String action, String note) throws Exception {
+        return mvc.perform(post("/api/admin/reports/{id}/resolve", reportId).session(admin).with(csrf())
+                        .contentType(APPLICATION_JSON)
+                        .content("{\"action\":\"%s\",\"note\":\"%s\"}".formatted(action, note)))
+                .andReturn().getResponse().getStatus();
+    }
+
+    private enum Side { FIRST, SECOND }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class ProbeConfiguration {
+        @Bean
+        static ResolutionProbe resolutionProbe() {
+            return new ResolutionProbe();
+        }
+    }
+
+    // Coordinates two real repository reads without substituting database results.
+    static class ResolutionProbe implements BeanPostProcessor {
+        private final ThreadLocal<Side> side = new ThreadLocal<>();
+        private final ThreadLocal<Runnable> caseSaveFailure = new ThreadLocal<>();
+        private final CountDownLatch firstRead = new CountDownLatch(1);
+        private final CountDownLatch secondStarted = new CountDownLatch(1);
+        private final CountDownLatch secondRead = new CountDownLatch(1);
+        private final CountDownLatch releaseFirst = new CountDownLatch(1);
+        private final CountDownLatch releaseSecond = new CountDownLatch(1);
+
+        @Override
+        public Object postProcessAfterInitialization(Object bean, String name) {
+            if (bean instanceof ReportRepository) {
+                return intercept(bean, ReportRepository.class, call -> {
+                    Side actor = side.get();
+                    String method = call.getMethod().getName();
+                    if (actor == null || !Set.of("findById", "findByIdForUpdate").contains(method)) return call.proceed();
+                    if (actor == Side.SECOND) secondStarted.countDown();
+                    Object result = call.proceed();
+                    if (actor == Side.FIRST) {
+                        firstRead.countDown();
+                        await(releaseFirst);
+                    } else {
+                        secondRead.countDown();
+                        await(releaseSecond);
+                    }
+                    return result;
+                });
+            }
+            if (bean instanceof ModerationCaseRepository) {
+                return intercept(bean, ModerationCaseRepository.class, call -> {
+                    Runnable failure = caseSaveFailure.get();
+                    if (failure != null && "save".equals(call.getMethod().getName())) failure.run();
+                    return call.proceed();
+                });
+            }
+            return bean;
+        }
+
+        private static Object intercept(Object bean, Class<?> contract, MethodInterceptor advice) {
+            var proxy = new ProxyFactory(bean);
+            proxy.setInterfaces(contract);
+            proxy.addAdvice(advice);
+            return proxy.getProxy();
+        }
+    }
+
+    private static void await(CountDownLatch latch) throws InterruptedException {
+        assertTrue(latch.await(10, TimeUnit.SECONDS), "Timed out waiting for the synthetic resolution probe");
     }
 
     private MockHttpSession signup(MockMvc mvc, String email, String name) throws Exception {

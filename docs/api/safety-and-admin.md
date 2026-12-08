@@ -51,7 +51,7 @@ All `/api/admin/**` routes enforce `AdminAuthorization.requireAdmin`:
   - Response (`200 OK`): `{ items: [{ id, reporterUserId, reporterEmail, reportedUserId, reportedEmail, reason, details, status, createdAt, resolvedAt, resolvedByUserId }], page, size, totalItems, totalPages }`.
 - **`POST /api/admin/reports/{id}/resolve`**
   - Optional Body: `{ "action": "NO_ACTION" | "TEMP_BLOCK" | "BAN" | "UNBLOCK", "note": "..." }` (defaults `action` to `"NO_ACTION"`; `note` max `1000` chars).
-  - Transitions `OPEN` report to `RESOLVED`, prevents double-resolution (`400`), applies the account status transition (`TEMP_BLOCKED`, `BANNED`, or `ACTIVE`), and updates/records the `ModerationCase`. Returns `200 { "ok": true }`.
+  - Transitions one `OPEN` report to `RESOLVED` and applies the selected account and moderation case changes in the same transaction. Returns `200 { "ok": true }`. A competing or repeated resolution of the same resolved report returns `409 Conflict` with no changes from that request.
 - **`GET /api/admin/cases?status=OPEN&page=0&size=20`**
   - `status`: `OPEN` | `RESOLVED`.
   - Response (`200 OK`): `{ items: [{ id, reportedUserId, reportedEmail, reportedName, userStatus, caseStatus, action, resolutionNote, createdAt, resolvedAt, resolvedBy }], page, size, totalItems, totalPages }`.

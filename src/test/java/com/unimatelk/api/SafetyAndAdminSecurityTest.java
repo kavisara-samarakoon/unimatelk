@@ -191,7 +191,7 @@ class SafetyAndAdminSecurityTest {
         r.setReported(peer);
         r.setReason("Spam");
         r.setStatus(ReportStatus.OPEN);
-        when(reports.findById(7L)).thenReturn(Optional.of(r));
+        when(reports.findByIdForUpdate(7L)).thenReturn(Optional.of(r));
 
         ModerationCase openCase = new ModerationCase();
         ReflectionTestUtils.setField(openCase, "id", 33L);
@@ -213,7 +213,7 @@ class SafetyAndAdminSecurityTest {
         // Re-resolving already resolved report rejected
         mvc.perform(post("/api/admin/reports/7/resolve").with(adminAuth()).with(csrf())
                         .contentType(APPLICATION_JSON).content("{\"action\":\"BAN\"}"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isConflict());
 
         // Unsupported action or status rejected cleanly
         mvc.perform(patch("/api/admin/users/22/status").with(adminAuth()).with(csrf())

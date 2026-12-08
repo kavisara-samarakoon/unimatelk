@@ -69,6 +69,8 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
     gender: idx % 2 === 0 ? 'FEMALE' : 'MALE',
     profilePhotoPath: idx === 0 ? opts.firstMatchPhoto ?? null : null,
     matchPercent: 95 - idx * 3,
+    comparablePreferenceCount: 7,
+    totalPreferenceCount: 7,
     whyMatched: ['Similar sleep schedule', 'Same non-smoking preference', 'Compatible cleanliness'],
   }))
 
@@ -268,6 +270,8 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
         body: JSON.stringify({
           userId: id,
           matchPercent: found?.matchPercent ?? 82,
+          comparablePreferenceCount: found?.comparablePreferenceCount ?? 7,
+          totalPreferenceCount: 7,
           whyMatched: found?.whyMatched ?? ['Compatible daily rhythm'],
         }),
       })
@@ -586,7 +590,7 @@ test('F08 discovery filters, Why matched modal, send request, pagination, and F0
   await page.getByRole('button', { name: 'Search roommates', exact: true }).click()
 
   await expect(page).toHaveURL(/keyword=Achini/)
-  await expect(page.getByText('Showing 1 of 1 compatible students')).toBeVisible()
+  await expect(page.getByText('Showing 1 of 1 eligible students')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Achini Jayawardena' })).toBeVisible()
   expect(tracker.getLastFeedUrl()).toContain('keyword=Achini')
 
@@ -604,6 +608,40 @@ test('F08 discovery filters, Why matched modal, send request, pagination, and F0
   await page.getByRole('link', { name: 'View profile: Achini Jayawardena' }).click()
   await expect(page).toHaveURL(/\/welcome\/people\/24$/)
   await expect(page.getByText(/Contact details are hidden/i)).toBeVisible()
+})
+
+test('QA02 comparison coverage separates unavailable scores from genuine zero and uses fresh explanations', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.route('**/api/matches/feed?*', route => route.fulfill({ json: {
+    items: [
+      { userId: 20, name: 'Zero fixture', matchPercent: 0, comparablePreferenceCount: 3, totalPreferenceCount: 7, whyMatched: [] },
+      { userId: 21, name: 'Unset fixture', matchPercent: null, comparablePreferenceCount: 0, totalPreferenceCount: 7, whyMatched: [] },
+    ], page: 0, size: 9, total: 2,
+  } }))
+  await page.route('**/api/matches/explain/20', route => route.fulfill({ json: {
+    userId: 20, matchPercent: null, comparablePreferenceCount: 2, totalPreferenceCount: 7, whyMatched: ['Similar sleep schedule'],
+  } }))
+
+  await page.goto('/welcome/dashboard')
+  const suggestions = page.getByRole('region', { name: 'Roommate suggestions' })
+  await expect(suggestions.getByText('0% match', { exact: true })).toBeVisible()
+  await expect(suggestions.getByText('0 of 7 preferences compared', { exact: true })).toBeVisible()
+  await expect(suggestions.getByText('Insufficient preference data', { exact: true })).toBeVisible()
+
+  await page.goto('/welcome/discover')
+  const zero = page.locator('.gallery-tile').filter({ hasText: 'Zero fixture' })
+  const unset = page.locator('.gallery-tile').filter({ hasText: 'Unset fixture' })
+  await expect(zero.getByText('0%', { exact: true })).toBeVisible()
+  await expect(unset.getByText('No score', { exact: true })).toBeVisible()
+  await expect(unset.getByText('0 of 7 preferences compared', { exact: true })).toBeVisible()
+  const why = zero.getByRole('button', { name: 'Why matched' })
+  await why.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText('Limited preference data', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('2 of 7 preferences compared')).toBeVisible()
+  await expect(dialog.getByText('Similar sleep schedule')).toBeVisible()
+  await expect(dialog.getByText(/0%|null%/)).toHaveCount(0)
 })
 
 test('student profiles send explicit friend requests and Requests labels the purpose', async ({ page }) => {

@@ -153,6 +153,7 @@
 .gallery-details span { display: flex; align-items: start; gap: .32rem; overflow-wrap: anywhere; }
 .gallery-details svg { width: .95rem; height: 1.05rem; flex: none; }
 .gallery-campus { flex-basis: 100%; }
+.gallery-coverage { margin-top: .25rem; color: var(--flow-copy); font-size: .76rem; }
 .gallery-profile-link { position: absolute; inset: auto .6rem .45rem auto; width: 44px; border-radius: 50%; background: var(--flow-active); }
 .gallery-profile-link svg { width: 1.1rem; }
 .gallery-tile-actions {

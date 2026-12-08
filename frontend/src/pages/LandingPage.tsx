@@ -83,7 +83,6 @@ export function LandingPage() {
   const menuButton = useRef<HTMLButtonElement>(null)
   const firstMenuLink = useRef<HTMLAnchorElement>(null)
   const focusMenuOnOpen = useRef(false)
-  const about = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
     const wide = matchMedia(desktop)
@@ -121,11 +120,6 @@ export function LandingPage() {
     setMenuOpen(false)
   }
 
-  function showAbout() {
-    closeMenu()
-    about.current?.showModal()
-  }
-
   const accountAction = signedIn ? 'Open dashboard' : 'Create account'
   const accountPath = signedIn ? '/dashboard' : '/register'
 
@@ -141,7 +135,6 @@ export function LandingPage() {
           <span className="flow-nav-indicator" aria-hidden="true" />
           <Link to="/" ref={firstMenuLink} aria-current="page" onClick={closeMenu}><FlowIcon name="home" /> Home</Link>
           <Link to="/discover" onClick={closeMenu}><FlowIcon name="discover" /> Discover</Link>
-          <button type="button" onClick={showAbout}><FlowIcon name="people" /> About</button>
           <Link to="/safety" onClick={closeMenu}><Icon name="shield" /> Safety</Link>
           <div className="coast-menu-account">
             {!signedIn && <Link to="/signin" onClick={closeMenu}>Sign in</Link>}
@@ -228,11 +221,6 @@ export function LandingPage() {
         </div>
       </main>
       <LandingFooter />
-      <dialog ref={about} aria-labelledby="about-title" className="coast-about">
-        <h2 id="about-title">About UniMateLK</h2>
-        <p>UniMateLK helps university students in Sri Lanka find compatible roommates and connect with other students.</p>
-        <form method="dialog"><button className="action action--primary">Close</button></form>
-      </dialog>
     </div>
   )
 }

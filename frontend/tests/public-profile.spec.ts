@@ -29,7 +29,7 @@ async function mockProfileApi(page: Page) {
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname
     if (path === '/api/matches/feed') return route.fulfill({ json: {
-      items: [{ userId: 25, name: 'Next Studio Fixture', matchPercent: 78, whyMatched: [] }],
+      items: [{ userId: 25, name: 'Next Studio Fixture', matchPercent: 78, comparablePreferenceCount: 7, totalPreferenceCount: 7, whyMatched: [] }],
       page: 0, size: 10, total: 1,
     } })
     if (path === '/api/me') return route.fulfill({ json: viewer })
@@ -37,7 +37,9 @@ async function mockProfileApi(page: Page) {
     if (path === '/api/profiles/24') return route.fulfill({ json: alice })
     if (path === '/api/profiles/25') return route.fulfill({ json: { userId: 25, name: 'Next Studio Fixture', contactVisible: false } })
     if (path === '/api/profiles/11') return route.fulfill({ json: { ...viewer, contactVisible: true } })
-    if (path === '/api/matches/explain/24') return route.fulfill({ json: { matchPercent: 86, whyMatched: ['Similar routine'] } })
+    if (path === '/api/matches/explain/24') return route.fulfill({ json: {
+      userId: 24, matchPercent: 86, comparablePreferenceCount: 7, totalPreferenceCount: 7, whyMatched: ['Similar routine'],
+    } })
     if (path.startsWith('/api/matches/explain/')) return route.fulfill({ status: 400, json: { message: 'Profile not found' } })
     return route.fulfill({ json: [] })
   })
@@ -96,7 +98,9 @@ test('Studio ignores a stale peer read after block completion and isolates the n
   await page.route('**/api/matches/explain/24', async route => {
     explanationStarted = true
     await lateRead.promise
-    await route.fulfill({ json: { matchPercent: 99, whyMatched: ['Stale explanation'] } }).catch(() => {})
+    await route.fulfill({ json: {
+      userId: 24, matchPercent: 99, comparablePreferenceCount: 7, totalPreferenceCount: 7, whyMatched: ['Stale explanation'],
+    } }).catch(() => {})
   })
   await page.route('**/api/safety/block/24', route => route.fulfill({ json: { blockedUserId: 24 } }))
   await page.goto('/welcome/people/24')

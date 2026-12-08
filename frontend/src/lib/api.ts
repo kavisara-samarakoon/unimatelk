@@ -87,7 +87,14 @@ export type PreferencesDto = {
   introvert: number | null
 }
 
-export type MatchCard = {
+export type MatchComparison = {
+  matchPercent: number | null
+  comparablePreferenceCount: number
+  totalPreferenceCount: number
+  whyMatched: string[]
+}
+
+export type MatchCard = MatchComparison & {
   userId: number
   name: string
   campus?: string | null
@@ -95,8 +102,6 @@ export type MatchCard = {
   yearOfStudy?: number | null
   gender?: string | null
   profilePhotoPath?: string | null
-  matchPercent: number
-  whyMatched: string[]
 }
 
 export type MatchFeedResponse = {
@@ -106,10 +111,8 @@ export type MatchFeedResponse = {
   total: number
 }
 
-export type ExplainMatchResponse = {
+export type ExplainMatchResponse = MatchComparison & {
   userId: number
-  matchPercent: number
-  whyMatched: string[]
 }
 
 export type MatchFeedFilters = {

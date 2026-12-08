@@ -4,6 +4,7 @@ import { AppShell } from '../components/AppShell'
 import { FlowIcon } from '../components/FlowIcon'
 import { Avatar } from '../components/ui'
 import { api, ApiError, type ChatRoomCard, type MatchCard, type MyProfile } from '../lib/api'
+import { matchCoverageLabel, matchScoreLabel } from '../lib/matchComparison'
 import { safeAvatarUrl } from '../lib/media'
 import { useSession } from '../lib/session'
 import { useTheme } from '../lib/theme'
@@ -193,7 +194,7 @@ function Dashboard({ firstName }: { firstName?: string }) {
             <section aria-labelledby="flow-suggestions-title" className="flow-recommendations">
               <div className="flow-section-title">
                 <span className="flow-icon-tile"><FlowIcon name="people"/></span>
-                <div><h2 id="flow-suggestions-title">Roommate suggestions</h2><p>Students you’re likely to live well with.</p></div>
+                <div><h2 id="flow-suggestions-title">Roommate suggestions</h2><p>Explore eligible students and compare shared preferences.</p></div>
                 {!!summary?.matches?.length && <Link to="/discover" className="flow-view-all">View all <FlowIcon name="arrow"/></Link>}
               </div>
               {summary?.matches?.length ? <ul className="flow-peers">
@@ -202,7 +203,8 @@ function Dashboard({ firstName }: { firstName?: string }) {
                     <Avatar src={safeAvatarUrl(peer.profilePhotoPath)} name={peer.name} size="lg"/>
                     <div><h3>{peer.name}</h3>
                       <p>{[peer.campus, peer.yearOfStudy && `Year ${peer.yearOfStudy}`].filter(Boolean).join(' · ')}</p>
-                      {Number.isFinite(peer.matchPercent) && <span className="flow-match">{peer.matchPercent}% match</span>}
+                      <span className="flow-match">{matchScoreLabel(peer)}</span>
+                      <p>{matchCoverageLabel(peer)}</p>
                     </div>
                   </Link></li>
                 ))}

@@ -152,10 +152,11 @@ public class AdminReportController {
             throw new ResponseStatusException(BAD_REQUEST, "Resolution note must be at most " + MAX_NOTE_LENGTH + " characters");
         }
 
-        Report report = reportRepo.findById(id)
+        // Acquire the report lock before any account or case mutation in this transaction.
+        Report report = reportRepo.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Report not found"));
         if (report.getStatus() == ReportStatus.RESOLVED) {
-            throw new ResponseStatusException(BAD_REQUEST, "Report is already resolved");
+            throw new ResponseStatusException(CONFLICT, "Report is already resolved");
         }
 
         AppUser reported = report.getReported();

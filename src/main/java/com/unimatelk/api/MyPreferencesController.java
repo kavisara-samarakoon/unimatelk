@@ -77,7 +77,9 @@ public class MyPreferencesController {
         ensureRow(me.getId());
 
         List<?> rows = em.createNativeQuery("""
-                SELECT sleep_schedule, cleanliness, noise_tolerance, guests, smoking_ok, drinking_ok, introvert
+                SELECT sleep_schedule, cleanliness, noise_tolerance, guests,
+                       CASE WHEN smoking_ok IN (0, 1) THEN smoking_ok END,
+                       CASE WHEN drinking_ok IN (0, 1) THEN drinking_ok END, introvert
                 FROM preferences
                 WHERE user_id = ?
                 LIMIT 1

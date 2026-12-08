@@ -174,7 +174,7 @@ export function PreferencesPage() {
           onSubmit={(event) => void handleSubmit(event)} noValidate>
           <header className="living-workspace-head">
             <h2 id="living-workspace-title">Habits &amp; household norms</h2>
-            <p>Unset preferences stay neutral. Saved choices stay in place until updated.</p>
+            <p>Only preferences you’ve both answered count toward a match. Saved choices stay in place until updated.</p>
           </header>
           {loading ? (
             <p role="status">Loading preferences…</p>

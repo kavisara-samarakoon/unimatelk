@@ -9,6 +9,8 @@ import com.unimatelk.repo.PreferenceRepository;
 import com.unimatelk.repo.ProfileRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Optional;
@@ -88,11 +90,13 @@ class MatchingServiceTest {
                 profile(okLowerId, "Colombo", "SE", 2, "MALE", "ANY", "")
         ));
 
-        // Missing preferences -> both score identically and must sort deterministically by userId ASC
+        // Unscored candidates are ordered by user ID.
         MatchDtos.FeedResponse feed = matching.getFeed(me, null, null, null, null, 0, 10);
         assertEquals(2, feed.total());
         assertEquals(List.of(20L, 30L), feed.items().stream().map(MatchDtos.MatchCard::userId).toList());
-        assertTrue(feed.items().get(0).matchPercent() >= 0 && feed.items().get(0).matchPercent() <= 100);
+        assertNull(feed.items().get(0).matchPercent());
+        assertEquals(0, feed.items().get(0).comparablePreferenceCount());
+        assertTrue(feed.items().get(0).whyMatched().isEmpty());
     }
 
     @Test
@@ -166,7 +170,8 @@ class MatchingServiceTest {
         when(profileRepo.findByUserId(active.getId())).thenReturn(Optional.of(activeProfile));
         MatchDtos.ExplainResponse explain = matching.explain(me, active.getId());
         assertEquals(22L, explain.userId());
-        assertTrue(explain.matchPercent() >= 0 && explain.matchPercent() <= 100);
+        assertNull(explain.matchPercent());
+        assertEquals(0, explain.comparablePreferenceCount());
         activeProfile.setGender("FEMALE");
         assertThrows(IllegalArgumentException.class, () -> matching.explain(me, active.getId()));
         activeProfile.setGender("OTHER");
@@ -174,6 +179,99 @@ class MatchingServiceTest {
         activeProfile.setGender("MALE");
         myProfile.setGender(null);
         assertThrows(IllegalArgumentException.class, () -> matching.explain(me, active.getId()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2, 3, 4, 5, 6, 7})
+    void publishesCoverageForEveryCountAndScoresFromThreeSharedAnswers(int count) {
+        var peer = user(30L, "Peer", "ACTIVE");
+        Preference mine = pref(me, 3, 3, 3, 3, false, false, 3);
+        Preference theirs = pref(peer, count >= 1 ? 3 : null, count >= 2 ? 3 : null,
+                count >= 3 ? 3 : null, count >= 4 ? 3 : null,
+                count >= 5 ? false : null, count >= 6 ? false : null, count >= 7 ? 3 : null);
+
+        var result = explainWith(peer, mine, theirs);
+        assertEquals(count, result.comparablePreferenceCount());
+        assertEquals(7, result.totalPreferenceCount());
+        assertEquals(count >= 3 ? 100 : null, result.matchPercent());
+        assertEquals(Math.min(count, 3), result.whyMatched().size());
+        if (count > 0) assertEquals("✅ Similar sleep schedule", result.whyMatched().getFirst());
+    }
+
+    @Test
+    void ignoresBothMissingOneSidedAndInvalidScalesButKeepsObservedBooleans() {
+        var peer = user(30L, "Peer", "ACTIVE");
+        var allUnset = explainWith(peer, new Preference(), new Preference());
+        assertNull(allUnset.matchPercent());
+        assertEquals(0, allUnset.comparablePreferenceCount());
+        assertTrue(allUnset.whyMatched().isEmpty());
+
+        Preference mine = pref(me, 3, 1, 5, null, false, false, null);
+        Preference theirs = pref(peer, null, 0, 6, null, false, true, null);
+        var two = explainWith(peer, mine, theirs);
+        assertNull(two.matchPercent());
+        assertEquals(2, two.comparablePreferenceCount());
+        assertEquals(List.of("✅ Same smoking preference", "⚠️ Different drinking preference"), two.whyMatched());
+
+        theirs.setSmokingOk(null);
+        theirs.setDrinkingOk(null);
+        var none = explainWith(peer, mine, theirs);
+        assertNull(none.matchPercent());
+        assertEquals(0, none.comparablePreferenceCount());
+        assertTrue(none.whyMatched().isEmpty());
+    }
+
+    @Test
+    void normalizesPartialWeightsAndRetainsHistoricalCompleteDataRounding() {
+        var peer = user(30L, "Peer", "ACTIVE");
+        var mine = pref(me, 1, 5, 2, 3, false, true, 5);
+        var partial = explainWith(peer, mine, pref(peer, 1, 4, 5, null, null, null, null));
+        assertEquals(71, partial.matchPercent()); // round(100 * (20 + 15 + 4) / 55)
+        assertEquals(3, partial.comparablePreferenceCount());
+
+        var complete = explainWith(peer, mine, pref(peer, 2, 3, 5, 3, false, false, 2));
+        assertEquals(57, complete.matchPercent()); // 15 + 10 + 4 + 15 + 10 + 0 + 3
+        assertEquals(7, complete.comparablePreferenceCount());
+        assertEquals(List.of("✅ Similar sleep schedule", "✅ Similar guest frequency", "👍 Compatible cleanliness"),
+                complete.whyMatched());
+
+        var socialEnergy = explainWith(peer, mine, pref(peer, null, null, null, null, null, null, 5));
+        assertNull(socialEnergy.matchPercent());
+        assertEquals(List.of("✅ Similar social energy"), socialEnergy.whyMatched());
+    }
+
+    @Test
+    void ranksByScoreThenScoredCoverageThenIdWithStableUnscoredPagination() {
+        AppUser unset = user(2L, "No answers", "ACTIVE");
+        AppUser limited = user(3L, "One answer", "ACTIVE");
+        AppUser three = user(4L, "Three", "ACTIVE");
+        AppUser fullHigherId = user(6L, "Full six", "ACTIVE");
+        AppUser fullLowerId = user(5L, "Full five", "ACTIVE");
+        AppUser zero = user(7L, "Zero", "ACTIVE");
+        var candidates = List.of(zero, fullHigherId, unset, three, limited, fullLowerId);
+        when(profileRepo.findAll()).thenReturn(candidates.stream()
+                .map(u -> profile(u, "Colombo", "CS", 2, "MALE", "ANY", "")).toList());
+        when(prefRepo.findByUser(me)).thenReturn(Optional.of(pref(me, 1, 1, 1, 1, false, false, 1)));
+        when(prefRepo.findByUser(limited)).thenReturn(Optional.of(pref(limited, 1, null, null, null, null, null, null)));
+        when(prefRepo.findByUser(three)).thenReturn(Optional.of(pref(three, 1, 1, 1, null, null, null, null)));
+        when(prefRepo.findByUser(fullHigherId)).thenReturn(Optional.of(pref(fullHigherId, 1, 1, 1, 1, false, false, 1)));
+        when(prefRepo.findByUser(fullLowerId)).thenReturn(Optional.of(pref(fullLowerId, 1, 1, 1, 1, false, false, 1)));
+        when(prefRepo.findByUser(zero)).thenReturn(Optional.of(pref(zero, 5, 5, 5, 5, true, true, 5)));
+
+        var expectedPages = List.of(List.of(5L, 6L), List.of(4L, 7L), List.of(2L, 3L));
+        for (int page = 0; page < expectedPages.size(); page++) {
+            var feed = matching.getFeed(me, null, null, null, null, page, 2);
+            assertEquals(6, feed.total());
+            assertEquals(expectedPages.get(page), feed.items().stream().map(MatchDtos.MatchCard::userId).toList());
+        }
+    }
+
+    private MatchDtos.ExplainResponse explainWith(AppUser peer, Preference a, Preference b) {
+        when(profileRepo.findByUserId(peer.getId()))
+                .thenReturn(Optional.of(profile(peer, "Colombo", "CS", 2, "MALE", "ANY", "")));
+        when(prefRepo.findByUser(me)).thenReturn(Optional.of(a));
+        when(prefRepo.findByUser(peer)).thenReturn(Optional.of(b));
+        return matching.explain(me, peer.getId());
     }
 
     private static AppUser user(long id, String name, String status) {
@@ -199,8 +297,8 @@ class MatchingServiceTest {
         return p;
     }
 
-    private static Preference pref(AppUser u, int sleep, int clean, int noise, int guests,
-                                   boolean smoke, boolean drink, int intro) {
+    private static Preference pref(AppUser u, Integer sleep, Integer clean, Integer noise, Integer guests,
+                                   Boolean smoke, Boolean drink, Integer intro) {
         Preference p = new Preference();
         p.setUser(u);
         p.setSleepSchedule(sleep);
