@@ -159,7 +159,7 @@
   box-shadow: inset 0 1px 8px var(--identity-reflection), 0 1px 0 var(--identity-edge);
 }
 
-.identity-cover[data-has-photo="true"], .identity-portrait[data-has-photo="true"] .avatar {
+.identity-cover[data-has-photo="true"], .identity-portrait .avatar:has(img) {
   background: var(--identity-image-base);
 }
 
@@ -203,7 +203,7 @@
 
 .identity-portrait .avatar img { object-position: center 20%; }
 
-.identity-portrait[data-has-photo="false"] {
+.identity-portrait:where(:not(:has(img))) {
   background: linear-gradient(135deg, var(--identity-reflection), transparent);
 }
 

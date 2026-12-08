@@ -14,6 +14,7 @@ import com.unimatelk.repo.PreferenceRepository;
 import com.unimatelk.repo.ProfileRepository;
 import com.unimatelk.service.MatchRequestService;
 import com.unimatelk.service.PreferenceService;
+import com.unimatelk.service.ProfilePhotoService;
 import com.unimatelk.service.ProfileService;
 import com.unimatelk.support.UploadTestSupport;
 import org.junit.jupiter.api.AfterAll;
@@ -77,6 +78,7 @@ class B02MySqlIntegrationTest {
     @Autowired MatchRequestRepository matchRequests;
     @Autowired MatchRequestService matchRequestService;
     @Autowired ProfileService profileService;
+    @Autowired ProfilePhotoService photos;
     @Autowired PreferenceService preferenceService;
     @Autowired PlatformTransactionManager txManager;
     @Autowired JdbcTemplate jdbc;
@@ -463,6 +465,186 @@ class B02MySqlIntegrationTest {
         assertNotNull(saved.getCoverPhotoPath());
         mvc.perform(get(saved.getProfilePhotoPath()).session(session)).andExpect(status().isOk());
         mvc.perform(get(saved.getCoverPhotoPath()).session(session)).andExpect(status().isOk());
+    }
+
+    @Test
+    void photoRemovalChecksOwnershipCsrfAndCurrentReferencesOnLegacyAndCanonicalRoutes() throws Exception {
+        var owner = roommateStudent("photo-owner", "MALE", "ANY");
+        var peer = roommateStudent("photo-peer", "MALE", "ANY");
+        String portrait = uploadPhoto(owner, "/api/my/profile/photo");
+        String cover = uploadPhoto(owner, "/api/profile/me/cover-photo");
+        String peerCover = uploadPhoto(peer, "/api/profile/me/cover-photo");
+
+        for (String field : List.of("profile", "cover")) {
+            String endpoint = "/api/profile/me/" + field + "-photo";
+            String url = field.equals("cover") ? cover : portrait;
+            mvc.perform(delete(endpoint).with(csrf())).andExpect(status().isUnauthorized());
+            mvc.perform(delete(endpoint).session(owner.session())).andExpect(status().isForbidden());
+            mvc.perform(delete(endpoint).session(owner.session()).with(csrf().useInvalidToken()))
+                    .andExpect(status().isForbidden());
+            mvc.perform(delete(endpoint + "/{userId}", owner.id()).session(peer.session()).with(csrf()))
+                    .andExpect(status().isNotFound());
+            mvc.perform(delete(endpoint).session(peer.session()).with(csrf()).header("If-Match", tag(url)))
+                    .andExpect(status().isPreconditionFailed());
+            mvc.perform(get(url).session(peer.session())).andExpect(status().isOk())
+                    .andExpect(header().string("Cache-Control", "no-store"));
+        }
+        mvc.perform(get(peerCover).session(peer.session())).andExpect(status().isOk());
+        mvc.perform(delete("/api/profile/me/profile-photo").session(peer.session()).with(csrf()))
+                .andExpect(status().isNoContent());
+        mvc.perform(post("/api/safety/block/{id}", peer.id()).session(owner.session()).with(csrf())).andExpect(status().isOk());
+        mvc.perform(post("/api/safety/block/{id}", owner.id()).session(peer.session()).with(csrf())).andExpect(status().isOk());
+        mvc.perform(delete("/api/safety/block/{id}", peer.id()).session(owner.session()).with(csrf())).andExpect(status().isOk());
+        mvc.perform(get(cover).session(peer.session())).andExpect(status().isNotFound());
+        mvc.perform(delete("/api/safety/block/{id}", owner.id()).session(peer.session()).with(csrf())).andExpect(status().isOk());
+        mvc.perform(get(cover).session(peer.session())).andExpect(status().isOk());
+
+        jdbc.update("UPDATE users SET status = 'BANNED' WHERE id = ?", owner.id());
+        try {
+            for (String field : List.of("profile", "cover")) {
+                String endpoint = "/api/profile/me/" + field + "-photo";
+                mvc.perform(delete(endpoint).session(owner.session()).with(csrf())).andExpect(status().isForbidden());
+            }
+        } finally {
+            jdbc.update("UPDATE users SET status = 'ACTIVE' WHERE id = ?", owner.id());
+        }
+        mvc.perform(delete("/api/profile/me/profile-photo").session(owner.session()).with(csrf())
+                        .header("If-Match", tag(portrait))).andExpect(status().isNoContent());
+        mvc.perform(get("/api/me").session(login(createdEmails.getFirst())))
+                .andExpect(jsonPath("$.picture").value(nullValue()));
+        mvc.perform(get("/api/my/profile").session(owner.session())).andExpect(jsonPath("$.hasOwnPortrait").value(false))
+                .andExpect(jsonPath("$.coverPhotoPath").value(cover)).andExpect(jsonPath("$.degree").value("Computing"));
+        mvc.perform(get(portrait).session(owner.session())).andExpect(status().isNotFound());
+        mvc.perform(get(portrait).session(peer.session())).andExpect(status().isNotFound());
+
+        String replacement = uploadPhoto(owner, "/api/profile/me/profile-photo");
+        mvc.perform(delete("/api/profile/me/cover-photo").session(owner.session()).with(csrf())
+                        .header("If-Match", tag(cover))).andExpect(status().isNoContent());
+        mvc.perform(head(cover).session(owner.session())).andExpect(status().isNotFound())
+                .andExpect(header().string("Cache-Control", "no-store"));
+        mvc.perform(get(replacement).session(owner.session())).andExpect(status().isOk());
+        mvc.perform(delete("/api/profile/me/cover-photo").session(owner.session()).with(csrf()))
+                .andExpect(status().isNoContent());
+        mvc.perform(delete("/api/profile/me/cover-photo").session(owner.session()).with(csrf()).header("If-Match", tag(cover)))
+                .andExpect(status().isPreconditionFailed());
+        assertTrue(Files.exists(tempUploadsDir.resolve(cover.substring("/uploads/".length()))));
+        assertTrue(Files.exists(tempUploadsDir.resolve(portrait.substring("/uploads/".length()))));
+    }
+
+    @Test
+    void photoRemovalPreservesExternalAvatarAndAnImageReferencedByAnotherField() throws Exception {
+        var owner = roommateStudent("photo-shared", "MALE", "ANY");
+        String portrait = uploadPhoto(owner, "/api/profile/me/profile-photo");
+        String unrelatedAvatar = uploadPhoto(owner, "/api/profile/me/cover-photo");
+        jdbc.update("UPDATE users SET picture_url = ? WHERE id = ?", unrelatedAvatar, owner.id());
+        mvc.perform(delete("/api/profile/me/cover-photo").session(owner.session()).with(csrf()))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(unrelatedAvatar).session(owner.session())).andExpect(status().isOk());
+        mvc.perform(get(portrait).session(owner.session())).andExpect(status().isOk());
+        mvc.perform(delete("/api/profile/me/profile-photo").session(owner.session()).with(csrf()))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/me").session(owner.session())).andExpect(jsonPath("$.picture").value(unrelatedAvatar));
+        mvc.perform(get(unrelatedAvatar).session(owner.session())).andExpect(status().isOk());
+        mvc.perform(get(portrait).session(owner.session())).andExpect(status().isNotFound());
+
+        String external = "https://example.invalid/avatar.png";
+        String replacement = uploadPhoto(owner, "/api/profile/me/profile-photo");
+        jdbc.update("UPDATE users SET picture_url = ? WHERE id = ?", external, owner.id());
+        mvc.perform(delete("/api/profile/me/profile-photo").session(owner.session()).with(csrf()))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/my/profile").session(owner.session()))
+                .andExpect(jsonPath("$.hasOwnPortrait").value(false))
+                .andExpect(jsonPath("$.profilePhotoPath").value(external));
+        mvc.perform(get(replacement).session(owner.session())).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void failedPhotoPersistenceRollsBackBothPortraitReferencesAndPreservesMedia() throws Exception {
+        var owner = roommateStudent("photo-rollback", "MALE", "ANY");
+        String portrait = uploadPhoto(owner, "/api/my/profile/photo");
+        String cover = uploadPhoto(owner, "/api/profile/me/cover-photo");
+        AppUser requester = users.findById(owner.id()).orElseThrow();
+        jdbc.execute("""
+                CREATE TRIGGER qa02b_fail_photo_update BEFORE UPDATE ON profiles FOR EACH ROW
+                SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Synthetic QA photo write failure'
+                """);
+        try {
+            assertThrows(DataAccessException.class, () -> photos.removePortrait(requester, tag(portrait)));
+            assertThrows(DataAccessException.class, () -> photos.removeCover(requester, tag(cover)));
+        } finally {
+            jdbc.execute("DROP TRIGGER qa02b_fail_photo_update");
+        }
+        mvc.perform(get("/api/me").session(owner.session())).andExpect(jsonPath("$.picture").value(portrait));
+        mvc.perform(get("/api/my/profile").session(owner.session()))
+                .andExpect(jsonPath("$.profilePhotoPath").value(portrait))
+                .andExpect(jsonPath("$.coverPhotoPath").value(cover));
+        mvc.perform(get(portrait).session(owner.session())).andExpect(status().isOk());
+        mvc.perform(get(cover).session(owner.session())).andExpect(status().isOk());
+    }
+
+    @Test
+    void photoReplacementAndConditionalRemovalSerializeInEitherOrder() throws Exception {
+        var owner = roommateStudent("photo-overlap", "MALE", "ANY");
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            for (String field : List.of("profile", "cover")) {
+                String endpoint = "/api/profile/me/" + field + "-photo";
+                for (boolean replacementFirst : List.of(true, false)) {
+                    String oldUrl = uploadPhoto(owner, endpoint);
+                    var firstLocked = new CountDownLatch(1);
+                    var secondStarted = new CountDownLatch(1);
+                    var commit = new CountDownLatch(1);
+                    Future<String> first = executor.submit(() -> new TransactionTemplate(txManager).execute(tx -> {
+                        try {
+                            String newUrl = replacementFirst ? uploadPhoto(owner, endpoint) : null;
+                            if (!replacementFirst) {
+                                mvc.perform(delete(endpoint).session(owner.session()).with(csrf()).header("If-Match", tag(oldUrl)))
+                                        .andExpect(status().isNoContent());
+                            }
+                            firstLocked.countDown();
+                            assertTrue(commit.await(10, TimeUnit.SECONDS));
+                            return newUrl;
+                        } catch (Exception failure) {
+                            throw new AssertionError(failure);
+                        }
+                    }));
+                    assertTrue(firstLocked.await(10, TimeUnit.SECONDS));
+                    Future<String> second = executor.submit(() -> {
+                        secondStarted.countDown();
+                        if (!replacementFirst) return uploadPhoto(owner, endpoint);
+                        mvc.perform(delete(endpoint).session(owner.session()).with(csrf()).header("If-Match", tag(oldUrl)))
+                                .andExpect(status().isPreconditionFailed());
+                        return null;
+                    });
+                    try {
+                        assertTrue(secondStarted.await(10, TimeUnit.SECONDS));
+                        var blocked = assertThrows(DataAccessException.class, () -> jdbc.queryForObject(
+                                "SELECT id FROM users WHERE id = ? FOR UPDATE NOWAIT", Long.class, owner.id()));
+                        assertEquals(3572, assertInstanceOf(SQLException.class, blocked.getCause()).getErrorCode());
+                        assertFalse(second.isDone());
+                    } finally {
+                        commit.countDown();
+                    }
+                    String firstUrl = first.get(10, TimeUnit.SECONDS);
+                    String secondUrl = second.get(10, TimeUnit.SECONDS);
+                    String finalUrl = replacementFirst ? firstUrl : secondUrl;
+                    String path = field.equals("profile") ? "profilePhotoPath" : "coverPhotoPath";
+                    mvc.perform(get("/api/my/profile").session(owner.session())).andExpect(jsonPath("$." + path).value(finalUrl));
+                    mvc.perform(get(finalUrl).session(owner.session())).andExpect(status().isOk());
+                    mvc.perform(get(oldUrl).session(owner.session())).andExpect(status().isNotFound());
+                }
+            }
+        }
+    }
+
+    private String uploadPhoto(RoommateStudent account, String endpoint) throws Exception {
+        var file = new MockMultipartFile("file", "photo.png", "image/png", UploadTestSupport.image("png"));
+        var response = mvc.perform(multipart(endpoint).file(file).session(account.session()).with(csrf()))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        return JsonPath.read(response.getContentAsString(), "$.url");
+    }
+
+    private static String tag(String url) {
+        return "\"" + url + "\"";
     }
 
     @Test

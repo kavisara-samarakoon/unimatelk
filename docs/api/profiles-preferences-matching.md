@@ -103,12 +103,13 @@ This document defines the verified backend contract for the React + TypeScript f
   - `contactVisible`: `Boolean | null`
 - **Response (`200 OK`)**: Updated `MyProfile` DTO.
 
-#### Profile & Cover Photo Uploads
+#### Profile & Cover Photos
 - `POST /api/my/profile/photo` (legacy UI path): Multipart form (`file`, `image`, or `photo` part, max `5MB`, PNG/JPEG/WebP verified by magic bytes/ImageIO). Updates the portrait. An empty account avatar is initialized from the legacy upload. Returns `{ "url": "/uploads/profile_<id>_<uuid>.<ext>" }`.
 - `POST /api/profile/me/profile-photo` (canonical profile-photo path): Multipart form (`file` part, max `5MB`). Updates the portrait. Returns `{ "url": "/uploads/profiles/<id>/profile-<uuid>.<ext>" }`.
 - `POST /api/profile/me/cover-photo` (canonical cover-photo path): Multipart form (`file` part, max `5MB`). Updates `profiles.cover_photo_path`. Returns `{ "url": "/uploads/profiles/<id>/cover-<uuid>.<ext>" }`.
-- `DELETE /api/profile/me/profile-photo` removes the caller's saved portrait reference and returns `204`. This session-authenticated write requires CSRF. An unrelated avatar can still appear as the account fallback.
-- Portrait replacement or removal updates an exact matching, owner-uploaded account avatar in the same transaction. Independent and external avatars are preserved. Previously stored files remain on disk.
+- `DELETE /api/profile/me/profile-photo` clears the caller's portrait reference. `DELETE /api/profile/me/cover-photo` clears only the caller's cover reference. Both require an active session and CSRF. They take no body or target user and return `204 No Content` on success. Without a precondition, an absent photo also returns `204`.
+- My Profile sends a single `If-Match` value containing the quoted, previously observed photo URL. The server compares it with the locked, persisted field and returns `412 Precondition Failed` if the photo has changed or is absent. `MyProfile.hasOwnPortrait` distinguishes a saved portrait from the existing account-avatar fallback in `profilePhotoPath`.
+- Portrait replacement or removal updates an exact matching, owner-uploaded account avatar in the same transaction. Independent and external avatars are preserved. Files remain on disk. Removed URLs become inaccessible when the owner no longer has a supported reference.
 - Local profile images use authenticated `GET` and `HEAD` under `/uploads/...` with `Cache-Control: no-store`. An active owner can see their currently referenced photos. For ordinary peers, the viewer and owner must both be active with no block in either direction. Connection acceptance and contact preferences do not control photo access.
 - The existing approved-admin exception applies to local profile media. It requires an active local account on the approved ID list, the `ADMIN` role and a matching authenticated local principal and credential version. Both canonical and legacy routes require an exact current owner reference for every caller. A blocked or inactive owner produces an empty `404` for ordinary peers.
 

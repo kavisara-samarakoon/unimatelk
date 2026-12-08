@@ -19,6 +19,20 @@ import {
 const PAGE_SIZE = 9
 
 type PeerRelation = 'CONNECTED' | 'OUTGOING_PENDING' | 'INCOMING_PENDING'
+type RelationshipSource = 'friends' | 'incoming' | 'outgoing'
+// Undefined is still loading, null is unavailable, and a set can be confirmed empty.
+type RelationshipReads = Partial<Record<RelationshipSource, ReadonlySet<number> | null>>
+
+function candidateRelation({ friends, incoming, outgoing }: RelationshipReads, id: number) {
+  if (!friends) return friends === null ? 'UNAVAILABLE' : 'LOADING'
+  if (friends.has(id)) return 'CONNECTED'
+  if (!incoming) return incoming === null ? 'UNAVAILABLE' : 'LOADING'
+  if (incoming.has(id)) return 'INCOMING_PENDING'
+  if (!outgoing) return outgoing === null ? 'UNAVAILABLE' : 'LOADING'
+  return outgoing.has(id) ? 'OUTGOING_PENDING' : 'NONE'
+}
+
+const loadingRelationships: RelationshipReads = {}
 
 type Filters = { campus: string; degree: string; year: string; keyword: string }
 const emptyFilters: Filters = { campus: '', degree: '', year: '', keyword: '' }
@@ -182,7 +196,11 @@ export function DiscoverPage() {
     feed: MatchFeedResponse | null
     error: string | null
   } | null>(null)
-  const [relations, setRelations] = useState<Record<number, PeerRelation>>({})
+  const [relationshipAttempt, setRelationshipAttempt] = useState(0)
+  const [relationshipReads, setRelationshipReads] = useState<{ attempt: number; reads: RelationshipReads }>()
+  const [sentRelations, setSentRelations] = useState<Partial<Record<number, PeerRelation>>>({})
+  const relationships = relationshipReads?.attempt === relationshipAttempt ? relationshipReads.reads : loadingRelationships
+  const relationshipUnavailable = Object.values(relationships).includes(null)
 
   const [sendingIds, setSendingIds] = useState<Record<number, boolean>>({})
   const [actionMessage, setActionMessage] = useState<string | null>(null)
@@ -199,26 +217,32 @@ export function DiscoverPage() {
       data => { if (!controller.signal.aborted) setProfile(data) },
       () => { if (!controller.signal.aborted) setProfile(null) },
     )
-    Promise.all([
-      api.outgoingRequests(controller.signal).catch(() => []),
-      api.incomingRequests(controller.signal).catch(() => []),
-      api.friends(controller.signal).catch(() => []),
-    ]).then(([outgoing, incoming, friends]) => {
-      if (controller.signal.aborted) return
-      const nextRelations: Record<number, PeerRelation> = {}
-      for (const req of outgoing) {
-        if (req.status === 'PENDING') nextRelations[req.toUserId] = 'OUTGOING_PENDING'
-      }
-      for (const req of incoming) {
-        if (req.status === 'PENDING') nextRelations[req.fromUserId] = 'INCOMING_PENDING'
-      }
-      for (const friend of friends) {
-        nextRelations[friend.id] = 'CONNECTED'
-      }
-      setRelations(nextRelations)
-    }).catch(() => undefined)
     return () => controller.abort()
   }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    function publish(source: RelationshipSource, ids: number[] | null) {
+      if (signal.aborted) return
+      const result = ids === null ? null : new Set(ids)
+      setRelationshipReads(previous => ({
+        attempt: relationshipAttempt,
+        reads: { ...(previous?.attempt === relationshipAttempt ? previous.reads : {}), [source]: result },
+      }))
+    }
+    function read(source: RelationshipSource, result: Promise<number[]>) {
+      void result.then(ids => publish(source, ids), reason => {
+        if (!(reason instanceof DOMException && reason.name === 'AbortError')) publish(source, null)
+      })
+    }
+    read('friends', api.friends(signal).then(rows => rows.map(friend => friend.id)))
+    read('incoming', api.incomingRequests(signal).then(rows =>
+      rows.filter(request => request.status === 'PENDING').map(request => request.fromUserId)))
+    read('outgoing', api.outgoingRequests(signal).then(rows =>
+      rows.filter(request => request.status === 'PENDING').map(request => request.toUserId)))
+    return () => controller.abort()
+  }, [relationshipAttempt])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -278,7 +302,8 @@ export function DiscoverPage() {
   }, [setSearchParams])
 
   async function handleSendRequest(candidate: MatchCard) {
-    if (inFlight.current.has(candidate.userId)) return
+    if (inFlight.current.has(candidate.userId) || sentRelations[candidate.userId] ||
+        candidateRelation(relationships, candidate.userId) !== 'NONE') return
     inFlight.current.add(candidate.userId)
     setSendingIds((prev) => ({ ...prev, [candidate.userId]: true }))
     setActionMessage(null)
@@ -289,7 +314,7 @@ export function DiscoverPage() {
       const nextRel: PeerRelation = res.status === 'ACCEPTED'
         ? 'CONNECTED'
         : res.fromUserId === candidate.userId ? 'INCOMING_PENDING' : 'OUTGOING_PENDING'
-      setRelations((prev) => ({ ...prev, [candidate.userId]: nextRel }))
+      setSentRelations((prev) => ({ ...prev, [candidate.userId]: nextRel }))
       setActionMessage(
         nextRel === 'CONNECTED'
           ? `Connected with ${candidate.name}. Open Chat to start messaging.`
@@ -387,9 +412,16 @@ export function DiscoverPage() {
               {eligibilityMissing || !hasFilters ? <Link to="/profile" className="gallery-primary">Review profile <FlowIcon name="arrow" /></Link>
                 : <button type="button" className="gallery-primary" onClick={() => { handleClearFilters(); resultHeading.current?.focus() }}>Clear filters</button>}
             </div> : <>
+              {relationshipUnavailable && <StatusBanner kind="danger">
+                <p>Some relationship details are unavailable.</p>
+                <button type="button" className="gallery-quiet" onClick={() => {
+                  resultHeading.current?.focus()
+                  setRelationshipAttempt(attempt => attempt + 1)
+                }}>Retry relationship check</button>
+              </StatusBanner>}
               <div key="matches" className="gallery-grid" aria-label="Match results">
                 {feed.items.map(candidate => {
-                  const relation = relations[candidate.userId]
+                  const relation = sentRelations[candidate.userId] ?? candidateRelation(relationships, candidate.userId)
                   const sending = Boolean(sendingIds[candidate.userId])
                   return <article className="gallery-tile" key={candidate.userId}>
                     <div className="gallery-photo">
@@ -419,7 +451,9 @@ export function DiscoverPage() {
                     </div>
                     <div className="gallery-tile-actions">
                       <button type="button" className="gallery-quiet" onClick={() => void handleOpenExplain(candidate)}>Why matched</button>
-                      {relation === 'CONNECTED' ? <Link className="gallery-quiet" to="/messages">Open chat</Link>
+                      {relation === 'LOADING' ? <span>Checking relationship…</span>
+                        : relation === 'UNAVAILABLE' ? <span>Relationship unavailable</span>
+                          : relation === 'CONNECTED' ? <Link className="gallery-quiet" to="/messages">Open chat</Link>
                         : relation === 'INCOMING_PENDING' ? <Link className="gallery-quiet" to="/requests">Respond</Link>
                           : relation === 'OUTGOING_PENDING' ? <span>Requested</span>
                             : <button type="button" className="gallery-quiet gallery-request" disabled={sending}

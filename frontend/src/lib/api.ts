@@ -38,6 +38,7 @@ export type MyProfile = ExtendedContactValues & ContactConsent & {
   bio?: string | null
   profilePhotoPath?: string | null
   coverPhotoPath?: string | null
+  hasOwnPortrait?: boolean
   contactVisible?: boolean | null
   phone?: string | null
   facebookUrl?: string | null
@@ -409,10 +410,11 @@ export function createApiClient(
   }
 
   async function send(path: string, method: WriteMethod, body?: object, signal?: AbortSignal,
-                      owner?: WorkspaceRequestOwner) {
+                      owner?: WorkspaceRequestOwner, ifMatch?: string) {
     const { headerName, token } = await csrf(signal)
     if (owner && !owner.isCurrent()) throw new DOMException('Session changed', 'AbortError')
     const headers = new Headers({ [headerName]: token })
+    if (ifMatch !== undefined) headers.set('If-Match', ifMatch)
     const json = body !== undefined && !(body instanceof FormData)
     if (json) headers.set('Content-Type', 'application/json')
     return request(path, {
@@ -432,6 +434,11 @@ export function createApiClient(
     checkPath(path)
     const response = await send(path, method, body, signal, captureOwner())
     return response.status === 204 ? undefined : response.json()
+  }
+
+  async function removePhoto(path: '/api/profile/me/profile-photo' | '/api/profile/me/cover-photo', url: string) {
+    const response = await send(path, 'DELETE', undefined, undefined, captureOwner(), JSON.stringify(url))
+    if (response.status !== 204) throw new Error('The photograph removal could not be confirmed.')
   }
 
   return {
@@ -458,6 +465,8 @@ export function createApiClient(
       form.append('file', file)
       return mutate<{ url: string }>('/api/profile/me/cover-photo', 'POST', form, signal)
     },
+    removePortrait: (url: string) => removePhoto('/api/profile/me/profile-photo', url),
+    removeCover: (url: string) => removePhoto('/api/profile/me/cover-photo', url),
     publicProfile: (userId: number, signal?: AbortSignal) =>
       read<PublicProfile>(`/api/profiles/${encodeURIComponent(String(userId))}`, signal),
     myPreferences: (signal?: AbortSignal) => read<PreferencesDto>('/api/my/prefs', signal),

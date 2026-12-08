@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { FlowIcon } from '../components/FlowIcon'
 import { AppShell } from '../components/AppShell'
@@ -76,9 +76,11 @@ const binaryChoices = BOOLEAN_FIELDS.map((item) => ({
 
 export function PreferencesPage() {
   const navigate = useNavigate()
-  const [saved, setSaved] = useState<PreferencesDto>(EMPTY_PREFERENCES)
-  const [draft, setDraft] = useState<PreferencesDto>(EMPTY_PREFERENCES)
-  const [loading, setLoading] = useState(true)
+  const [editor, setEditor] = useState<{ saved: PreferencesDto; draft: PreferencesDto } | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
+  const workspaceHeading = useRef<HTMLHeadingElement>(null)
+  const saveRequest = useRef<AbortController | null>(null)
   const [saving, setSaving] = useState(false)
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
   const [successBanner, setSuccessBanner] = useState<string | null>(null)
@@ -90,56 +92,63 @@ export function PreferencesPage() {
         const dto = await api.myPreferences(controller.signal)
         if (!controller.signal.aborted) {
           const normalized = normalizePreferences(dto)
-          setSaved(normalized)
-          setDraft(normalized)
+          setEditor(previous => previous ?? { saved: normalized, draft: normalized })
         }
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return
         if (err instanceof ApiError && err.status === 401) {
           navigate('/signin', { replace: true })
           return
         }
-        setErrorBanner(err instanceof Error ? err.message : 'Unable to load preferences.')
-      } finally {
-        if (!controller.signal.aborted) setLoading(false)
+        setLoadError(err instanceof ApiError ? err.message : 'Unable to load preferences. Try again.')
       }
     }
     void load()
     return () => controller.abort()
-  }, [navigate])
+  }, [loadAttempt, navigate])
+  useEffect(() => () => saveRequest.current?.abort(), [])
 
-  const configuredCount = countConfiguredPreferences(draft)
-  const isDirty = (Object.keys(EMPTY_PREFERENCES) as (keyof PreferencesDto)[]).some(
-    (key) => draft[key] !== saved[key],
+  const configuredCount = editor ? countConfiguredPreferences(editor.draft) : 0
+  const isDirty = editor && (Object.keys(EMPTY_PREFERENCES) as (keyof PreferencesDto)[]).some(
+    (key) => editor.draft[key] !== editor.saved[key],
   )
+
+  function editPreference<Key extends keyof PreferencesDto>(key: Key, value: PreferencesDto[Key]) {
+    if (saveRequest.current) return
+    setEditor(previous => previous && { ...previous, draft: { ...previous.draft, [key]: value } })
+  }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
-    if (saving) return
+    if (!editor || saveRequest.current) return
 
-    const validationError = validatePreferences(draft)
+    const validationError = validatePreferences(editor.draft)
     if (validationError) {
       setErrorBanner(validationError)
       setSuccessBanner(null)
       return
     }
 
+    const controller = new AbortController()
+    saveRequest.current = controller
     setSaving(true)
     setErrorBanner(null)
     setSuccessBanner(null)
 
     try {
-      const updated = await api.updateMyPreferences(draft)
-      if (updated) {
-        const normalized = normalizePreferences(updated)
-        setSaved(normalized)
-        setDraft(normalized)
-      }
+      const updated = await api.updateMyPreferences(editor.draft, controller.signal)
+      if (controller.signal.aborted) return
+      if (!updated) throw new Error('The saved preferences could not be confirmed. Try again.')
+      const normalized = normalizePreferences(updated)
+      setEditor({ saved: normalized, draft: normalized })
       setSuccessBanner('Roommate preferences saved.')
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Could not save preferences.')
+      if (!controller.signal.aborted && !(err instanceof DOMException && err.name === 'AbortError')) {
+        setErrorBanner(err instanceof Error ? err.message : 'Could not save preferences.')
+      }
     } finally {
-      setSaving(false)
+      saveRequest.current = null
+      if (!controller.signal.aborted) setSaving(false)
     }
   }
 
@@ -152,7 +161,7 @@ export function PreferencesPage() {
           <h1 id="living-title">Living <br className="living-title-break" />preferences<span>.</span></h1>
           <p className="living-intro">Find someone who fits your everyday life and living style.</p>
           <div className="living-summary">
-            {!loading && (
+            {editor && (
               <div className="living-progress" role="status">
                 <svg viewBox="0 0 120 120" aria-hidden="true">
                   <circle className="living-progress-track" cx="60" cy="60" r="54" />
@@ -173,11 +182,20 @@ export function PreferencesPage() {
         <form className="living-workspace" aria-labelledby="living-workspace-title"
           onSubmit={(event) => void handleSubmit(event)} noValidate>
           <header className="living-workspace-head">
-            <h2 id="living-workspace-title">Habits &amp; household norms</h2>
+            <h2 id="living-workspace-title" ref={workspaceHeading} tabIndex={-1}>Habits &amp; household norms</h2>
             <p>Only preferences you’ve both answered count toward a match. Saved choices stay in place until updated.</p>
           </header>
-          {loading ? (
-            <p role="status">Loading preferences…</p>
+          {!editor ? (
+            loadError ? <div className="app-stack-sm">
+              <StatusBanner kind="danger"><p>{loadError}</p></StatusBanner>
+              <div className="btn-row">
+                <Button type="button" kind="secondary" onClick={() => {
+                  workspaceHeading.current?.focus()
+                  setLoadError(null)
+                  setLoadAttempt(attempt => attempt + 1)
+                }}>Retry</Button>
+              </div>
+            </div> : <p role="status">Loading preferences…</p>
           ) : (
             <>
               {errorBanner && <StatusBanner kind="danger"><p>{errorBanner}</p></StatusBanner>}
@@ -185,22 +203,22 @@ export function PreferencesPage() {
               <div className="living-scales">
                 {scaleChoices.map((item) => (
                   <PreferenceChoices key={item.key} name={item.key} label={item.label}
-                    selected={draft[item.key]} canUnset={saved[item.key] === null}
+                    selected={editor.draft[item.key]} canUnset={editor.saved[item.key] === null}
                     options={item.options} disabled={saving}
-                    onChange={(value) => setDraft((prev) => ({ ...prev, [item.key]: value }))} />
+                    onChange={(value) => editPreference(item.key, value)} />
                 ))}
               </div>
               <div className="living-binaries">
                 {binaryChoices.map((item) => (
                   <PreferenceChoices key={item.key} name={item.key} label={item.label} hint={item.hint}
-                    selected={draft[item.key]} canUnset={saved[item.key] === null}
+                    selected={editor.draft[item.key]} canUnset={editor.saved[item.key] === null}
                     options={item.options} disabled={saving}
-                    onChange={(value) => setDraft((prev) => ({ ...prev, [item.key]: value }))} />
+                    onChange={(value) => editPreference(item.key, value)} />
                 ))}
               </div>
               <div className="living-actions">
                 <Button type="button" kind="ghost" disabled={!isDirty || saving} onClick={() => {
-                  setDraft(saved)
+                  setEditor({ ...editor, draft: editor.saved })
                   setErrorBanner(null)
                   setSuccessBanner(null)
                 }}>

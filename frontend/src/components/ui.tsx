@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 
 export function BrandMark() {
   return (
@@ -112,15 +112,20 @@ export function Field({
   )
 }
 
-export function Avatar({
-  src,
-  name,
-  size = 'md',
-}: {
+type AvatarProps = {
   src?: string | null
   name: string
   size?: 'sm' | 'md' | 'lg'
-}) {
+}
+
+export function Avatar(props: AvatarProps) {
+  // A new image gets a new DOM node and an independent error handler.
+  return <AvatarImage key={props.src} {...props} />
+}
+
+function AvatarImage({ src, name, size = 'md' }: AvatarProps) {
+  const [failed, setFailed] = useState(false)
+  const image = failed ? null : src
   const initials = name
     .trim()
     .split(/\s+/)
@@ -129,8 +134,8 @@ export function Avatar({
     .join('') || '?'
 
   return (
-    <span className={`avatar avatar--${size}`} aria-hidden={!src}>
-      {src ? <img src={src} alt={`${name} avatar`} /> : <span>{initials}</span>}
+    <span className={`avatar avatar--${size}`} aria-hidden={!image}>
+      {image ? <img src={image} alt={`${name} avatar`} onError={() => setFailed(true)} /> : <span>{initials}</span>}
     </span>
   )
 }
@@ -168,11 +173,13 @@ export function ModalDialog({
   title,
   onClose,
   children,
+  className = '',
 }: {
   open: boolean
   title: string
   onClose: () => void
   children: ReactNode
+  className?: string
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const headingId = useId()
@@ -190,7 +197,7 @@ export function ModalDialog({
   return (
     <dialog
       ref={dialogRef}
-      className="app-dialog"
+      className={`app-dialog ${className}`.trimEnd()}
       aria-labelledby={headingId}
       onClose={onClose}
       onClick={(event) => {

@@ -6,6 +6,7 @@ import com.unimatelk.service.ProfilePhotoService;
 import com.unimatelk.service.ProfileService;
 import com.unimatelk.service.CurrentUserService;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -64,13 +65,21 @@ public class ProfileController {
 
     @DeleteMapping("/api/profile/me/profile-photo")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void removeProfilePhoto(Authentication auth) {
-        photos.removePortrait(current.requireUser(auth));
+    public void removeProfilePhoto(Authentication auth,
+                                   @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String expected) {
+        photos.removePortrait(current.requireUser(auth), expected);
     }
 
     @PostMapping("/api/profile/me/cover-photo")
     public Map<String, Object> uploadCover(Authentication auth,
                                            @RequestParam("file") MultipartFile file) {
         return Map.of("url", photos.uploadCover(current.requireUser(auth), file));
+    }
+
+    @DeleteMapping("/api/profile/me/cover-photo")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removeCoverPhoto(Authentication auth,
+                                 @RequestHeader(value = HttpHeaders.IF_MATCH, required = false) String expected) {
+        photos.removeCover(current.requireUser(auth), expected);
     }
 }

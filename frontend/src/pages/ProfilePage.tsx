@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEven
 import { Link } from 'react-router'
 import { AppShell } from '../components/AppShell'
 import { FlowIcon } from '../components/FlowIcon'
-import { Button, Field, SkeletonCard, StatusBanner } from '../components/ui'
+import { Button, Field, ModalDialog, SkeletonCard, StatusBanner } from '../components/ui'
 import { api, ApiError } from '../lib/api'
 import { normalizeContactEmail, normalizeWhatsapp, normalizeXProfile, socialProfileLink } from '../lib/contactLinks'
 import { safeAvatarUrl } from '../lib/media'
@@ -13,6 +13,12 @@ import '../styles/profile-skybridge.css'
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 const ACCEPTED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
+const photoLabels = { profile: 'portrait', cover: 'cover' } as const
+type PhotoKind = keyof typeof photoLabels
+
+function photoBusy(status: string | null) {
+  return status === 'uploading' || status === 'removing'
+}
 const sections = {
   personal: { title: 'Personal details', description: 'The information that introduces you to others.' },
   academic: { title: 'Academic details & photographs', description: 'Share what and where you study, and manage your profile images.' },
@@ -193,6 +199,8 @@ export function ProfilePage() {
   const { profile, draft, errors: fieldErrors, pending, error, outcome, upload, uploadError } = state
   const dirty = profileDirty(state)
   const [selection, setSelection] = useState<{ owner: typeof store; filenames: Partial<Record<'profile' | 'cover', string>> }>()
+  const [removal, setRemoval] = useState<{ owner: typeof store; kind: PhotoKind; url: string } | null>(null)
+  const confirmation = removal?.owner === store ? removal : null
   const selectedFilenames = selection?.owner === store ? selection.filenames : undefined
   const [section, setSection] = useState<Section>('personal')
   const [focusTarget, setFocusTarget] = useState('')
@@ -247,10 +255,10 @@ export function ProfilePage() {
     }
   }
 
-  async function handlePhotoUpload(event: ChangeEvent<HTMLInputElement>, kind: 'profile' | 'cover') {
+  async function handlePhotoUpload(event: ChangeEvent<HTMLInputElement>, kind: PhotoKind) {
     const file = event.target.files?.[0]
     event.target.value = ''
-    if (!file || store.get().upload[kind] === 'busy') return
+    if (!file || photoBusy(store.get().upload[kind])) return
     setSelection(current => ({
       owner: store,
       filenames: { ...(current?.owner === store ? current.filenames : {}), [kind]: file.name },
@@ -263,7 +271,7 @@ export function ProfilePage() {
       store.photo(kind, 'failed', 'Image file must be 5 MB or smaller.')
       return
     }
-    store.photo(kind, 'busy')
+    store.photo(kind, 'uploading')
     try {
       const result = kind === 'profile' ? await api.uploadProfilePhoto(file) : await api.uploadCoverPhoto(file)
       if (!result?.url) {
@@ -274,6 +282,35 @@ export function ProfilePage() {
     } catch (reason) {
       store.photo(kind, 'failed', reason instanceof ApiError && reason.status < 500
         ? reason.message : 'The photograph update could not be confirmed.')
+    }
+  }
+
+  async function confirmPhotoRemoval() {
+    if (!confirmation) return
+    const { kind, url } = confirmation
+    const label = photoLabels[kind]
+    setRemoval(null)
+    if (photoBusy(store.get().upload[kind])) return
+    store.photo(kind, 'removing')
+    try {
+      await (kind === 'profile' ? api.removePortrait(url) : api.removeCover(url))
+      const picture = session.status === 'authenticated' ? session.user.picture : null
+      const fallback = kind === 'profile' && picture !== url ? picture ?? null : null
+      if (store.photo(kind, 'removed', '', fallback)) {
+        setSelection(current => current?.owner === store
+          ? { owner: store, filenames: { ...current.filenames, [kind]: undefined } } : current)
+        requestAnimationFrame(() => {
+          if (document.activeElement === document.body) {
+            focusEditorControl(editor.current?.querySelector<HTMLElement>(`#upload-${kind}-photo`))
+          }
+        })
+        if (kind === 'profile') void session.refresh().catch(() => undefined)
+      }
+    } catch (reason) {
+      const message = reason instanceof ApiError && reason.status === 412
+        ? `Your ${label} changed in another session. Reload your profile before trying again.`
+        : `We couldn’t confirm removal of your ${label}. Try again.`
+      store.photo(kind, 'failed', message)
     }
   }
 
@@ -494,23 +531,38 @@ export function ProfilePage() {
             </div>
             <section className="skybridge-photos" hidden={section !== 'academic'} aria-labelledby="skybridge-uploads-title">
               <h3 id="skybridge-uploads-title">Photo uploads</h3>
-              {(['profile', 'cover'] as const).map(kind => (
-                <label key={kind} className="skybridge-upload" htmlFor={`upload-${kind}-photo`}>
-                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M12 16V3m-5 5 5-5 5 5M3 14v6h18v-6" />
-                  </svg>
-                  <span id={`upload-${kind}-label`}>Upload {kind} photo</span>
-                  <span aria-hidden="true" className="skybridge-upload-action">Choose file</span>
-                  <span className="skybridge-upload-filename" id={`upload-${kind}-selection`}>
-                    {selectedFilenames?.[kind] ?? 'No file chosen'}
-                  </span>
-                  <input id={`upload-${kind}-photo`} type="file" className="app-sr-only"
-                    aria-labelledby={`upload-${kind}-label`}
-                    aria-describedby={`skybridge-upload-guidance upload-${kind}-selection`}
-                    accept="image/png,image/jpeg,image/webp" disabled={upload[kind] === 'busy'}
-                    onChange={event => void handlePhotoUpload(event, kind)} />
-                </label>
-              ))}
+              {(['profile', 'cover'] as const).map(kind => {
+                const url = kind === 'profile' ? profile?.hasOwnPortrait && profile.profilePhotoPath : profile?.coverPhotoPath
+                const busy = photoBusy(upload[kind])
+                return (
+                  <Fragment key={kind}>
+                    <label className="skybridge-upload" htmlFor={`upload-${kind}-photo`}>
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 16V3m-5 5 5-5 5 5M3 14v6h18v-6" />
+                      </svg>
+                      <span id={`upload-${kind}-label`}>Upload {kind} photo</span>
+                      <span aria-hidden="true" className="skybridge-upload-action">Choose file</span>
+                      <span className="skybridge-upload-filename" id={`upload-${kind}-selection`}>
+                        {selectedFilenames?.[kind] ?? 'No file chosen'}
+                      </span>
+                      <input id={`upload-${kind}-photo`} type="file" className="app-sr-only"
+                        aria-labelledby={`upload-${kind}-label`}
+                        aria-describedby={`skybridge-upload-guidance upload-${kind}-selection`}
+                        accept="image/png,image/jpeg,image/webp" disabled={busy || confirmation?.kind === kind}
+                        onChange={event => void handlePhotoUpload(event, kind)} />
+                    </label>
+                    {url && <Button type="button" kind="ghost" size="sm" className="skybridge-remove-photo"
+                      aria-disabled={busy || undefined}
+                      onClick={event => {
+                        if (photoBusy(store.get().upload[kind])) return
+                        event.currentTarget.focus()
+                        setRemoval({ owner: store, kind, url })
+                      }}>
+                      Remove {photoLabels[kind]}
+                    </Button>}
+                  </Fragment>
+                )
+              })}
               <p id="skybridge-upload-guidance">PNG, JPEG, or WebP up to 5 MB. Photos save when uploaded.</p>
             </section>
             <div className="field-grid skybridge-fields skybridge-contact-fields" hidden={section !== 'contact'}>
@@ -583,11 +635,13 @@ export function ProfilePage() {
             </div>
             {(['profile', 'cover'] as const).map(kind => (
               <Fragment key={kind}>
-                <p className="skybridge-upload-announcement" role="status">
+                <p className={upload[kind] === 'removed' ? 'skybridge-photo-status' : 'skybridge-upload-announcement'} role="status">
                   {upload[kind] === 'saved' && (kind === 'profile' ? 'Profile photo updated.' : 'Cover photo updated.')}
+                  {upload[kind] === 'removed' && (kind === 'profile' ? 'Portrait removed.' : 'Cover removed.')}
                 </p>
                 {upload[kind] === 'failed' && <p className="skybridge-photo-status" role="alert">{uploadError[kind]}</p>}
-                {upload[kind] === 'busy' && <p className="skybridge-photo-status" role="status">Uploading {kind} photograph…</p>}
+                {upload[kind] === 'uploading' && <p className="skybridge-photo-status" role="status">Uploading {kind} photograph…</p>}
+                {upload[kind] === 'removing' && <p className="skybridge-photo-status" role="status">Removing {photoLabels[kind]}…</p>}
               </Fragment>
             ))}
             <div className="skybridge-save">
@@ -601,5 +655,18 @@ export function ProfilePage() {
         </div>
       </div>
     </div>
+    <ModalDialog open={Boolean(confirmation)} className="skybridge-photo-confirmation"
+      title={confirmation ? `Remove ${photoLabels[confirmation.kind]}?` : 'Remove photograph?'}
+      onClose={() => setRemoval(null)}>
+      {confirmation && <div className="app-stack-sm">
+        <p>Remove this {photoLabels[confirmation.kind]} from your profile?</p>
+        <div className="skybridge-remove-actions">
+          <Button type="button" kind="secondary" onClick={() => setRemoval(null)}>Cancel</Button>
+          <Button type="button" kind="danger" onClick={() => void confirmPhotoRemoval()}>
+            Remove {photoLabels[confirmation.kind]}
+          </Button>
+        </div>
+      </div>}
+    </ModalDialog>
   </AppShell>
 }

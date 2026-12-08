@@ -15,6 +15,9 @@ type MockOptions = {
   conflictLogin?: boolean
   contactVisiblePeer?: boolean
   firstMatchPhoto?: string
+  secondMatchPhoto?: string
+  accountPicture?: string
+  savedPhotos?: boolean
 }
 
 async function setupMockBackend(page: Page, opts: MockOptions = {}) {
@@ -25,7 +28,7 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
     userId: 11,
     name: 'Kasun Perera',
     email: 'kasun@campus.invalid',
-    picture: null as string | null,
+    picture: opts.accountPicture ?? (opts.savedPhotos ? '/uploads/profiles/11/profile-11.png' : null),
     role: opts.approvedAdmin ? 'ADMIN' : 'STUDENT',
     status: 'ACTIVE' as const,
     approvedAdmin: opts.approvedAdmin ?? false,
@@ -42,8 +45,9 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
     genderPreference: 'ANY',
     moveInMonth: '2026-09',
     bio: 'Quiet student focused on coursework.',
-    profilePhotoPath: null as string | null,
-    coverPhotoPath: null as string | null,
+    profilePhotoPath: opts.savedPhotos ? '/uploads/profiles/11/profile-11.png' : opts.accountPicture ?? null,
+    coverPhotoPath: opts.savedPhotos ? '/uploads/profiles/11/cover-11.png' : null,
+    hasOwnPortrait: opts.savedPhotos ?? false,
     contactVisible: false,
     phone: '0770001122',
     facebookUrl: 'https://facebook.com/kasun',
@@ -67,7 +71,7 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
     degree: idx === 4 ? 'Software Engineering' : 'Computer Science',
     yearOfStudy: (idx % 4) + 1,
     gender: idx % 2 === 0 ? 'FEMALE' : 'MALE',
-    profilePhotoPath: idx === 0 ? opts.firstMatchPhoto ?? null : null,
+    profilePhotoPath: [opts.firstMatchPhoto, opts.secondMatchPhoto][idx] ?? null,
     matchPercent: 95 - idx * 3,
     comparablePreferenceCount: 7,
     totalPreferenceCount: 7,
@@ -192,6 +196,7 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
     if (path === '/api/profile/me/profile-photo' && req.method() === 'POST') {
       const nextUrl = '/uploads/profiles/11/profile-11.png'
       profile.profilePhotoPath = nextUrl
+      profile.hasOwnPortrait = true
       user.picture = nextUrl
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ url: nextUrl }) })
       return
@@ -201,6 +206,18 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
       const nextUrl = '/uploads/profiles/11/cover-11.png'
       profile.coverPhotoPath = nextUrl
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ url: nextUrl }) })
+      return
+    }
+
+    if (req.method() === 'DELETE' && /^\/api\/profile\/me\/(profile|cover)-photo$/.test(path)) {
+      if (path.endsWith('/profile-photo')) {
+        if (user.picture === profile.profilePhotoPath) user.picture = null
+        profile.profilePhotoPath = user.picture
+        profile.hasOwnPortrait = false
+      } else {
+        profile.coverPhotoPath = null
+      }
+      await route.fulfill({ status: 204 })
       return
     }
 
@@ -437,6 +454,124 @@ test('F05 application navigation, approved admin gate and mobile account focus',
   await expect(you).toBeFocused()
 })
 
+for (const failure of ['404', 'decode', 'network'] as const) {
+  test(`UNI-QA-01-F002 Dashboard portrait fallback on ${failure}`, async ({ page }) => {
+    const broken = '/uploads/profiles/20/profile-1.png'
+    const valid = '/uploads/profiles/21/profile-1.png'
+    await setupMockBackend(page, { authenticated: true, firstMatchPhoto: broken, secondMatchPhoto: valid })
+    await page.route(`**${valid}`, route => route.fulfill({ contentType: 'image/png', body: ONE_BY_ONE_PNG }))
+    await page.route(`**${broken}`, route => failure === 'network' ? route.abort('failed') : route.fulfill(
+      failure === '404' ? { status: 404 } : { contentType: 'image/png', body: 'Invalid image bytes' },
+    ))
+
+    await page.goto('/welcome/dashboard')
+    const card = (name: string) => page.locator('.flow-peer').filter({ has: page.getByRole('heading', { name, exact: true }) })
+    const failedAvatar = card('Student Match 1').locator('.avatar')
+    await expect(failedAvatar).toHaveText('SM')
+    await expect(failedAvatar).toHaveAttribute('aria-hidden', 'true')
+    await expect(failedAvatar.locator('img')).toHaveCount(0)
+    const validAvatar = card('Student Match 2').getByRole('img', { name: 'Student Match 2 avatar' })
+    await expect(validAvatar).toHaveJSProperty('naturalWidth', 1)
+    await expect(card('Student Match 3').locator('.avatar')).toHaveText('SM')
+  })
+}
+
+for (const previous of ['failed', 'pending'] as const) {
+  test(`UNI-QA-01-F002 account avatar accepts a new source after a ${previous} image`, async ({ page }) => {
+    const oldUrl = '/uploads/profiles/11/profile-10.png'
+    const release = deferred<void>()
+    const settled = deferred<void>()
+    await setupMockBackend(page, { authenticated: true, accountPicture: oldUrl })
+    await page.route(`**${oldUrl}`, async route => {
+      if (previous === 'pending') await release.promise
+      await route.fulfill({ status: 404 }).catch(() => undefined)
+      settled.resolve()
+    })
+    try {
+      await page.goto('/welcome/profile', { waitUntil: 'domcontentloaded' })
+      const avatar = page.getByRole('button', { name: 'Account menu' }).locator('.avatar')
+      if (previous === 'failed') await expect(avatar).toHaveText('KP')
+      else await expect(avatar.locator('img')).toHaveAttribute('src', oldUrl)
+      await page.getByRole('button', { name: 'Academic & photographs' }).click()
+      await page.locator('#upload-profile-photo').setInputFiles({
+        name: 'replacement.png', mimeType: 'image/png', buffer: ONE_BY_ONE_PNG,
+      })
+      const replacement = avatar.getByRole('img', { name: 'Kasun Perera avatar' })
+      await expect(replacement).toHaveJSProperty('naturalWidth', 1)
+      release.resolve()
+      await settled.promise
+      await expect(replacement).toHaveAttribute('src', '/uploads/profiles/11/profile-11.png')
+      await expect(replacement).toHaveJSProperty('naturalWidth', 1)
+    } finally {
+      release.resolve()
+    }
+  })
+}
+
+test('UNI-QA-01-F003 confirms removal, preserves a failed photo and profile draft, and restores focus', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true, savedPhotos: true })
+  const release = deferred<void>()
+  const requested: (string | undefined)[] = []
+  let fail = true
+  await page.route('**/api/profile/me/*-photo', async route => {
+    if (route.request().method() !== 'DELETE') return route.fallback()
+    requested.push(route.request().headers()['if-match'])
+    if (!fail) return route.fallback()
+    await release.promise
+    await route.fulfill({ status: 503, json: { message: 'Temporarily unavailable' } })
+  })
+  try {
+    await page.goto('/welcome/profile')
+    await page.locator('#prof-bio').fill('A local edit that should survive photo actions.')
+    await page.getByRole('button', { name: 'Academic & photographs' }).click()
+    const removePortrait = page.getByRole('button', { name: 'Remove portrait', exact: true })
+    const confirmPortrait = page.getByRole('dialog', { name: 'Remove portrait?' })
+    await removePortrait.press('Enter')
+    await confirmPortrait.getByRole('button', { name: 'Cancel' }).click()
+    await expect(removePortrait).toBeFocused()
+    expect(requested).toEqual([])
+
+    await removePortrait.click()
+    await confirmPortrait.getByRole('button', { name: 'Remove portrait', exact: true }).click()
+    await expect(page.getByRole('status').filter({ hasText: 'Removing portrait' })).toBeVisible()
+    await expect(page.getByLabel('Upload profile photo')).toBeDisabled()
+    await expect(removePortrait).toBeDisabled()
+    await expect(page.locator('.skybridge-portrait img')).toBeVisible()
+    release.resolve()
+    await expect(page.getByRole('alert')).toContainText('We couldn’t confirm removal of your portrait.')
+    await expect(page.locator('.skybridge-portrait img')).toBeVisible()
+
+    fail = false
+    await removePortrait.click()
+    await confirmPortrait.getByRole('button', { name: 'Remove portrait', exact: true }).click()
+    await expect(page.getByText('Portrait removed.')).toBeAttached()
+    await expect(page.getByLabel('Upload profile photo')).toBeFocused()
+    await expect(page.locator('.skybridge-portrait img')).toHaveCount(0)
+    await expect(page.locator('.flow-account .avatar')).toHaveText('KP')
+    await expect(page.locator('.skybridge-cover img')).toBeVisible()
+    await page.getByRole('button', { name: 'Remove cover', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Remove cover?' }).getByRole('button', { name: 'Remove cover', exact: true }).click()
+    await expect(page.getByRole('img', { name: 'No cover photograph' })).toBeVisible()
+    await expect(page.locator('#prof-bio')).toHaveValue('A local edit that should survive photo actions.')
+    expect(requested).toEqual([
+      '"/uploads/profiles/11/profile-11.png"',
+      '"/uploads/profiles/11/profile-11.png"',
+      '"/uploads/profiles/11/cover-11.png"',
+    ])
+  } finally {
+    release.resolve()
+  }
+})
+
+test('UNI-QA-01-F003 offers no portrait removal for an account fallback', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true, accountPicture: 'https://example.invalid/avatar.png' })
+  await page.route('https://example.invalid/avatar.png', route => route.fulfill({ contentType: 'image/png', body: ONE_BY_ONE_PNG }))
+  await page.goto('/welcome/profile')
+  await page.getByRole('button', { name: 'Academic & photographs' }).click()
+  await expect(page.locator('.skybridge-portrait img')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Remove portrait' })).toHaveCount(0)
+})
+
 test('F06 profile edit, safe URL validation, and PNG photo uploads', async ({ page }) => {
   await setupMockBackend(page, { authenticated: true })
   await page.goto('/welcome/profile')
@@ -555,6 +690,83 @@ test('Living preferences exposes loading, saving and errors accessibly', async (
   await expect(page.getByRole('alert')).toContainText('Preferences could not be loaded.')
 })
 
+test('UNI-QA-01-F011 keeps the editor and count unavailable until an in-page retry succeeds', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const initial = deferred<void>()
+  let reads = 0
+  let writes = 0
+  await page.route('**/api/my/prefs', async route => {
+    if (route.request().method() === 'PUT') {
+      writes++
+      return route.fallback()
+    }
+    const read = ++reads
+    if (read === 1) await initial.promise
+    if (read < 3) return route.fulfill({ status: 503, json: { message: 'Preferences are temporarily unavailable.' } })
+    return route.fallback()
+  })
+  try {
+    await page.goto('/welcome/preferences')
+    const choices = page.getByRole('radiogroup')
+    const count = page.getByText('Preferences configured', { exact: true })
+    const save = page.getByRole('button', { name: 'Save preferences' })
+    await expect(page.getByRole('status').filter({ hasText: 'Loading preferences' })).toBeVisible()
+    await expect(choices).toHaveCount(0)
+    await expect(count).toHaveCount(0)
+    initial.resolve()
+    const retry = page.getByRole('button', { name: 'Retry', exact: true })
+    await expect(retry).toBeVisible()
+    await expect(save).toHaveCount(0)
+    await retry.click()
+    await expect(retry).toBeVisible()
+    await expect(page.getByRole('alert')).toContainText('Preferences are temporarily unavailable.')
+    await expect(choices).toHaveCount(0)
+    await expect(save).toHaveCount(0)
+    expect(writes).toBe(0)
+    await retry.click()
+    await expect(choices).toHaveCount(7)
+    await expect(page.getByRole('status').filter({ hasText: 'Preferences configured' })).toContainText('5/7')
+    await expect(page.getByRole('radio', { name: 'No smoking' })).toBeChecked()
+    const noise = page.getByRole('radiogroup', { name: 'Noise tolerance' })
+    await expect(noise.getByRole('radio', { name: 'Not set' })).toBeChecked()
+    expect(writes).toBe(0)
+    await noise.getByText('Low noise', { exact: true }).click()
+    await save.click()
+    await expect(page.getByText('Roommate preferences saved.')).toBeVisible()
+    await page.reload()
+    await expect(noise.getByRole('radio', { name: 'Low noise' })).toBeChecked()
+    await expect(page.getByRole('status').filter({ hasText: 'Preferences configured' })).toContainText('6/7')
+    expect(writes).toBe(1)
+  } finally { initial.resolve() }
+})
+
+test('UNI-QA-01-F011 a stale initial read cannot replace a newer draft', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const started = deferred<void>()
+  const release = deferred<void>()
+  const settled = deferred<void>()
+  await page.route('**/api/my/prefs', async route => {
+    started.resolve()
+    await release.promise
+    await route.fulfill({ json: { noiseTolerance: 5, smokingOk: true } }).catch(() => undefined)
+    settled.resolve()
+  }, { times: 1 })
+  try {
+    await page.goto('/welcome/preferences')
+    await started.promise
+    await page.getByRole('link', { name: 'View matches' }).click()
+    await page.getByRole('link', { name: 'Adjust preferences' }).click()
+    const noise = page.getByRole('radiogroup', { name: 'Noise tolerance' })
+    await noise.getByText('Low noise', { exact: true }).click()
+    release.resolve()
+    await settled.promise
+    await expect(noise.getByRole('radio', { name: 'Low noise' })).toBeChecked()
+    await expect(page.getByRole('radio', { name: 'No smoking' })).toBeChecked()
+    await page.getByRole('button', { name: 'Reset changes' }).click()
+    await expect(noise.getByRole('radio', { name: 'Not set' })).toBeChecked()
+  } finally { release.resolve() }
+})
+
 test('Living preferences passes focused accessibility checks in both themes', async ({ page }) => {
   await setupMockBackend(page, { authenticated: true })
   await page.goto('/welcome/preferences')
@@ -573,6 +785,102 @@ test('Living preferences passes focused accessibility checks in both themes', as
       expect(axe.violations, `${width}px ${mode}`).toEqual([])
     }
   }
+})
+
+for (const failedSources of [['friends'], ['incoming'], ['outgoing'], ['friends', 'incoming', 'outgoing']]) {
+  test(`UNI-QA-01-F010 Discover retries unavailable ${failedSources.join(', ')} relationships`, async ({ page }) => {
+    await setupMockBackend(page, { authenticated: true })
+    let failed = true
+    const results = {
+      friends: [{ id: 20 }],
+      incoming: [{ fromUserId: 21, status: 'PENDING', purpose: 'SOCIAL' }],
+      outgoing: [{ toUserId: 22, status: 'PENDING', purpose: 'ROOMMATE' }],
+    }
+    for (const [source, rows] of Object.entries(results)) {
+      const path = source === 'friends' ? 'friends' : 'requests/' + source
+      await page.route('**/api/' + path, route => failed && failedSources.includes(source)
+        ? route.fulfill({ status: 503, json: {} })
+        : route.fulfill({ json: rows }))
+    }
+    await page.goto('/welcome/discover')
+    const tile = (index: number) => page.getByRole('article').filter({
+      has: page.getByRole('heading', { name: `Student Match ${index}`, exact: true }),
+    })
+    const retry = page.getByRole('button', { name: 'Retry relationship check' })
+    await expect(retry).toBeVisible()
+    await expect(tile(4).getByText('Relationship unavailable')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Send roommate request' })).toHaveCount(0)
+    if (!failedSources.includes('friends')) await expect(tile(1).getByRole('link', { name: 'Open chat' })).toBeVisible()
+    if (failedSources.length === 1 && failedSources[0] === 'outgoing') {
+      await expect(tile(2).getByRole('link', { name: 'Respond' })).toBeVisible()
+    }
+    await retry.click()
+    await expect(retry).toBeVisible()
+    await expect(tile(4).getByText('Relationship unavailable')).toBeVisible()
+    failed = false
+    await retry.click()
+    await expect(tile(1).getByRole('link', { name: 'Open chat' })).toBeVisible()
+    await expect(tile(2).getByRole('link', { name: 'Respond' })).toBeVisible()
+    await expect(tile(3).getByText('Requested', { exact: true })).toBeVisible()
+    await expect(tile(4).getByRole('button', { name: 'Send roommate request' })).toBeVisible()
+    await expect(retry).toHaveCount(0)
+  })
+}
+
+test('UNI-QA-01-F010 an earlier pending read cannot overwrite a retry', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const release = deferred<void>()
+  const settled = deferred<void>()
+  let failFriends = true
+  let outgoingReads = 0
+  await page.route('**/api/friends', route => route.fulfill(failFriends ? { status: 503, json: {} } : { json: [] }))
+  await page.route('**/api/requests/outgoing', async route => {
+    if (++outgoingReads > 1) return route.fulfill({ json: [] })
+    await release.promise
+    await route.fulfill({ json: [{ toUserId: 20, status: 'PENDING' }] }).catch(() => undefined)
+    settled.resolve()
+  })
+  try {
+    await page.goto('/welcome/discover')
+    const tile = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Student Match 1', exact: true }) })
+    await expect(tile.getByText('Relationship unavailable')).toBeVisible()
+    failFriends = false
+    await page.getByRole('button', { name: 'Retry relationship check' }).click()
+    await expect(tile.getByRole('button', { name: 'Send roommate request' })).toBeVisible()
+    release.resolve()
+    await settled.promise
+    await expect(tile.getByRole('button', { name: 'Send roommate request' })).toBeVisible()
+    await expect(tile.getByText('Requested', { exact: true })).toHaveCount(0)
+  } finally { release.resolve() }
+})
+
+test('UNI-QA-01-F010 an earlier session cannot publish a delayed relationship read', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const release = deferred<void>()
+  const settled = deferred<void>()
+  await page.route('**/api/friends', async route => {
+    await release.promise
+    await route.fulfill({ json: [{ id: 20 }] }).catch(() => undefined)
+    settled.resolve()
+  }, { times: 1 })
+  try {
+    await page.goto('/welcome/discover')
+    await expect(page.getByText('Checking relationship…').first()).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Send roommate request' })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Account menu' }).click()
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+    await expect(page).toHaveURL(/\/welcome\/signin/)
+    await page.getByLabel('Email').fill('new-session@campus.invalid')
+    await page.getByLabel('Password', { exact: true }).fill('ValidPass123!')
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(page).toHaveURL(/\/welcome\/dashboard/)
+    await page.getByRole('link', { name: 'Discover roommates' }).click()
+    const tile = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Student Match 1', exact: true }) })
+    await expect(tile.getByRole('button', { name: 'Send roommate request' })).toBeVisible()
+    release.resolve()
+    await settled.promise
+    await expect(tile.getByRole('link', { name: 'Open chat' })).toHaveCount(0)
+  } finally { release.resolve() }
 })
 
 test('F08 discovery filters, Why matched modal, send request, pagination, and F06 contact privacy', async ({ page }) => {

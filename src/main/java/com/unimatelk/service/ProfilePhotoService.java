@@ -48,12 +48,29 @@ public class ProfilePhotoService {
     }
 
     @Transactional
-    public void removePortrait(AppUser requester) {
+    public void removePortrait(AppUser requester, String expected) {
         AppUser owner = lockOwner(requester);
-        profiles.lockByUser(owner).ifPresent(profile -> {
+        Profile profile = profiles.lockByUser(owner).orElse(null);
+        requireMatchingPhoto(expected, profile == null ? null : profile.getProfilePhotoPath());
+        if (profile != null) {
             if (sharesOwnedPortrait(owner, profile)) owner.setPictureUrl(null);
             profile.setProfilePhotoPath(null);
-        });
+        }
+    }
+
+    @Transactional
+    public void removeCover(AppUser requester, String expected) {
+        Profile profile = profiles.lockByUser(lockOwner(requester)).orElse(null);
+        requireMatchingPhoto(expected, profile == null ? null : profile.getCoverPhotoPath());
+        if (profile != null) profile.setCoverPhotoPath(null);
+    }
+
+    // The precondition is compared under the same locks as uploads. Removal only
+    // clears references, so rollback and references in other fields remain safe.
+    private static void requireMatchingPhoto(String expected, String current) {
+        if (expected != null && (current == null || !expected.equals("\"" + current + "\""))) {
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED, "This photo has changed. Reload your profile and try again.");
+        }
     }
 
     private static boolean sharesOwnedPortrait(AppUser owner, Profile profile) {

@@ -40,7 +40,7 @@ type State = {
   outcome: 'saved' | 'failed' | 'uncertain' | null
   errors: Record<string, string>
   error: string
-  upload: Record<'profile' | 'cover', 'busy' | 'saved' | 'failed' | null>
+  upload: Record<'profile' | 'cover', 'uploading' | 'removing' | 'saved' | 'removed' | 'failed' | null>
   uploadError: Record<'profile' | 'cover', string>
 }
 type Photo = keyof State['upload']
@@ -123,7 +123,12 @@ function createDraftStore() {
       const previous = state.profile
       if (!active || state.pending !== pending || !previous || updated.userId !== previous.userId) return false
       // The text save never owns either photograph, even if its response includes older URLs.
-      const profile = { ...updated, profilePhotoPath: previous.profilePhotoPath, coverPhotoPath: previous.coverPhotoPath }
+      const profile = {
+        ...updated,
+        profilePhotoPath: previous.profilePhotoPath,
+        coverPhotoPath: previous.coverPhotoPath,
+        hasOwnPortrait: previous.hasOwnPortrait,
+      }
       const canonical = profileFields(profile)
       const draft = { ...state.draft }
       for (const key of keys) {
@@ -139,13 +144,18 @@ function createDraftStore() {
       patch({ pending: null, outcome, error, errors: relevant })
       return relevant
     },
-    photo(kind: Photo, status: State['upload'][Photo], error = '', url?: string) {
+    photo(kind: Photo, status: State['upload'][Photo], error = '', url?: string | null) {
       if (!active) return false
-      const profile = state.profile
+      let profile = state.profile
+      if (profile && url !== undefined) {
+        profile = kind === 'profile'
+          ? { ...profile, profilePhotoPath: url, hasOwnPortrait: status === 'saved' }
+          : { ...profile, coverPhotoPath: url }
+      }
       patch({
+        profile,
         upload: { ...state.upload, [kind]: status },
         uploadError: { ...state.uploadError, [kind]: error },
-        ...(url && profile ? { profile: { ...profile, [kind === 'profile' ? 'profilePhotoPath' : 'coverPhotoPath']: url } } : {}),
       })
       return true
     },

@@ -72,10 +72,9 @@ function ProfileLayout({ children }: { children: ReactNode }) {
 }
 
 function ProfilePortrait({ src, name }: { src: string | null; name: string }) {
-  const [failed, setFailed] = useState(false)
   return (
-    <div className="identity-portrait" data-has-photo={Boolean(src && !failed)} aria-hidden="true" onErrorCapture={() => setFailed(true)}>
-      <Avatar src={failed ? null : src} name={name} size="lg" />
+    <div className="identity-portrait" aria-hidden="true">
+      <Avatar src={src} name={name} size="lg" />
     </div>
   )
 }
@@ -316,7 +315,7 @@ function StudentProfile({ id, viewerId, onBlocked }: { id: number; viewerId: num
       <div className="identity-intro">
         <ProfileCover key={cover} src={cover} />
         <div className="identity-hero">
-          <ProfilePortrait key={portrait} src={portrait} name={profile.name} />
+          <ProfilePortrait src={portrait} name={profile.name} />
           <div className="identity-hero-text identity-reader">
             <h1>{emphasizedName ? <>
               {name.slice(0, emphasisStart)}<span className="identity-name-accent">{name.slice(emphasisStart)}</span>

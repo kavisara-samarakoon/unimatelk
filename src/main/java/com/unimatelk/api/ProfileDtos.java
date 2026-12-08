@@ -45,6 +45,7 @@ public class ProfileDtos {
             String bio,
             String profilePhotoPath,
             String coverPhotoPath,
+            boolean hasOwnPortrait,
             boolean contactVisible,
             String phone,
             String facebookUrl,

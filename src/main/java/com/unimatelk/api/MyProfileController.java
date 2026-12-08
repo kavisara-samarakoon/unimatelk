@@ -205,15 +205,14 @@ public class MyProfileController {
         String instagramUrl = s(p[13]);
         boolean hasNewContacts = p.length > 14;
 
-        if (profilePhotoPath == null) profilePhotoPath = userPicture;
-
         return new ProfileDtos.MyProfile(
                 userId, name,
                 campus, faculty, degree, yearOfStudy,
                 gender, genderPreference, moveInMonth,
                 bio,
-                profilePhotoPath,
+                profilePhotoPath == null ? userPicture : profilePhotoPath,
                 coverPhotoPath,
+                profilePhotoPath != null && !profilePhotoPath.isBlank(),
                 contactVisible,
                 phone,
                 facebookUrl,

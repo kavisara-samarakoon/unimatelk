@@ -335,6 +335,10 @@
   text-transform: uppercase;
 }
 .skybridge-photos > p { margin: 0; color: var(--skybridge-muted); font-size: .78rem; }
+.skybridge-remove-photo { justify-self: start; min-block-size: 2.75rem; touch-action: manipulation; }
+.skybridge-remove-photo[aria-disabled="true"] { opacity: .65; cursor: wait; }
+.app-dialog.skybridge-photo-confirmation { margin: auto; }
+.skybridge-remove-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: .5rem; }
 .skybridge-upload {
   display: grid;
   position: relative;
