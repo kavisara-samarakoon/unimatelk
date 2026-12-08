@@ -4,16 +4,39 @@ import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.ChatMember;
 import com.unimatelk.domain.ChatRoom;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Set;
 
 public interface ChatMemberRepository extends JpaRepository<ChatMember, Long> {
 
     boolean existsByRoomAndUser(ChatRoom room, AppUser user);
 
     List<ChatMember> findByRoom(ChatRoom room);
+
+    List<ChatMember> findByRoomId(Long roomId);
+
+    @Query(value = """
+            select count(*) from chat_members member
+            join messages message on message.room_id = member.room_id and message.sender_user_id <> member.user_id
+            where member.room_id = :roomId and member.user_id = :userId
+              and not exists (select 1 from chat_message_reads seen
+                  where seen.member_id = member.id and seen.message_id = message.id)
+            """, nativeQuery = true)
+    long countUnread(Long roomId, Long userId);
+
+    @Modifying
+    @Query(value = """
+            insert into chat_message_reads (member_id, message_id)
+            select member.id, message.id from chat_members member
+            join messages message on message.room_id = member.room_id and message.sender_user_id <> member.user_id
+            where member.id = :memberId and message.id in (:messageIds)
+            on duplicate key update member_id = chat_message_reads.member_id
+            """, nativeQuery = true)
+    void recordRead(Long memberId, Set<Long> messageIds);
 
     @Query(value = """
             select count(*) from chat_members actor

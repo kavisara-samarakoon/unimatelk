@@ -32,6 +32,7 @@ import { FlowIcon } from '../components/FlowIcon'
 import { MessageAvatar } from '../components/MessageAvatar'
 import { useMessageComposer } from '../lib/messageComposer'
 import { readMessagePins, writeMessagePins } from '../lib/messagePins'
+import { useChatRead } from '../lib/chatRead'
 import '../styles/open-conversation.css'
 
 const PAGE_SIZE = 30
@@ -252,6 +253,18 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
   const sessionEndedRef = useRef(false)
   const mounted = useRef(false)
   const viewportRef = useRef<HTMLDivElement>(null)
+  const inboxTimer = useRef<number | undefined>(undefined)
+
+  const refreshInbox = useCallback(() => {
+    if (sessionEndedRef.current || inboxTimer.current !== undefined) return
+    inboxTimer.current = window.setTimeout(() => {
+      inboxTimer.current = undefined
+      setInboxRevision(value => value + 1)
+    }, 120)
+  }, [])
+
+  useChatRead(activeRoomId, ready && (activeRoom?.unreadCount ?? 0) > 0
+    && !blockOpen && !reportOpen && !discardRequest, scrollBoxRef, refreshInbox)
 
   const revokeRoom = useCallback((id: number) => {
     revokedRef.current.add(id)
@@ -269,6 +282,23 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
+
+  useEffect(() => {
+    if (!currentUserId) return
+    const reconcile = () => {
+      if (document.visibilityState === 'visible') refreshInbox()
+    }
+    const interval = window.setInterval(reconcile, 30_000)
+    window.addEventListener('focus', reconcile)
+    document.addEventListener('visibilitychange', reconcile)
+    return () => {
+      window.clearInterval(interval)
+      window.clearTimeout(inboxTimer.current)
+      inboxTimer.current = undefined
+      window.removeEventListener('focus', reconcile)
+      document.removeEventListener('visibilitychange', reconcile)
+    }
+  }, [currentUserId, refreshInbox])
 
   useEffect(() => {
     if (!isMobile || !window.visualViewport) return
@@ -365,12 +395,14 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
         prevConnStateRef.current = nextState
         setConnState(nextState)
         setConnDetail(detail ?? null)
+        if (nextState === 'connected' || nextState === 'reconnecting' || nextState === 'disconnected') {
+          refreshInbox()
+        }
 
         // Reconcile latest page after a reconnect in case messages arrived offline.
         if (nextState === 'connected' && (previous === 'reconnecting' || previous === 'disconnected')) {
           const rid = activeRoomIdRef.current
           const sequence = roomLoadSeqRef.current
-          setInboxRevision(value => value + 1)
           if (rid && !revokedRef.current.has(rid)) {
             void api.chatMessages(rid, 0, PAGE_SIZE).then((page) => {
               if (currentUserIdRef.current === ownerUserId && activeRoomIdRef.current === rid && roomLoadSeqRef.current === sequence && !revokedRef.current.has(rid)) {
@@ -391,6 +423,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
       },
       onMessage: (incoming) => {
         if (sessionEndedRef.current || currentUserIdRef.current !== ownerUserId || revokedRef.current.has(incoming.roomId)) return
+        refreshInbox()
         const pending = pendingLiveByRoomRef.current.get(incoming.roomId)
         if (pending && pending.ownerUserId === ownerUserId) {
           pending.items = mergeChatMessages(pending.items, [incoming])
@@ -437,7 +470,11 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
       transportRef.current = null
       void transport.disconnect()
     }
-  }, [composer, currentUserId, revokeRoom])
+  }, [composer, currentUserId, refreshInbox, revokeRoom])
+
+  useEffect(() => {
+    transportRef.current?.setInboxRooms(rooms.filter(room => typeof room.unreadCount === 'number').map(room => room.roomId))
+  }, [rooms])
 
   // Subscribe with the active route and buffer arrivals during the initial history read.
   useEffect(() => {
@@ -796,6 +833,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                 <ul className="chat-room-list">
                   {visibleMatches.map((room) => {
                     const selected = room.roomId === activeRoomId
+                    const unreadCount = room.unreadCount ?? 0
                     return (
                       <li key={room.roomId}>
                         <Link
@@ -809,6 +847,12 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                               <span className="chat-room-name">{room.otherName}</span>
                               {room.lastAt && (
                                 <span className="app-caption">{formatRoomTime(room.lastAt)}</span>
+                              )}
+                              {unreadCount > 0 && (
+                                <span className="chat-room-unread" title={`${unreadCount} unread`}>
+                                  <span aria-hidden="true">{unreadCount > 99 ? '99+' : unreadCount}</span>
+                                  <span className="chat-room-unread-label">{unreadCount} unread {unreadCount === 1 ? 'message' : 'messages'}</span>
+                                </span>
                               )}
                             </div>
                             <span className="chat-room-snippet">
@@ -969,6 +1013,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                           return (
                             <div
                               key={msg.id}
+                              data-incoming-message-id={mine ? undefined : msg.id}
                               className={mine ? 'chat-bubble-row chat-bubble-row--mine' : 'chat-bubble-row'}
                             >
                               <div className={mine ? 'chat-bubble chat-bubble--mine' : 'chat-bubble'}>

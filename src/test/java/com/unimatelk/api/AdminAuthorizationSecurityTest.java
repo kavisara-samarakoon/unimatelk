@@ -123,7 +123,8 @@ class AdminAuthorizationSecurityTest {
         when(users.findAll()).thenReturn(List.of(admin));
         when(reports.findByStatusFetched(eq(ReportStatus.OPEN), any())).thenReturn(Page.empty());
         mvc.perform(get("/api/admin/users").session(session)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].id").value(41));
+                .andExpect(jsonPath("$.items[0].id").value(41))
+                .andExpect(jsonPath("$.items[0].eligibleForAdminAccess").value(true));
         mvc.perform(get("/api/admin/reports").session(session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isArray());
         var report = new Report();
@@ -134,8 +135,15 @@ class AdminAuthorizationSecurityTest {
 
         var target = account(42L, "STUDENT");
         when(users.findById(42L)).thenReturn(Optional.of(target));
-        mvc.perform(roleUpdate("ADMIN").session(session)).andExpect(status().isOk());
+        mvc.perform(get("/api/admin/users/42").session(session)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("STUDENT"))
+                .andExpect(jsonPath("$.eligibleForAdminAccess").value(false));
+        mvc.perform(roleUpdate("ADMIN").session(session)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.eligibleForAdminAccess").value(false));
         assertEquals("ADMIN", target.getRole());
+        mvc.perform(get("/api/admin/users/42").session(session)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("ADMIN"))
+                .andExpect(jsonPath("$.eligibleForAdminAccess").value(false));
         var targetSession = login(target);
         mvc.perform(get("/api/admin/users").session(targetSession)).andExpect(status().isForbidden());
         mvc.perform(get("/api/admin/reports").session(targetSession)).andExpect(status().isForbidden());

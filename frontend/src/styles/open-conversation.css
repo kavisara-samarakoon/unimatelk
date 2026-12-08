@@ -171,6 +171,26 @@
 .open-conversation .chat-room-name { color: var(--message-ink); }
 .open-conversation :is(.chat-room-snippet,.app-caption,.app-muted,.message-no-results) { color: var(--message-copy); }
 .open-conversation .chat-room-top .app-caption { flex: none; white-space: nowrap; }
+.open-conversation .chat-room-unread {
+  flex: none;
+  min-inline-size: 1.35rem;
+  border-radius: 1rem;
+  padding-inline: .32rem;
+  background: var(--message-selected);
+  color: var(--message-ink);
+  border: 1px solid var(--message-edge);
+  font-size: .72rem;
+  font-weight: 700;
+  text-align: center;
+}
+.chat-room-unread-label {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .message-rail-links { display: flex; align-items: center; gap: 1rem; padding: .15rem .25rem; }
 .message-rail-links a { display: inline-flex; align-items: center; gap: .3rem; min-height: 44px; font-size: .77rem; text-decoration: none; }
 .message-rail-links svg { width: 1rem; height: 1rem; }

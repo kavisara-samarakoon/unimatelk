@@ -35,7 +35,12 @@ public class AdminAuthorization {
                 && principal.accountId() != null && principal.accountId().equals(user.getId())
                 && principal.getAttributes().get("email") instanceof String email && !email.isBlank()
                 && principal.matchesCredentialVersion(user.getCredentialVersion())
-                && email.equals(user.getEmail()) && approvedAccountIds.contains(user.getId())
+                && email.equals(user.getEmail()) && eligibleForAdminAccess(user);
+    }
+
+    /** Account-level requirements only. Each administrative request still requires a valid local principal. */
+    public boolean eligibleForAdminAccess(AppUser user) {
+        return isApprovedAccountId(user.getId())
                 && "LOCAL".equals(user.getAuthProvider()) && "ACTIVE".equals(user.getStatus())
                 && "ADMIN".equals(user.getRole());
     }

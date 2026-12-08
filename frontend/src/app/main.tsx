@@ -22,6 +22,7 @@ import { RegisterPage } from '../pages/RegisterPage'
 import { RequestsPage } from '../pages/RequestsPage'
 import { SafetyPage } from '../pages/SafetyPage'
 import { SignInPage } from '../pages/SignInPage'
+import { ForgotPasswordPage, ResetPasswordPage } from '../pages/PasswordRecoveryPages'
 
 function NotFoundPage() {
   return (
@@ -50,6 +51,8 @@ createRoot(document.getElementById('root')!).render(
             <Routes>
               <Route index element={<LandingPage />} />
               <Route path="/signin" element={<SignInPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/reset-password" element={<ResetPasswordPage />} />
               <Route path="/register" element={<RegisterPage />} />
               <Route path="/onboarding" element={<RequireAuth><OnboardingPage /></RequireAuth>} />
               <Route path="/dashboard" element={<RequireAuth><DashboardPage /></RequireAuth>} />

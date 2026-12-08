@@ -26,9 +26,11 @@ const sections = [
   { id: 'users', label: 'Users', icon: 'people' },
 ] as const
 
+const manualRestoration = 'Access remains restricted until an authorized administrator restores it.'
+
 const resolutionDescriptions: Record<AdminResolveAction, string> = {
   NO_ACTION: 'Close the report without changing the account status.',
-  TEMP_BLOCK: 'Temporarily block the reported account.',
+  TEMP_BLOCK: `Temporarily block the reported account. ${manualRestoration}`,
   BAN: 'Ban the reported account.',
   UNBLOCK: 'Restore the reported account to active status.',
 }
@@ -54,6 +56,12 @@ function statusBadgeClass(status: string): string {
   if (status === 'ACTIVE' || status === 'RESOLVED') return 'badge badge--ok'
   if (status === 'TEMP_BLOCKED' || status === 'OPEN') return 'badge badge--warm'
   return 'badge badge--accent'
+}
+
+function adminAccessLabel(eligible?: boolean): string {
+  if (eligible === true) return 'Eligible for admin access with a valid local sign-in'
+  if (eligible === false) return 'Ineligible for admin access'
+  return 'Admin access eligibility unavailable'
 }
 
 export function AdminPage() {
@@ -133,6 +141,7 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
   const [resolveError, setResolveError] = useState<string | null>(null)
 
   const [inspectedUser, setInspectedUser] = useState<AdminUserItem | null>(null)
+  const [temporaryRestriction, setTemporaryRestriction] = useState<AdminUserItem | null>(null)
   const [inspectLoading, setInspectLoading] = useState(false)
   const inspectRequest = useRef<AbortController | null>(null)
   const [mutatingUserId, setMutatingUserId] = useState<number | null>(null)
@@ -298,14 +307,14 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
     setErrorBanner(null)
     setSuccessBanner(null)
     try {
-      await api.adminUpdateUserStatus(target.id, nextStatus)
+      const result = await api.adminUpdateUserStatus(target.id, nextStatus)
+      if (!result?.ok) throw new Error('Could not confirm account status update.')
+      const update = { status: nextStatus, eligibleForAdminAccess: result.eligibleForAdminAccess }
       setSuccessBanner(`Updated ${target.email} status to ${nextStatus}.`)
       setUsersState((prev) => prev
-        ? { ...prev, items: prev.items.map((u) => (u.id === target.id ? { ...u, status: nextStatus } : u)) }
+        ? { ...prev, items: prev.items.map((u) => (u.id === target.id ? { ...u, ...update } : u)) }
         : prev)
-      if (inspectedUser?.id === target.id) {
-        setInspectedUser({ ...inspectedUser, status: nextStatus })
-      }
+      setInspectedUser(previous => previous?.id === target.id ? { ...previous, ...update } : previous)
       if (activeTab === 'cases') void loadCases()
     } catch (err) {
       handleApiFailure(err, 'Could not update user status.')
@@ -320,14 +329,14 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
     setErrorBanner(null)
     setSuccessBanner(null)
     try {
-      await api.adminUpdateUserRole(target.id, nextRole)
+      const result = await api.adminUpdateUserRole(target.id, nextRole)
+      if (!result?.ok) throw new Error('Could not confirm account role update.')
+      const update = { role: nextRole, eligibleForAdminAccess: result.eligibleForAdminAccess }
       setSuccessBanner(`Updated ${target.email} role to ${nextRole}.`)
       setUsersState((prev) => prev
-        ? { ...prev, items: prev.items.map((u) => (u.id === target.id ? { ...u, role: nextRole } : u)) }
+        ? { ...prev, items: prev.items.map((u) => (u.id === target.id ? { ...u, ...update } : u)) }
         : prev)
-      if (inspectedUser?.id === target.id) {
-        setInspectedUser({ ...inspectedUser, role: nextRole })
-      }
+      setInspectedUser(previous => previous?.id === target.id ? { ...previous, ...update } : previous)
     } catch (err) {
       handleApiFailure(err, 'Could not update user role.')
     } finally {
@@ -442,7 +451,12 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
                                 <div className="field-label">{item.reportedName || 'Unknown'}</div>
                                 <div className="app-caption">{item.reportedEmail || `User #${item.reportedUserId}`}</div>
                               </td>
-                              <td><span className={statusBadgeClass(item.userStatus)}>{item.userStatus}</span></td>
+                              <td>
+                                <span className={statusBadgeClass(item.userStatus)}>
+                                  {item.userStatus === 'TEMP_BLOCKED' ? 'Temporarily blocked' : item.userStatus}
+                                </span>
+                                {item.userStatus === 'TEMP_BLOCKED' && <div className="app-caption">{manualRestoration}</div>}
+                              </td>
                               <td>
                                 <div>{item.action || 'Pending'}</div>
                                 {item.resolutionNote && <div className="app-caption">{item.resolutionNote}</div>}
@@ -628,6 +642,7 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
             {!activeError && activeTab === 'users' && (
               <section className="nexus-section" aria-label="User management">
                 <h2 className="nexus-heading"><FlowIcon name="people" /> Users</h2>
+                <p className="app-caption">Assigning ADMIN changes the stored role. Admin access also requires an approved, active local account and a valid local sign-in.</p>
                 <form
                   className="btn-row"
                   onSubmit={(event) => {
@@ -680,7 +695,7 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
                         <tr>
                           <th scope="col">Account</th>
                           <th scope="col">Provider</th>
-                          <th scope="col">Role</th>
+                          <th scope="col">Stored role</th>
                           <th scope="col">Status</th>
                           <th scope="col">Actions</th>
                         </tr>
@@ -707,6 +722,7 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
                                   <option value="STUDENT">STUDENT</option>
                                   <option value="ADMIN">ADMIN</option>
                                 </select>
+                                {account.role === 'ADMIN' && <div className="app-caption">{adminAccessLabel(account.eligibleForAdminAccess)}</div>}
                               </td>
                               <td>
                                 <select
@@ -714,12 +730,17 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
                                   className="select"
                                   disabled={busy || isSelf}
                                   value={account.status}
-                                  onChange={(event) => void handleStatusChange(account, event.target.value as AdminUserStatus)}
+                                  onChange={(event) => {
+                                    const nextStatus = event.target.value as AdminUserStatus
+                                    if (nextStatus === 'TEMP_BLOCKED') setTemporaryRestriction(account)
+                                    else void handleStatusChange(account, nextStatus)
+                                  }}
                                 >
                                   <option value="ACTIVE">Active</option>
                                   <option value="TEMP_BLOCKED">Temporarily blocked</option>
                                   <option value="BANNED">Banned</option>
                                 </select>
+                                {account.status === 'TEMP_BLOCKED' && <div className="app-caption">{manualRestoration}</div>}
                               </td>
                               <td>
                                 <Button
@@ -814,7 +835,9 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
               {errorBanner && <StatusBanner kind="danger"><p>{errorBanner}</p></StatusBanner>}
               <p className="app-muted">Email: {inspectedUser.email}</p>
               <p className="app-muted">Provider: {inspectedUser.authProvider}</p>
-              <p className="app-muted">Role: {inspectedUser.role} · Status: {inspectedUser.status}</p>
+              <p className="app-muted">Stored role: {inspectedUser.role} · Status: {inspectedUser.status === 'TEMP_BLOCKED' ? 'Temporarily blocked' : inspectedUser.status}</p>
+              <p className="app-caption">{adminAccessLabel(inspectedUser.eligibleForAdminAccess)}</p>
+              {inspectedUser.status === 'TEMP_BLOCKED' && <p className="app-muted">{manualRestoration}</p>}
               <p className="app-caption">Created: {formatDateTime(inspectedUser.createdAt)}</p>
               <p className="app-caption">Last active: {formatDateTime(inspectedUser.lastActiveAt)}</p>
 
@@ -834,12 +857,27 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
                     kind="danger"
                     size="sm"
                     disabled={mutatingUserId !== null || inspectedUser.status === 'TEMP_BLOCKED'}
-                    onClick={() => void handleStatusChange(inspectedUser, 'TEMP_BLOCKED')}
+                    onClick={() => setTemporaryRestriction(inspectedUser)}
                   >
                     Temp block
                   </Button>
                 </div>
               )}
+            </div>
+          )}
+        </ModalDialog>
+
+        <ModalDialog open={temporaryRestriction !== null} title="Temporarily block account" onClose={() => setTemporaryRestriction(null)}>
+          {temporaryRestriction && (
+            <div className="app-stack-sm">
+              <p>Temporarily block {temporaryRestriction.name}? {manualRestoration}</p>
+              <div className="btn-row">
+                <Button type="button" kind="secondary" size="sm" onClick={() => setTemporaryRestriction(null)}>Cancel</Button>
+                <Button type="button" kind="danger" size="sm" onClick={() => {
+                  void handleStatusChange(temporaryRestriction, 'TEMP_BLOCKED')
+                  setTemporaryRestriction(null)
+                }}>Confirm temporary block</Button>
+              </div>
             </div>
           )}
         </ModalDialog>

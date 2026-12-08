@@ -34,8 +34,8 @@ class RecoveryDeliveryTest {
         doThrow(new IllegalStateException("Synthetic SMTP failure containing " + token))
                 .when(mailer).send(eq(EMAIL), any());
         var recovery = new PasswordRecovery(clock, tokens, mailer, origin, queued::add, limits(), limits());
-        recovery.request(EMAIL.toUpperCase(java.util.Locale.ROOT), "192.0.2.1");
-        recovery.request("missing@example.invalid", "192.0.2.2");
+        recovery.request(EMAIL.toUpperCase(java.util.Locale.ROOT), "192.0.2.1", false);
+        recovery.request("missing@example.invalid", "192.0.2.2", true);
         verifyNoInteractions(tokens, mailer);
         assertEquals(2, queued.size());
         queued.remove().run();
@@ -46,10 +46,19 @@ class RecoveryDeliveryTest {
     }
 
     @Test
+    void modernLinkUsesOnlyTheConfiguredOrigin() throws Exception {
+        String token = "synthetic-secret-sentinel";
+        when(tokens.issue(EMAIL, NOW)).thenReturn(Optional.of(new RecoveryTokens.Delivery(EMAIL, token)));
+        var recovery = new PasswordRecovery(clock, tokens, mailer, origin, Runnable::run, limits(), limits());
+        recovery.request(EMAIL, "192.0.2.1", true);
+        verify(mailer).send(EMAIL, origin.resolve("/welcome/reset-password#token=" + token));
+    }
+
+    @Test
     void queueRejectionAndRateLimitsAvoidUnboundedAsyncWork() {
         var recovery = new PasswordRecovery(clock, tokens, mailer, origin,
                 command -> { throw new RejectedExecutionException(); }, limits(), limits());
-        assertDoesNotThrow(() -> recovery.request(EMAIL, "192.0.2.1"));
+        assertDoesNotThrow(() -> recovery.request(EMAIL, "192.0.2.1", false));
         verifyNoInteractions(tokens, mailer);
 
         var counts = new RecoveryLimits(clock, 1000, 3, 2, 1);

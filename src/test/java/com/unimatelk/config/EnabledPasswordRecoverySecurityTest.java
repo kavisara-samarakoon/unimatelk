@@ -27,6 +27,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.security.web.context.HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup;
 
@@ -50,16 +51,23 @@ class EnabledPasswordRecoverySecurityTest {
     }
 
     @Test
+    void publicAvailabilityReportsOnlyEnabledState() throws Exception {
+        mvc.perform(get("/api/auth/recovery-availability"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("{\"enabled\":true}", org.springframework.test.json.JsonCompareMode.STRICT));
+    }
+
+    @Test
     void admittedAndIneligibleRequestsHaveSameGenericResponseAndForwardedAddressIsIgnored() throws Exception {
         var first = mvc.perform(post("/api/auth/forgot").with(csrf()).header("X-Forwarded-For", "192.0.2.19")
-                        .contentType(APPLICATION_JSON).content("{\"email\":\"eligible@example.invalid\"}"))
+                        .contentType(APPLICATION_JSON).content("{\"email\":\"eligible@example.invalid\",\"modern\":true}"))
                 .andExpect(status().isAccepted()).andReturn();
         var second = mvc.perform(post("/api/auth/forgot").with(csrf())
                         .contentType(APPLICATION_JSON).content("{\"email\":\"unknown@example.invalid\"}"))
                 .andExpect(status().isAccepted()).andReturn();
         assertEquals(first.getResponse().getContentAsString(), second.getResponse().getContentAsString());
         assertFalse(first.getResponse().getContentAsString().contains("token"));
-        verify(recovery).request("eligible@example.invalid", first.getRequest().getRemoteAddr());
+        verify(recovery).request("eligible@example.invalid", first.getRequest().getRemoteAddr(), true);
         assertNotEquals("192.0.2.19", first.getRequest().getRemoteAddr());
     }
 

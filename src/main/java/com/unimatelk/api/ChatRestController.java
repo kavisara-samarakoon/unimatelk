@@ -5,14 +5,17 @@ import com.unimatelk.domain.Message;
 import com.unimatelk.service.ChatService;
 import com.unimatelk.service.CurrentUserService;
 import com.unimatelk.service.ChatImageUploadService;
+import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/api/chat")
@@ -52,6 +55,13 @@ public class ChatRestController {
         Page<Message> p = chatService.listMessages(me, roomId, PageRequest.of(page, size));
         List<ChatDtos.MessageDto> items = p.getContent().stream().map(this::toDto).toList();
         return new ChatDtos.MessagePage(items, page, size, p.getTotalElements());
+    }
+
+    @PostMapping("/rooms/{roomId}/read")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void acknowledgeRead(Authentication auth, @PathVariable Long roomId,
+                                @Valid @RequestBody ChatDtos.AcknowledgeRead body) {
+        chatService.acknowledgeRead(current.requireUser(auth), roomId, Set.copyOf(body.messageIds()));
     }
 
     /** Day 10: Upload image + broadcast as IMAGE message */

@@ -1,6 +1,11 @@
 package com.unimatelk.api;
 
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
+
 import java.time.Instant;
+import java.util.List;
 
 public class ChatDtos {
 
@@ -10,7 +15,8 @@ public class ChatDtos {
             String otherName,
             String otherPicture,
             String lastMessage,
-            Instant lastAt
+            Instant lastAt,
+            long unreadCount
     ) {}
 
     public record MessageDto(
@@ -25,6 +31,8 @@ public class ChatDtos {
     ) {}
 
     public record SendMessage(String content) {}
+
+    public record AcknowledgeRead(@NotNull @Size(min = 1, max = 100) List<@NotNull @Positive Long> messageIds) {}
 
     public record MessagePage(
             java.util.List<MessageDto> items,

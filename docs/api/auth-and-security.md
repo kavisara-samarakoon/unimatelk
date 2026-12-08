@@ -46,10 +46,12 @@ Use same-origin requests with cookie credentials (`credentials: "same-origin"`) 
 ## 5. Password Recovery (Disabled by Default)
 
 - `app.recovery.enabled` defaults to `false` (`RECOVERY_ENABLED=false`).
-- While disabled, `POST /api/auth/forgot` and `POST /api/auth/reset` return `401` (rejected by security filter) and recovery beans are not registered.
+- Public `GET /api/auth/recovery-availability` returns `200 { "enabled": boolean }`. The availability response exposes only the feature state.
+- While disabled, recovery writes are rejected by Spring Security (`401` for signed-out callers with CSRF, `403` for authenticated callers). Recovery services are absent. Both writes require CSRF whether recovery is enabled or disabled.
 - When explicitly enabled with trusted HTTPS `app.recovery.base-url` and SMTP config:
-  - `POST /api/auth/forgot` (`{ email }`) returns `202 Accepted` with a generic confirmation message.
+  - `POST /api/auth/forgot` (`{ email, modern?: boolean }`) returns `202 Accepted` with a generic confirmation message. `modern: true` selects `/welcome/reset-password#token=…`. Omitting it retains the existing `/reset.html#token=…` link. Both paths use the configured origin and the same token lifecycle.
   - `POST /api/auth/reset` (`{ token, newPassword }`) returns `204 No Content`, increments `credentialVersion` (revoking prior local sessions), and enforces `>= 8` chars / `<= 72` UTF-8 bytes. Live SMTP delivery remains an activation gate.
+- The modern reset page replaces the URL with the fragment-free path on load and retains the token in component memory until completion, rejection or navigation. Same-origin hosting must serve the React entry at `/welcome/forgot-password` and `/welcome/reset-password`, with `Cache-Control: no-store` and `Referrer-Policy: no-referrer` on the reset route. The Vite development and preview servers send those headers.
 
 ## 6. Operational & Documentation Endpoints
 

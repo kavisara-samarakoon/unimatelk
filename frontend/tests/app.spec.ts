@@ -98,6 +98,11 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
     const url = new URL(req.url())
     const path = url.pathname
 
+    if (path === '/api/auth/recovery-availability') {
+      await route.fulfill({ json: { enabled: false } })
+      return
+    }
+
     if (path === '/api/auth/forgot' || path === '/api/auth/reset') {
       forgotCalled = true
       await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ message: 'Disabled' }) })
@@ -375,7 +380,7 @@ test('F04 auth guard, sign-in errors, disabled recovery honesty, signup byte lim
   // Google OAuth handoff only rendered signed out, and recovery disclosure does not hit /api/auth/forgot
   await expect(page.getByRole('link', { name: 'Continue with Google' })).toHaveAttribute('href', '/oauth2/authorization/google')
   await page.getByText('Forgot password?').click()
-  await expect(page.getByText(/disabled by default/i)).toBeVisible()
+  await expect(page.getByText('Email password recovery is unavailable right now.')).toBeVisible()
   expect(tracker.getForgotCalled()).toBe(false)
 
   // Invalid password surfaces 401 feedback

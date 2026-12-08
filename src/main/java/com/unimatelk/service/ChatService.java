@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 
 @Service
 public class ChatService {
@@ -75,6 +76,23 @@ public class ChatService {
     }
 
     @Transactional
+    public void acknowledgeRead(AppUser me, Long roomId, Set<Long> messageIds) {
+        List<ChatMember> members = memberRepo.findByRoomId(roomId);
+        if (members.size() != 2) throw new AccessDeniedException("Chat room is not accessible");
+        ChatMember member = members.stream().filter(candidate -> me.getId().equals(candidate.getUser().getId()))
+                .findFirst().orElseThrow(() -> new AccessDeniedException("Chat room is not accessible"));
+        long peerId = members.stream().filter(candidate -> candidate != member).findFirst().orElseThrow().getUser().getId();
+        lockActivePair(me, peerId);
+        if (!blockRepo.lockBetween(me.getId(), peerId).isEmpty()) {
+            throw new AccessDeniedException("Chat room is not accessible");
+        }
+        if (messageRepo.countByRoomIdAndSenderIdNotAndIdIn(roomId, me.getId(), messageIds) != messageIds.size()) {
+            throw new IllegalArgumentException("Read acknowledgement must reference incoming messages in this room");
+        }
+        memberRepo.recordRead(member.getId(), messageIds);
+    }
+
+    @Transactional
     public Message sendText(AppUser sender, ChatRoom room, String content) {
         if (content == null || content.isBlank()) throw new IllegalArgumentException("Message is empty");
 
@@ -103,15 +121,19 @@ public class ChatService {
         AppUser peer = members.stream().map(ChatMember::getUser)
                 .filter(user -> !user.getId().equals(sender.getId())).findFirst()
                 .orElseThrow(() -> new AccessDeniedException("Chat room is not accessible"));
-        long version = sender.getCredentialVersion();
-        var pair = pairs.lock(sender.getId(), peer.getId());
-        if (!pair.first().authorized(version) || !pair.second().active()) {
-            throw new AccessDeniedException("Chat participant is not available");
-        }
+        var pair = lockActivePair(sender, peer.getId());
         if (!blockRepo.lockBetween(sender.getId(), peer.getId()).isEmpty()) {
             throw new IllegalArgumentException("Cannot send message (blocked)");
         }
         return pair.first().user();
+    }
+
+    private UserPairLocks.Pair lockActivePair(AppUser actor, long peerId) {
+        var pair = pairs.lock(actor.getId(), peerId);
+        if (!pair.first().authorized(actor.getCredentialVersion()) || !pair.second().active()) {
+            throw new AccessDeniedException("Chat participant is not available");
+        }
+        return pair;
     }
 
     public Message sendImage(AppUser sender, ChatRoom room, String attachmentUrl) {
@@ -156,6 +178,7 @@ public class ChatService {
             else lastMsg = m.getContent();
         }
 
-        return new ChatDtos.RoomCard(room.getId(), otherId, otherName, otherPic, lastMsg, lastAt);
+        return new ChatDtos.RoomCard(room.getId(), otherId, otherName, otherPic, lastMsg, lastAt,
+                memberRepo.countUnread(room.getId(), me.getId()));
     }
 }

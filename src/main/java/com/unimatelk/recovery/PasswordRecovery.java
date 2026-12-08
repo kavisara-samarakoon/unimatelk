@@ -34,23 +34,24 @@ public class PasswordRecovery {
         this.resetLimits = resetLimits;
     }
 
-    public void request(String email, String remoteAddress) {
+    public void request(String email, String remoteAddress, boolean modern) {
         var requestedAt = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         String normalized = email.strip().toLowerCase(Locale.ROOT);
         if (!requestLimits.admit(remoteAddress, RecoveryTokens.digest(normalized))) return;
         try {
-            executor.execute(() -> deliver(normalized, requestedAt));
+            executor.execute(() -> deliver(normalized, requestedAt, modern));
         } catch (RejectedExecutionException full) {
             // The bounded queue sheds work without disclosing anything about the account.
         }
     }
 
-    private void deliver(String email, Instant requestedAt) {
+    private void deliver(String email, Instant requestedAt, boolean modern) {
         try {
             var delivery = tokens.issue(email, requestedAt);
             if (delivery.isPresent()) {
                 var message = delivery.get();
-                mailer.send(message.email(), origin.resolve("/reset.html#token=" + message.token()));
+                String path = modern ? "/welcome/reset-password" : "/reset.html";
+                mailer.send(message.email(), origin.resolve(path + "#token=" + message.token()));
             }
         } catch (Exception failure) {
             // SMTP exceptions can contain recipient addresses and message content.

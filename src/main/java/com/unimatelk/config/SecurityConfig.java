@@ -45,7 +45,7 @@ public class SecurityConfig {
 
                 // APIs require login
                 .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login").permitAll()
-                .requestMatchers(HttpMethod.GET, "/api/csrf").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/csrf", "/api/auth/recovery-availability").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/auth/forgot", "/api/auth/reset")
                 .access((authentication, request) -> new AuthorizationDecision(recoveryEnabled))
                 .requestMatchers("/api/**").authenticated()

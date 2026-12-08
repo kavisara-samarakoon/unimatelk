@@ -9,6 +9,8 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationTrustResolver;
@@ -33,6 +35,7 @@ import java.util.*;
 @RestController
 @RequestMapping("/api/auth")
 public class LocalAuthController {
+    private static final String DUPLICATE_SIGNUP = "This email is already registered. Please Sign In (Google or Reset Password).";
 
     private final AppUserRepository userRepo;
     private final PasswordEncoder encoder = new BCryptPasswordEncoder();
@@ -79,11 +82,18 @@ public class LocalAuthController {
         synchronized (WebUtils.getSessionMutex(session)) {
             // Re-read the session so overlapping local requests cannot replace the first login.
             requireSignedOut(securityContexts.loadDeferredContext(request).get());
+            boolean signingUp = u.getId() == null;
             try {
                 // Optimistic locking prevents a detached pre-reset account from writing stale credentials.
                 userRepo.save(u);
             } catch (OptimisticLockingFailureException stale) {
                 throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password");
+            } catch (DataIntegrityViolationException persistenceFailure) {
+                // The repository save transaction has already rolled back. Never authenticate this request.
+                if (signingUp && isDuplicateEmail(persistenceFailure)) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, DUPLICATE_SIGNUP);
+                }
+                throw persistenceFailure;
             }
 
             // Use the same servlet operation as Spring Security's default fixation strategy.
@@ -110,6 +120,17 @@ public class LocalAuthController {
         }
     }
 
+    private static boolean isDuplicateEmail(DataIntegrityViolationException failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException violation) {
+                String key = violation.getConstraintName();
+                return violation.getErrorCode() == 1062 && "23000".equals(violation.getSQLState())
+                        && ("users.uk_users_email".equals(key) || "uk_users_email".equals(key));
+            }
+        }
+        return false;
+    }
+
     // -------- Endpoints --------
 
     @PostMapping("/signup")
@@ -119,12 +140,8 @@ public class LocalAuthController {
         LocalPasswordPolicy.requireNewPassword(req.password());
         String email = normEmail(req.email());
 
-        Optional<AppUser> existing = userRepo.findByEmail(email);
-        if (existing.isPresent()) {
-            AppUser u = existing.get();
-            // If Google account exists, don't create duplicate
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "This email is already registered. Please Sign In (Google or Reset Password).");
+        if (userRepo.findByEmail(email).isPresent()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, DUPLICATE_SIGNUP);
         }
 
         AppUser u = new AppUser();

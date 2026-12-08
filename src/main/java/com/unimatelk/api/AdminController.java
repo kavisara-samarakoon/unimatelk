@@ -45,7 +45,7 @@ public class AdminController {
                 .filter(u -> statusFilter == null || statusFilter.equals(u.getStatus()))
                 .filter(u -> roleFilter == null || roleFilter.equals(u.getRole()))
                 .sorted(Comparator.comparing(AppUser::getId, Comparator.nullsLast(Comparator.naturalOrder())))
-                .map(AdminController::toUserItem)
+                .map(this::toUserItem)
                 .toList();
 
         return Map.of("items", items);
@@ -79,7 +79,7 @@ public class AdminController {
         u.setRole(role);
         userRepo.save(u);
 
-        return Map.of("ok", true);
+        return Map.of("ok", true, "eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));
     }
 
     @PatchMapping("/users/{id}/status")
@@ -102,15 +102,16 @@ public class AdminController {
         u.setStatus(status);
         userRepo.save(u);
 
-        return Map.of("ok", true);
+        return Map.of("ok", true, "eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));
     }
 
-    private static Map<String, Object> toUserItem(AppUser u) {
+    private Map<String, Object> toUserItem(AppUser u) {
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("id", u.getId());
         item.put("name", u.getName());
         item.put("email", u.getEmail());
         item.put("role", u.getRole());
+        item.put("eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));
         item.put("status", u.getStatus());
         item.put("authProvider", u.getAuthProvider());
         item.put("createdAt", u.getCreatedAt());

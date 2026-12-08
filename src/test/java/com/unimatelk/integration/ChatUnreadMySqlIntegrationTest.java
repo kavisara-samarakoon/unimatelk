@@ -1,0 +1,220 @@
+package com.unimatelk.integration;
+
+import com.jayway.jsonpath.JsonPath;
+import com.unimatelk.domain.Message;
+import com.unimatelk.repo.AppUserRepository;
+import com.unimatelk.service.ChatService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.context.ContextConfiguration;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.WebApplicationContext;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.http.MediaType.APPLICATION_JSON;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup;
+
+@SpringBootTest
+@ContextConfiguration(initializers = B02MySqlIntegrationTest.DisposableDatabaseGuard.class)
+@EnabledIfEnvironmentVariable(named = "UNIMATELK_DISPOSABLE_MYSQL_TEST", matches = "true")
+class ChatUnreadMySqlIntegrationTest {
+    private static final String PASSWORD = "Synthetic-unread-fixture-1";
+    @Autowired WebApplicationContext context;
+    @Autowired ChatService chat;
+    @Autowired AppUserRepository users;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired TransactionTemplate transaction;
+
+    private MockMvc mvc;
+    private final List<Long> userIds = new ArrayList<>();
+    private final List<Long> roomIds = new ArrayList<>();
+
+    @BeforeEach
+    void setup() { mvc = webAppContextSetup(context).apply(springSecurity()).build(); }
+
+    @AfterEach
+    void cleanup() {
+        roomIds.forEach(id -> jdbc.update("DELETE FROM chat_rooms WHERE id=?", id));
+        userIds.forEach(id -> jdbc.update("DELETE FROM users WHERE id=?", id));
+    }
+
+    @Test
+    void exactReadsPersistIndependentlyAndRejectUnauthorizedBatchesAtomically() throws Exception {
+        Participant alice = signup(), bob = signup(), carol = signup();
+        MockHttpSession secondAliceSession = signIn(alice.email());
+        long room = connect(alice, bob), otherRoom = connect(alice, carol);
+        assertEquals(0, unread(alice.session(), room));
+
+        long earlier = send(bob, room, "Earlier").getId();
+        long later = send(bob, room, "Later").getId();
+        long aliceMessage = send(alice, room, "Outgoing").getId();
+        long foreignMessage = send(carol, otherRoom, "Other room").getId();
+        assertEquals(2, unread(secondAliceSession, room));
+        assertEquals(1, unread(alice.session(), otherRoom));
+        assertEquals(1, unread(bob.session(), room));
+        mvc.perform(get("/api/chat/rooms/{room}/messages", room).param("size", "1").session(alice.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(3));
+        assertEquals(2, unread(alice.session(), room));
+
+        assertEquals(400, ack(alice.session(), room, "[%d,%d]".formatted(later, foreignMessage)));
+        assertEquals(400, ack(alice.session(), room, "[%d]".formatted(aliceMessage)));
+        assertEquals(400, ack(alice.session(), room, "[9223372036854775807]"));
+        assertEquals(403, ack(carol.session(), room, "[%d]".formatted(later)));
+        mvc.perform(post("/api/chat/rooms/{room}/read", room).session(alice.session())
+                .contentType(APPLICATION_JSON).content("{\"messageIds\":[%d]}".formatted(later)))
+                .andExpect(status().isForbidden());
+        assertEquals(2, unread(alice.session(), room));
+
+        assertEquals(204, ack(secondAliceSession, room, "[%d,%d]".formatted(later, later)));
+        assertEquals(1, unread(alice.session(), room));
+        assertEquals(204, ack(alice.session(), room, "[%d]".formatted(earlier)));
+        assertEquals(204, ack(secondAliceSession, room, "[%d]".formatted(later)));
+        assertEquals(0, unread(signIn(alice.email()), room));
+        assertEquals(1, unread(bob.session(), room));
+        assertEquals(1, unread(alice.session(), otherRoom));
+
+        long pending = send(bob, room, "Unavailable without clearing").getId();
+        mvc.perform(post("/api/safety/block/{id}", bob.id()).with(csrf()).session(alice.session()))
+                .andExpect(status().isOk());
+        assertEquals(403, ack(alice.session(), room, "[%d]".formatted(pending)));
+        mvc.perform(delete("/api/safety/block/{id}", bob.id()).with(csrf()).session(alice.session()))
+                .andExpect(status().isOk());
+        assertEquals(1, unread(alice.session(), room));
+        jdbc.update("UPDATE users SET status='TEMP_BLOCKED' WHERE id=?", alice.id());
+        assertEquals(403, ack(alice.session(), room, "[%d]".formatted(pending)));
+        jdbc.update("UPDATE users SET status='ACTIVE' WHERE id=?", alice.id());
+        assertEquals(1, unread(alice.session(), room));
+    }
+
+    @Test
+    void acknowledgementsWaitingOnPersistingSendsOnlyClearTheirExplicitIds() throws Exception {
+        Participant alice = signup(), bob = signup();
+        MockHttpSession secondAliceSession = signIn(alice.email());
+        long room = connect(alice, bob);
+        long earlier = send(bob, room, "First visible message").getId();
+        long later = send(bob, room, "Second visible message").getId();
+        long outgoing = send(alice, room, "Visible to the peer").getId();
+        var sendInserted = new CountDownLatch(1);
+        var releaseSend = new CountDownLatch(1);
+        var operationsStarted = new CountDownLatch(4);
+
+        try (var workers = Executors.newFixedThreadPool(5)) {
+            var holding = workers.submit(() -> transaction.executeWithoutResult(status -> {
+                send(bob, room, "New message held before commit");
+                sendInserted.countDown();
+                await(releaseSend);
+            }));
+            try {
+                assertTrue(sendInserted.await(5, TimeUnit.SECONDS));
+                var first = workers.submit(() -> {
+                    operationsStarted.countDown();
+                    return ack(alice.session(), room, "[%d,%d]".formatted(earlier, later));
+                });
+                var second = workers.submit(() -> {
+                    operationsStarted.countDown();
+                    return ack(secondAliceSession, room, "[%d]".formatted(later));
+                });
+                var peer = workers.submit(() -> {
+                    operationsStarted.countDown();
+                    return ack(bob.session(), room, "[%d]".formatted(outgoing));
+                });
+                var concurrentSend = workers.submit(() -> {
+                    operationsStarted.countDown();
+                    return send(bob, room, "Concurrent message").getId();
+                });
+                assertTrue(operationsStarted.await(5, TimeUnit.SECONDS));
+                assertThrows(TimeoutException.class, () -> first.get(250, TimeUnit.MILLISECONDS));
+                releaseSend.countDown();
+                holding.get(8, TimeUnit.SECONDS);
+                assertEquals(204, first.get(8, TimeUnit.SECONDS));
+                assertEquals(204, second.get(8, TimeUnit.SECONDS));
+                assertEquals(204, peer.get(8, TimeUnit.SECONDS));
+                assertTrue(concurrentSend.get(8, TimeUnit.SECONDS) > 0);
+            } finally {
+                releaseSend.countDown();
+            }
+        }
+        assertEquals(2, unread(alice.session(), room));
+        assertEquals(0, unread(bob.session(), room));
+    }
+
+    private Participant signup() throws Exception {
+        String email = "unread-" + System.nanoTime() + "@example.invalid";
+        var result = mvc.perform(post("/api/auth/signup").with(csrf()).contentType(APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"%s\",\"name\":\"Unread QA\"}".formatted(email, PASSWORD)))
+                .andExpect(status().isOk()).andReturn();
+        long id = users.findByEmail(email).orElseThrow().getId();
+        userIds.add(id);
+        return new Participant(id, email, (MockHttpSession) result.getRequest().getSession(false));
+    }
+
+    private MockHttpSession signIn(String email) throws Exception {
+        var result = mvc.perform(post("/api/auth/login").with(csrf()).contentType(APPLICATION_JSON)
+                        .content("{\"email\":\"%s\",\"password\":\"%s\"}".formatted(email, PASSWORD)))
+                .andExpect(status().isOk()).andReturn();
+        return (MockHttpSession) result.getRequest().getSession(false);
+    }
+
+    private long connect(Participant caller, Participant peer) throws Exception {
+        var request = mvc.perform(post("/api/requests/{id}", peer.id()).with(csrf()).session(caller.session())
+                        .contentType(APPLICATION_JSON).content("{\"purpose\":\"SOCIAL\"}"))
+                .andExpect(status().isOk()).andReturn();
+        mvc.perform(post("/api/requests/{id}/accept", value(request, "$.id")).with(csrf()).session(peer.session()))
+                .andExpect(status().isOk());
+        var rooms = mvc.perform(get("/api/chat/rooms").session(caller.session())).andExpect(status().isOk()).andReturn();
+        long room = value(rooms, "$[?(@.otherUserId == %d)].roomId".formatted(peer.id()));
+        roomIds.add(room);
+        return room;
+    }
+
+    private Message send(Participant sender, long room, String text) {
+        return chat.sendText(users.findById(sender.id()).orElseThrow(), chat.getRoomOrThrow(room), text);
+    }
+
+    private int ack(MockHttpSession session, long room, String ids) throws Exception {
+        return mvc.perform(post("/api/chat/rooms/{room}/read", room).with(csrf()).session(session)
+                        .contentType(APPLICATION_JSON).content("{\"messageIds\":" + ids + "}"))
+                .andReturn().getResponse().getStatus();
+    }
+
+    private long unread(MockHttpSession session, long room) throws Exception {
+        var result = mvc.perform(get("/api/chat/rooms").session(session)).andExpect(status().isOk()).andReturn();
+        return value(result, "$[?(@.roomId == %d)].unreadCount".formatted(room));
+    }
+
+    private static long value(MvcResult result, String path) throws Exception {
+        Object value = JsonPath.read(result.getResponse().getContentAsString(), path);
+        if (value instanceof List<?> values) value = values.getFirst();
+        return ((Number) value).longValue();
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(8, TimeUnit.SECONDS));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(interrupted);
+        }
+    }
+
+    private record Participant(long id, String email, MockHttpSession session) {}
+}

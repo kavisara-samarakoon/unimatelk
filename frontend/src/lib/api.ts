@@ -154,6 +154,7 @@ export type ChatRoomCard = {
   otherPicture?: string | null
   lastMessage?: string | null
   lastAt?: string | null
+  unreadCount?: number
 }
 
 export type ChatMessageDto = {
@@ -193,11 +194,14 @@ export type AdminUserItem = {
   name: string
   email: string
   role: AdminUserRole | string
+  eligibleForAdminAccess?: boolean
   status: AdminUserStatus | string
   authProvider: string
   createdAt?: string | null
   lastActiveAt?: string | null
 }
+
+type AdminUserUpdate = { ok: boolean; eligibleForAdminAccess?: boolean }
 
 export type AdminReportStatus = 'OPEN' | 'RESOLVED'
 
@@ -449,6 +453,16 @@ export function createApiClient(
     verifyWorkspaceSession: (signal?: AbortSignal) => read<CurrentUser>('/api/me', signal),
     login: (body: Login) => changeSession('/api/auth/login', body),
     signup: (body: Signup) => changeSession('/api/auth/signup', body),
+    recoveryAvailability: (signal?: AbortSignal) =>
+      read<{ enabled: boolean }>('/api/auth/recovery-availability', signal, false),
+    requestPasswordReset: async (email: string) => {
+      const response = await send('/api/auth/forgot', 'POST', { email, modern: true })
+      if (response.status !== 202) throw new Error('The recovery request could not be confirmed.')
+    },
+    resetPassword: async (token: string, newPassword: string) => {
+      const response = await send('/api/auth/reset', 'POST', { token, newPassword })
+      if (response.status !== 204) throw new Error('The password change could not be confirmed.')
+    },
     logout: async () => {
       await send('/logout', 'POST')
     },
@@ -501,6 +515,8 @@ export function createApiClient(
       const query = buildQuery({ page, size })
       return read<ChatMessagePage>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/messages${query}`, signal)
     },
+    acknowledgeChatRead: (roomId: number, messageIds: number[], signal?: AbortSignal) =>
+      mutate<void>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/read`, 'POST', { messageIds }, signal),
     uploadChatImage: (roomId: number, file: File, signal?: AbortSignal) => {
       const form = new FormData()
       form.append('file', file)
@@ -523,9 +539,9 @@ export function createApiClient(
     adminUser: (userId: number, signal?: AbortSignal) =>
       read<AdminUserItem>(`/api/admin/users/${encodeURIComponent(String(userId))}`, signal),
     adminUpdateUserRole: (userId: number, role: AdminUserRole, signal?: AbortSignal) =>
-      mutate<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(String(userId))}/role`, 'PATCH', { role }, signal),
+      mutate<AdminUserUpdate>(`/api/admin/users/${encodeURIComponent(String(userId))}/role`, 'PATCH', { role }, signal),
     adminUpdateUserStatus: (userId: number, status: AdminUserStatus, signal?: AbortSignal) =>
-      mutate<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(String(userId))}/status`, 'PATCH', { status }, signal),
+      mutate<AdminUserUpdate>(`/api/admin/users/${encodeURIComponent(String(userId))}/status`, 'PATCH', { status }, signal),
     adminReports: (
       filters: { status?: AdminReportStatus; query?: string; page?: number; size?: number } = {},
       signal?: AbortSignal,

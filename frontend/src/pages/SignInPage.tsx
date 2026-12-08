@@ -4,6 +4,7 @@ import { EntryLayout, GoogleHandoff, PasswordInput } from '../components/EntryLa
 import { Button, Field, StatusBanner } from '../components/ui'
 import { api, ApiError } from '../lib/api'
 import { LogoutFeedback, useSession } from '../lib/session'
+import { RecoveryEntry } from './PasswordRecoveryPages'
 
 function sanitizeNextPath(raw: string | null): string {
   if (!raw) return '/dashboard'
@@ -144,10 +145,7 @@ export function SignInPage() {
             />
           </Field>
 
-          <details className="entry-recovery">
-            <summary>Forgot password?</summary>
-            <p>Automated email password reset is disabled by default on this server until mail delivery is enabled for deployment. Contact your UniMateLK administrator if you lose access to a local account.</p>
-          </details>
+          <RecoveryEntry />
 
           <Button type="submit" fullWidth loading={submitting}>
             {submitting ? 'Signing in...' : 'Sign in'}

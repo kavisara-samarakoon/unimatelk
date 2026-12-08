@@ -205,11 +205,18 @@ class B04B05MySqlIntegrationTest {
         mvc.perform(get("/api/me").session(bob)).andExpect(status().isForbidden());
         mvc.perform(get(imgUrl).session(bob)).andExpect(status().isForbidden());
         mvc.perform(get("/api/admin/reports").session(alice)).andExpect(status().isForbidden());
-        jdbc.update("update users set role = 'ADMIN' where id = ?", userId(carolEmail));
-        mvc.perform(get("/api/admin/users").session(carol)).andExpect(status().isForbidden());
-
         // 5. Authenticate explicitly approved synthetic LOCAL ADMIN (9001L), review/ban, then restore ACTIVE
         MockHttpSession adminSession = approvedAdmin(mvc, APPROVED_ADMIN_ID);
+        mvc.perform(get("/api/admin/users/{id}", APPROVED_ADMIN_ID).session(adminSession)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.eligibleForAdminAccess").value(true));
+        mvc.perform(patch("/api/admin/users/{id}/role", userId(carolEmail)).session(adminSession).with(csrf())
+                        .contentType(APPLICATION_JSON).content("{\"role\":\"ADMIN\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.eligibleForAdminAccess").value(false));
+        mvc.perform(get("/api/admin/users").session(carol)).andExpect(status().isForbidden());
+        mvc.perform(patch("/api/admin/users/{id}/status", bobId).session(carol).with(csrf())
+                        .contentType(APPLICATION_JSON).content("{\"status\":\"ACTIVE\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/me").session(bob)).andExpect(status().isForbidden());
 
         MvcResult listReports = mvc.perform(get("/api/admin/reports?status=OPEN").session(adminSession))
                 .andExpect(status().isOk())

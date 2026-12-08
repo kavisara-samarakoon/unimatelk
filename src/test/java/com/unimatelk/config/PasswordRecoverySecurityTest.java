@@ -1,6 +1,7 @@
 package com.unimatelk.config;
 
 import com.unimatelk.api.CsrfController;
+import com.unimatelk.api.PasswordRecoveryController;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -15,10 +16,11 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(
-    controllers = CsrfController.class,
+    controllers = {CsrfController.class, PasswordRecoveryController.class},
     excludeFilters = @ComponentScan.Filter(
         type = FilterType.ASSIGNABLE_TYPE,
         classes = StaticResourceConfig.class
@@ -29,6 +31,12 @@ class PasswordRecoverySecurityTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Test
+    void disabledAvailabilityIsPublic() throws Exception {
+        mockMvc.perform(get("/api/auth/recovery-availability")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false));
+    }
 
     @Test
     void resetPageIsPublicAndCannotBeStoredOrSendReferrers() throws Exception {

@@ -36,13 +36,13 @@ All `/api/admin/**` routes enforce `AdminAuthorization.requireAdmin`:
 ### User Management
 - **`GET /api/admin/users?query=&status=&role=`**
   - Filters optionally by name/email substring (`query`), `status` (`ACTIVE`, `TEMP_BLOCKED`, `BANNED`), and `role` (`STUDENT`, `ADMIN`), ordered by `id ASC`.
-  - Response (`200 OK`): `{ "items": [{ id, name, email, role, status, authProvider, createdAt, lastActiveAt }] }`.
+  - Response (`200 OK`): `{ "items": [{ id, name, email, role, eligibleForAdminAccess, status, authProvider, createdAt, lastActiveAt }] }`. `role` is the stored role. `eligibleForAdminAccess` reflects the account-level requirements from `AdminAuthorization`. A requesting administrator must also have a valid current local session.
 - **`GET /api/admin/users/{id}`**
   - Returns a single user object (`404` if not found).
 - **`PATCH /api/admin/users/{id}/role`**
-  - Body: `{ "role": "STUDENT" | "ADMIN" }` (`400` for unsupported roles or self-demotion; `404` if user missing). Returns `{ "ok": true }`.
+  - Body: `{ "role": "STUDENT" | "ADMIN" }` (`400` for unsupported roles or self-demotion; `404` if user missing). Returns `{ "ok": true, "eligibleForAdminAccess": boolean }`.
 - **`PATCH /api/admin/users/{id}/status`**
-  - Body: `{ "status": "ACTIVE" | "TEMP_BLOCKED" | "BANNED" }` (`400` for unsupported status or self-restriction; `404` if user missing). Used for restrictions and restoration (`ACTIVE`). Returns `{ "ok": true }`.
+  - Body: `{ "status": "ACTIVE" | "TEMP_BLOCKED" | "BANNED" }` (`400` for unsupported status or self-restriction; `404` if user missing). Temporary restrictions remain in force until an authorized administrator sets the account to `ACTIVE`. Returns `{ "ok": true, "eligibleForAdminAccess": boolean }`.
 
 ### Reports & Moderation Cases
 - **`GET /api/admin/reports?status=OPEN&query=&page=0&size=20`**
