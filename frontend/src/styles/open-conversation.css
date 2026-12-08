@@ -286,7 +286,7 @@
   .open-conversation .chat-room-list { overflow: visible; }
   .open-conversation .chat-thread { padding: 0; }
   .open-conversation .chat-workspace--mobile-thread {
-    height: max(15rem, calc(var(--message-viewport, 100dvh) - 4.1rem - env(safe-area-inset-top)));
+    height: max(15rem, calc(var(--message-viewport, 100dvh) - 4.1rem - env(safe-area-inset-top) - var(--flow-dock-reserve)));
   }
   .open-conversation .chat-workspace--mobile-thread .chat-thread { height: 100%; }
   .open-conversation .chat-thread-head { gap: .35rem; padding: .3rem .35rem; }

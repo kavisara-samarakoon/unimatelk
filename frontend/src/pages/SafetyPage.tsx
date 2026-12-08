@@ -24,9 +24,9 @@ const guidance = [
   },
 ]
 
-function FortressArtwork() {
+function GuidingLightArtwork() {
   const theme = useTheme()
-  const base = `${import.meta.env.BASE_URL}digital-fortress/fortress-${theme}`
+  const base = `${import.meta.env.BASE_URL}guiding-light/guiding-light-${theme}`
   return (
     <picture className="guardian-artwork" aria-hidden="true">
       <source type="image/avif" sizes={artworkSizes}
@@ -129,7 +129,7 @@ export function SafetyPage() {
   return (
     <AppShell title="Privacy & safety" hidePageHeading>
       <div className="guardian">
-        <FortressArtwork />
+        <GuidingLightArtwork />
         <section className="guardian-hero" aria-labelledby="guardian-title">
           <div className="guardian-intro">
             <p className="guardian-eyebrow">Trust &amp; Safety</p>

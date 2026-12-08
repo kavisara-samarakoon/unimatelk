@@ -215,9 +215,6 @@
 @keyframes flow-enter { from { opacity: .63; transform: translateY(7px); } }
 @keyframes flow-wave-in { from { opacity: .88; } }
 
-@media (min-width: 60.01rem) {
-  .flow-shell--home .flow-header { width: min(83%, 86rem); }
-}
 @media (max-width: 75rem) and (min-width: 60.01rem) {
   .flow-peer { flex-direction: column; align-items: flex-start; }
   .flow-peer .avatar { width: clamp(3.9rem, 6.5vw, 6rem); }

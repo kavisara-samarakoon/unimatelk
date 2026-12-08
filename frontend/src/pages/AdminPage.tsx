@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
+import { FlowIcon } from '../components/FlowIcon'
 import { AppShell } from '../components/AppShell'
 import { Button, EmptyState, Field, ModalDialog, SkeletonCard, StatusBanner } from '../components/ui'
 import {
@@ -15,8 +16,33 @@ import {
   type ModerationCaseCard,
 } from '../lib/api'
 import { useSession } from '../lib/session'
+import '../styles/command-nexus.css'
 
 type AdminTab = 'cases' | 'reports' | 'users'
+
+const sections = [
+  { id: 'cases', label: 'Moderation cases', icon: 'activity' },
+  { id: 'reports', label: 'Reports', icon: 'flag' },
+  { id: 'users', label: 'Users', icon: 'people' },
+] as const
+
+const resolutionDescriptions: Record<AdminResolveAction, string> = {
+  NO_ACTION: 'Close the report without changing the account status.',
+  TEMP_BLOCK: 'Temporarily block the reported account.',
+  BAN: 'Ban the reported account.',
+  UNBLOCK: 'Restore the reported account to active status.',
+}
+
+function NexusIcon({ name }: { name: 'flag' | 'grid' | 'shield' }) {
+  return (
+    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      {name === 'flag' && <path d="M4 22V3c5-4 10 4 16 0v11c-6 4-11-4-16 0" />}
+      {name === 'grid' && <path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" />}
+      {name === 'shield' && <path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z M8.5 12l2.5 2.5 4.5-5" />}
+    </svg>
+  )
+}
 
 function formatDateTime(iso?: string | null): string {
   if (!iso) return '—'
@@ -32,11 +58,31 @@ function statusBadgeClass(status: string): string {
 
 export function AdminPage() {
   const session = useSession()
+  const user = session.status === 'authenticated' ? session.user : null
+  const [deniedUserId, setDeniedUserId] = useState<number | null>(null)
+
+  if (user?.approvedAdmin && user.userId !== deniedUserId) {
+    return <AdminWorkspace key={user.userId} userId={user.userId} onForbidden={setDeniedUserId} />
+  }
+
+  return (
+    <AppShell title="Administrator access required" hidePageHeading>
+      <section className="nexus nexus-restricted">
+        <div className="nexus-denied nexus-glass">
+          <NexusIcon name="shield" />
+          <p className="nexus-eyebrow">403 — Forbidden</p>
+          <h1>Administrator access required</h1>
+          <p>This workspace is available to approved administrators only.</p>
+          <Link to="/dashboard" className="btn btn--primary">Back to Dashboard</Link>
+        </div>
+      </section>
+    </AppShell>
+  )
+}
+
+function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: (id: number) => void }) {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
-
-  const user = session.status === 'authenticated' ? session.user : null
-  const isApprovedAdmin = Boolean(user?.approvedAdmin)
 
   const rawTab = searchParams.get('tab')
   const activeTab: AdminTab = rawTab === 'reports' || rawTab === 'users' ? rawTab : 'cases'
@@ -44,6 +90,8 @@ export function AdminPage() {
   // Shared banners
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
   const [successBanner, setSuccessBanner] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<{ key: string; message: string } | null>(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
 
   // Cases tab state
   const [caseStatus, setCaseStatus] = useState<AdminReportStatus>('OPEN')
@@ -82,32 +130,36 @@ export function AdminPage() {
   const [resolveAction, setResolveAction] = useState<AdminResolveAction>('NO_ACTION')
   const [resolveNote, setResolveNote] = useState('')
   const [resolving, setResolving] = useState(false)
+  const [resolveError, setResolveError] = useState<string | null>(null)
 
   const [inspectedUser, setInspectedUser] = useState<AdminUserItem | null>(null)
   const [inspectLoading, setInspectLoading] = useState(false)
+  const inspectRequest = useRef<AbortController | null>(null)
   const [mutatingUserId, setMutatingUserId] = useState<number | null>(null)
 
-  const handleApiFailure = useCallback((err: unknown, fallback: string) => {
+  const handleApiFailure = useCallback((err: unknown, fallback: string, showError: (message: string) => void = setErrorBanner) => {
     if (err instanceof DOMException && err.name === 'AbortError') return
     if (err instanceof ApiError && err.status === 401) {
       navigate('/signin?next=%2Fadmin', { replace: true })
       return
     }
-    setErrorBanner(err instanceof Error ? err.message : fallback)
-  }, [navigate])
+    if (err instanceof ApiError && err.status === 403) {
+      onForbidden(userId)
+      return
+    }
+    showError(err instanceof Error ? err.message : fallback)
+  }, [navigate, onForbidden, userId])
 
   const loadCases = useCallback(async (signal?: AbortSignal) => {
-    if (!isApprovedAdmin) return
     try {
       const res = await api.adminCases({ status: caseStatus, page: casePage, size: 15 }, signal)
       if (!signal?.aborted) setCasesState({ key: casesKey, data: res })
     } catch (err) {
       handleApiFailure(err, 'Could not load moderation cases.')
     }
-  }, [isApprovedAdmin, caseStatus, casePage, casesKey, handleApiFailure])
+  }, [caseStatus, casePage, casesKey, handleApiFailure])
 
   const loadReports = useCallback(async (signal?: AbortSignal) => {
-    if (!isApprovedAdmin) return
     try {
       const res = await api.adminReports(
         { status: reportStatus, query: reportQuery || undefined, page: reportPage, size: 15 },
@@ -117,15 +169,19 @@ export function AdminPage() {
     } catch (err) {
       handleApiFailure(err, 'Could not load reports.')
     }
-  }, [isApprovedAdmin, reportStatus, reportQuery, reportPage, reportsKey, handleApiFailure])
+  }, [reportStatus, reportQuery, reportPage, reportsKey, handleApiFailure])
 
   useEffect(() => {
-    if (!isApprovedAdmin) return
     const controller = new AbortController()
+    const fail = (err: unknown, key: string, fallback: string) => {
+      if (!controller.signal.aborted) handleApiFailure(err, fallback, (message) => {
+        if (message) setLoadError({ key: activeTab + key, message })
+      })
+    }
     if (activeTab === 'cases') {
       api.adminCases({ status: caseStatus, page: casePage, size: 15 }, controller.signal).then(
         (res) => { if (!controller.signal.aborted) setCasesState({ key: casesKey, data: res }) },
-        (err) => handleApiFailure(err, 'Could not load moderation cases.'),
+        (err) => fail(err, casesKey, 'Could not load moderation cases.'),
       )
     } else if (activeTab === 'reports') {
       api.adminReports(
@@ -133,7 +189,7 @@ export function AdminPage() {
         controller.signal,
       ).then(
         (res) => { if (!controller.signal.aborted) setReportsState({ key: reportsKey, data: res }) },
-        (err) => handleApiFailure(err, 'Could not load reports.'),
+        (err) => fail(err, reportsKey, 'Could not load reports.'),
       )
     } else {
       api.adminUsers(
@@ -145,12 +201,12 @@ export function AdminPage() {
         controller.signal,
       ).then(
         (res) => { if (!controller.signal.aborted) setUsersState({ key: usersKey, items: res.items }) },
-        (err) => handleApiFailure(err, 'Could not load user directory.'),
+        (err) => fail(err, usersKey, 'Could not load user directory.'),
       )
     }
     return () => controller.abort()
   }, [
-    isApprovedAdmin,
+    loadAttempt,
     activeTab,
     caseStatus,
     casePage,
@@ -176,21 +232,35 @@ export function AdminPage() {
   function switchTab(tab: AdminTab) {
     setErrorBanner(null)
     setSuccessBanner(null)
-    const next = new URLSearchParams()
-    if (tab !== 'cases') next.set('tab', tab)
+    setLoadError(null)
+    setResolveError(null)
+    const next = new URLSearchParams(searchParams)
+    if (tab === 'cases') next.delete('tab')
+    else next.set('tab', tab)
     setSearchParams(next)
   }
 
-  async function openUserInspector(userId: number) {
+  useEffect(() => () => inspectRequest.current?.abort(), [])
+
+  function closeInspector() {
+    inspectRequest.current?.abort()
+    setInspectLoading(false)
+    setInspectedUser(null)
+  }
+
+  async function openUserInspector(id: number) {
+    inspectRequest.current?.abort()
+    const controller = new AbortController()
+    inspectRequest.current = controller
     setInspectLoading(true)
     setErrorBanner(null)
     try {
-      const item = await api.adminUser(userId)
-      setInspectedUser(item)
+      const item = await api.adminUser(id, controller.signal)
+      if (!controller.signal.aborted) setInspectedUser(item)
     } catch (err) {
-      handleApiFailure(err, 'Could not fetch user details.')
+      if (!controller.signal.aborted) handleApiFailure(err, 'Could not fetch user details.')
     } finally {
-      setInspectLoading(false)
+      if (!controller.signal.aborted) setInspectLoading(false)
     }
   }
 
@@ -198,10 +268,11 @@ export function AdminPage() {
     event.preventDefault()
     if (!selectedReport || resolving) return
     if (resolveNote.trim().length > 1000) {
-      setErrorBanner('Resolution note must be 1,000 characters or fewer.')
+      setResolveError('Resolution note must be 1,000 characters or fewer.')
       return
     }
     setResolving(true)
+    setResolveError(null)
     setErrorBanner(null)
     setSuccessBanner(null)
     try {
@@ -215,14 +286,14 @@ export function AdminPage() {
       setResolveAction('NO_ACTION')
       await Promise.all([loadReports(), loadCases()])
     } catch (err) {
-      handleApiFailure(err, 'Failed to resolve report.')
+      handleApiFailure(err, 'Failed to resolve report.', setResolveError)
     } finally {
       setResolving(false)
     }
   }
 
   async function handleStatusChange(target: AdminUserItem, nextStatus: AdminUserStatus) {
-    if (mutatingUserId === target.id) return
+    if (mutatingUserId !== null || target.id === userId) return
     setMutatingUserId(target.id)
     setErrorBanner(null)
     setSuccessBanner(null)
@@ -244,7 +315,7 @@ export function AdminPage() {
   }
 
   async function handleRoleChange(target: AdminUserItem, nextRole: AdminUserRole) {
-    if (mutatingUserId === target.id) return
+    if (mutatingUserId !== null || target.id === userId) return
     setMutatingUserId(target.id)
     setErrorBanner(null)
     setSuccessBanner(null)
@@ -264,523 +335,515 @@ export function AdminPage() {
     }
   }
 
-  if (!isApprovedAdmin) {
-    return (
-      <AppShell
-        eyebrow="Restricted"
-        title="Administrator access required"
-        subtitle="Only approved local administrators can view moderation tools or user accounts."
-        actions={<Link to="/dashboard" className="btn btn--primary btn--sm">Back to Dashboard</Link>}
-      >
-        <StatusBanner kind="danger" title="403 — Forbidden">
-          <p>
-            Your account does not have approved administrator clearance on this environment. Server authorization enforces the same restriction across all administration APIs.
-          </p>
-        </StatusBanner>
-      </AppShell>
-    )
-  }
+  const counts = { cases: casesData?.totalItems, reports: reportsData?.totalItems, users: undefined }
+  const activeKey = activeTab + { cases: casesKey, reports: reportsKey, users: usersKey }[activeTab]
+  const activeError = loadError?.key === activeKey ? loadError.message : null
+  const icon = (section: typeof sections[number]) => section.icon === 'flag'
+    ? <NexusIcon name="flag" />
+    : section.id === 'cases' ? <NexusIcon name="shield" /> : <FlowIcon name={section.icon} />
 
   return (
-    <AppShell
-      eyebrow="Administration"
-      title="Moderation & user administration"
-      subtitle="Review safety cases, resolve student reports, and manage account status or roles."
-      actions={
-        <Link to="/dashboard" className="btn btn--secondary btn--sm">Workspace overview</Link>
-      }
-    >
-      <div className="app-stack">
+    <AppShell title="Moderation workspace" hidePageHeading>
+      <div className="nexus nexus-console">
+        <header className="nexus-header">
+          <div>
+            <p className="nexus-eyebrow">Administration</p>
+            <h1>Moderation workspace<span>.</span></h1>
+            <p>Review safety cases, reports and student accounts.</p>
+          </div>
+          <Link to="/dashboard" className="btn btn--secondary"><NexusIcon name="grid" /> Workspace overview</Link>
+        </header>
         {successBanner && (
           <StatusBanner kind="success">
             <p>{successBanner}</p>
           </StatusBanner>
         )}
+        {!selectedReport && resolveError && <StatusBanner kind="danger"><p>{resolveError}</p></StatusBanner>}
         {errorBanner && (
           <StatusBanner kind="danger">
             <p>{errorBanner}</p>
           </StatusBanner>
         )}
 
-        <div className="admin-tabs" role="tablist" aria-label="Administration sections">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'cases'}
-            className={activeTab === 'cases' ? 'btn btn--primary btn--sm' : 'btn btn--secondary btn--sm'}
-            onClick={() => switchTab('cases')}
-          >
-            Moderation cases {casesData ? `(${casesData.totalItems})` : ''}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'reports'}
-            className={activeTab === 'reports' ? 'btn btn--primary btn--sm' : 'btn btn--secondary btn--sm'}
-            onClick={() => switchTab('reports')}
-          >
-            Reports {reportsData ? `(${reportsData.totalItems})` : ''}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'users'}
-            className={activeTab === 'users' ? 'btn btn--primary btn--sm' : 'btn btn--secondary btn--sm'}
-            onClick={() => switchTab('users')}
-          >
-            Users
-          </button>
-        </div>
-
-        {activeTab === 'cases' && (
-          <section className="app-card app-stack-sm" aria-label="Moderation cases">
-            <div className="app-page-head" style={{ marginBottom: 0 }}>
-              <h2 className="app-h2">Moderation cases</h2>
-              <div className="btn-row">
-                <Button
-                  type="button"
-                  kind={caseStatus === 'OPEN' ? 'primary' : 'secondary'}
-                  size="sm"
-                  onClick={() => { setCaseStatus('OPEN'); setCasePage(0) }}
-                >
-                  Open
-                </Button>
-                <Button
-                  type="button"
-                  kind={caseStatus === 'RESOLVED' ? 'primary' : 'secondary'}
-                  size="sm"
-                  onClick={() => { setCaseStatus('RESOLVED'); setCasePage(0) }}
-                >
-                  Resolved
-                </Button>
-              </div>
+        <div className="nexus-layout">
+          <nav className="nexus-rail nexus-glass" aria-label="Workspace sections">
+            <p className="nexus-rail-heading">Workspace</p>
+            {sections.map((section) => (
+              <button key={section.id} type="button" aria-current={activeTab === section.id ? 'page' : undefined}
+                className="btn btn--ghost" onClick={() => switchTab(section.id)}>
+                {icon(section)} <span>{section.label}</span>
+                {counts[section.id] !== undefined && <span className="nexus-count">{counts[section.id]}</span>}
+              </button>
+            ))}
+            <div className="nexus-identity">
+              <NexusIcon name="grid" />
+              <div><strong>Command Nexus</strong><p>Moderation, reports and user management.</p></div>
             </div>
-
-            {casesLoading ? (
-              <SkeletonCard />
-            ) : !casesData || casesData.items.length === 0 ? (
-              <EmptyState
-                title={`No ${caseStatus.toLowerCase()} moderation cases`}
-                description="Cases created automatically by threshold rules or resolved from reports appear here."
-              />
-            ) : (
-              <>
-                <div className="table-scroll">
-                  <table className="admin-table">
-                    <thead>
-                      <tr>
-                        <th>Case</th>
-                        <th>Reported student</th>
-                        <th>Account status</th>
-                        <th>Resolution</th>
-                        <th>Created</th>
-                        <th>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {casesData.items.map((item) => (
-                        <tr key={item.id}>
-                          <td>#{item.id} <span className={statusBadgeClass(item.caseStatus)}>{item.caseStatus}</span></td>
-                          <td>
-                            <div className="field-label">{item.reportedName || 'Unknown'}</div>
-                            <div className="app-caption">{item.reportedEmail || `User #${item.reportedUserId}`}</div>
-                          </td>
-                          <td><span className={statusBadgeClass(item.userStatus)}>{item.userStatus}</span></td>
-                          <td>
-                            <div>{item.action || 'Pending'}</div>
-                            {item.resolutionNote && <div className="app-caption">{item.resolutionNote}</div>}
-                          </td>
-                          <td>{formatDateTime(item.createdAt)}</td>
-                          <td>
-                            <Button
-                              type="button"
-                              kind="secondary"
-                              size="sm"
-                              onClick={() => void openUserInspector(item.reportedUserId)}
-                            >
-                              Inspect user
-                            </Button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                {casesData.totalPages > 1 && (
-                  <div className="btn-row" style={{ justifyContent: 'space-between' }}>
+          </nav>
+          <div className="nexus-workspace nexus-glass">
+            {activeError && (
+              <div className="nexus-load-error">
+                <StatusBanner kind="danger"><p>{activeError}</p></StatusBanner>
+                <Button kind="secondary" onClick={() => { setLoadError(null); setLoadAttempt((value) => value + 1) }}>Retry</Button>
+              </div>
+            )}
+            {!activeError && activeTab === 'cases' && (
+              <section className="nexus-section" aria-label="Moderation cases">
+                <div className="nexus-toolbar">
+                  <h2 className="nexus-heading"><NexusIcon name="shield" /> Moderation cases</h2>
+                  <div className="btn-row">
                     <Button
                       type="button"
-                      kind="secondary"
+                      aria-pressed={caseStatus === 'OPEN'}
+                      kind={caseStatus === 'OPEN' ? 'primary' : 'secondary'}
                       size="sm"
-                      disabled={casePage <= 0}
-                      onClick={() => setCasePage((p) => Math.max(0, p - 1))}
+                      onClick={() => { setCaseStatus('OPEN'); setCasePage(0) }}
                     >
-                      Previous
+                      Open
                     </Button>
-                    <span className="app-caption">
-                      Page {casesData.page + 1} of {casesData.totalPages} ({casesData.totalItems} total)
-                    </span>
                     <Button
                       type="button"
-                      kind="secondary"
+                      aria-pressed={caseStatus === 'RESOLVED'}
+                      kind={caseStatus === 'RESOLVED' ? 'primary' : 'secondary'}
                       size="sm"
-                      disabled={casePage + 1 >= casesData.totalPages}
-                      onClick={() => setCasePage((p) => p + 1)}
+                      onClick={() => { setCaseStatus('RESOLVED'); setCasePage(0) }}
                     >
-                      Next
+                      Resolved
                     </Button>
                   </div>
-                )}
-              </>
-            )}
-          </section>
-        )}
-
-        {activeTab === 'reports' && (
-          <section className="app-card app-stack-sm" aria-label="Student reports">
-            <form
-              className="btn-row"
-              style={{ justifyContent: 'space-between' }}
-              onSubmit={(event) => {
-                event.preventDefault()
-                setReportQuery(reportQueryInput.trim())
-                setReportPage(0)
-              }}
-            >
-              <div className="btn-row">
-                <Button
-                  type="button"
-                  kind={reportStatus === 'OPEN' ? 'primary' : 'secondary'}
-                  size="sm"
-                  onClick={() => { setReportStatus('OPEN'); setReportPage(0) }}
-                >
-                  Open
-                </Button>
-                <Button
-                  type="button"
-                  kind={reportStatus === 'RESOLVED' ? 'primary' : 'secondary'}
-                  size="sm"
-                  onClick={() => { setReportStatus('RESOLVED'); setReportPage(0) }}
-                >
-                  Resolved
-                </Button>
-              </div>
-              <div className="btn-row">
-                <input
-                  aria-label="Search reports"
-                  className="input"
-                  style={{ width: '210px' }}
-                  placeholder="Search reason/details"
-                  value={reportQueryInput}
-                  onChange={(event) => setReportQueryInput(event.target.value)}
-                />
-                <Button type="submit" kind="secondary" size="sm">Filter</Button>
-              </div>
-            </form>
-
-            {reportsLoading ? (
-              <SkeletonCard />
-            ) : !reportsData || reportsData.items.length === 0 ? (
-              <EmptyState
-                title={`No ${reportStatus.toLowerCase()} reports`}
-                description="Student safety reports matching your filter will appear here."
-              />
-            ) : (
-              <>
-                <div className="table-scroll">
-                  <table className="admin-table">
-                    <thead>
-                      <tr>
-                        <th>ID</th>
-                        <th>Reported</th>
-                        <th>Reporter</th>
-                        <th>Reason</th>
-                        <th>Submitted</th>
-                        <th>Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {reportsData.items.map((rep) => (
-                        <tr key={rep.id}>
-                          <td>#{rep.id} <span className={statusBadgeClass(rep.status)}>{rep.status}</span></td>
-                          <td>{rep.reportedEmail || `User #${rep.reportedUserId}`}</td>
-                          <td>{rep.reporterEmail || `User #${rep.reporterUserId}`}</td>
-                          <td>
-                            <div className="field-label">{rep.reason}</div>
-                            {rep.details && <div className="app-caption">{rep.details}</div>}
-                          </td>
-                          <td>{formatDateTime(rep.createdAt)}</td>
-                          <td>
-                            {rep.status === 'OPEN' ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                onClick={() => {
-                                  setSelectedReport(rep)
-                                  setResolveAction('NO_ACTION')
-                                  setResolveNote('')
-                                }}
-                              >
-                                Resolve
-                              </Button>
-                            ) : (
-                              <span className="app-caption">{formatDateTime(rep.resolvedAt)}</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
                 </div>
 
-                {reportsData.totalPages > 1 && (
-                  <div className="btn-row" style={{ justifyContent: 'space-between' }}>
+                {casesLoading ? (
+                  <div role="status" aria-label="Loading"><SkeletonCard /></div>
+                ) : !casesData || casesData.items.length === 0 ? (
+                  <EmptyState
+                    title={`No ${caseStatus.toLowerCase()} moderation cases`}
+                    description="Cases created automatically by threshold rules or resolved from reports appear here."
+                  />
+                ) : (
+                  <>
+                    <div className="table-scroll" role="region" aria-label="Moderation cases table" tabIndex={0}>
+                      <table className="admin-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">Case</th>
+                            <th scope="col">Reported student</th>
+                            <th scope="col">Account status</th>
+                            <th scope="col">Resolution</th>
+                            <th scope="col">Created</th>
+                            <th scope="col">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {casesData.items.map((item) => (
+                            <tr key={item.id}>
+                              <td>#{item.id} <span className={statusBadgeClass(item.caseStatus)}>{item.caseStatus}</span></td>
+                              <td>
+                                <div className="field-label">{item.reportedName || 'Unknown'}</div>
+                                <div className="app-caption">{item.reportedEmail || `User #${item.reportedUserId}`}</div>
+                              </td>
+                              <td><span className={statusBadgeClass(item.userStatus)}>{item.userStatus}</span></td>
+                              <td>
+                                <div>{item.action || 'Pending'}</div>
+                                {item.resolutionNote && <div className="app-caption">{item.resolutionNote}</div>}
+                              </td>
+                              <td>{formatDateTime(item.createdAt)}</td>
+                              <td>
+                                <Button
+                                  type="button"
+                                  kind="secondary"
+                                  size="sm"
+                                  onClick={() => void openUserInspector(item.reportedUserId)}
+                                >
+                                  Inspect user
+                                </Button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {casesData.totalPages > 1 && (
+                      <div className="nexus-pagination">
+                        <Button
+                          type="button"
+                          kind="secondary"
+                          size="sm"
+                          disabled={casePage <= 0}
+                          onClick={() => setCasePage((p) => Math.max(0, p - 1))}
+                        >
+                          Previous
+                        </Button>
+                        <span className="app-caption">
+                          Page {casesData.page + 1} of {casesData.totalPages} ({casesData.totalItems} total)
+                        </span>
+                        <Button
+                          type="button"
+                          kind="secondary"
+                          size="sm"
+                          disabled={casePage + 1 >= casesData.totalPages}
+                          onClick={() => setCasePage((p) => p + 1)}
+                        >
+                          Next
+                        </Button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </section>
+            )}
+
+            {!activeError && activeTab === 'reports' && (
+              <section className="nexus-section" aria-label="Student reports">
+                <h2 className="nexus-heading"><NexusIcon name="flag" /> Reports</h2>
+                <form
+                  className="nexus-toolbar"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    setReportQuery(reportQueryInput.trim())
+                    setReportPage(0)
+                  }}
+                >
+                  <div className="btn-row">
                     <Button
                       type="button"
-                      kind="secondary"
+                      aria-pressed={reportStatus === 'OPEN'}
+                      kind={reportStatus === 'OPEN' ? 'primary' : 'secondary'}
                       size="sm"
-                      disabled={reportPage <= 0}
-                      onClick={() => setReportPage((p) => Math.max(0, p - 1))}
+                      onClick={() => { setReportStatus('OPEN'); setReportPage(0) }}
                     >
-                      Previous
+                      Open
                     </Button>
-                    <span className="app-caption">
-                      Page {reportsData.page + 1} of {reportsData.totalPages} ({reportsData.totalItems} total)
-                    </span>
                     <Button
                       type="button"
-                      kind="secondary"
+                      aria-pressed={reportStatus === 'RESOLVED'}
+                      kind={reportStatus === 'RESOLVED' ? 'primary' : 'secondary'}
                       size="sm"
-                      disabled={reportPage + 1 >= reportsData.totalPages}
-                      onClick={() => setReportPage((p) => p + 1)}
+                      onClick={() => { setReportStatus('RESOLVED'); setReportPage(0) }}
                     >
-                      Next
+                      Resolved
                     </Button>
                   </div>
+                  <div className="btn-row">
+                    <input
+                      aria-label="Search reports"
+                      className="input"
+
+                      placeholder="Search reason/details"
+                      value={reportQueryInput}
+                      onChange={(event) => setReportQueryInput(event.target.value)}
+                    />
+                    <Button type="submit" kind="secondary" size="sm">Filter</Button>
+                  </div>
+                </form>
+
+                {reportsLoading ? (
+                  <div role="status" aria-label="Loading"><SkeletonCard /></div>
+                ) : !reportsData || reportsData.items.length === 0 ? (
+                  <EmptyState
+                    title={`No ${reportStatus.toLowerCase()} reports`}
+                    description="Student safety reports matching your filter will appear here."
+                  />
+                ) : (
+                  <>
+                    <div className="table-scroll" role="region" aria-label="Reports table" tabIndex={0}>
+                      <table className="admin-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">ID</th>
+                            <th scope="col">Reported account</th>
+                            <th scope="col">Reporter</th>
+                            <th scope="col">Reason</th>
+                            <th scope="col">Submitted</th>
+                            <th scope="col">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {reportsData.items.map((rep) => (
+                            <tr key={rep.id}>
+                              <td>#{rep.id} <span className={statusBadgeClass(rep.status)}>{rep.status}</span></td>
+                              <td>{rep.reportedEmail || `User #${rep.reportedUserId}`}</td>
+                              <td>{rep.reporterEmail || `User #${rep.reporterUserId}`}</td>
+                              <td>
+                                <div className="field-label">{rep.reason}</div>
+                                {rep.details && <div className="app-caption">{rep.details}</div>}
+                              </td>
+                              <td>{formatDateTime(rep.createdAt)}</td>
+                              <td>
+                                {rep.status === 'OPEN' ? (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    disabled={resolving}
+                                    onClick={() => {
+                                      setSelectedReport(rep)
+                                      setResolveError(null)
+                                      setResolveAction('NO_ACTION')
+                                      setResolveNote('')
+                                    }}
+                                  >
+                                    Resolve
+                                  </Button>
+                                ) : (
+                                  <span className="app-caption">{formatDateTime(rep.resolvedAt)}</span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {reportsData.totalPages > 1 && (
+                      <div className="nexus-pagination">
+                        <Button
+                          type="button"
+                          kind="secondary"
+                          size="sm"
+                          disabled={reportPage <= 0}
+                          onClick={() => setReportPage((p) => Math.max(0, p - 1))}
+                        >
+                          Previous
+                        </Button>
+                        <span className="app-caption">
+                          Page {reportsData.page + 1} of {reportsData.totalPages} ({reportsData.totalItems} total)
+                        </span>
+                        <Button
+                          type="button"
+                          kind="secondary"
+                          size="sm"
+                          disabled={reportPage + 1 >= reportsData.totalPages}
+                          onClick={() => setReportPage((p) => p + 1)}
+                        >
+                          Next
+                        </Button>
+                      </div>
+                    )}
+                  </>
                 )}
-              </>
+              </section>
             )}
-          </section>
-        )}
 
-        {activeTab === 'users' && (
-          <section className="app-card app-stack-sm" aria-label="User management">
-            <form
-              className="btn-row"
-              onSubmit={(event) => {
-                event.preventDefault()
-                setUserQuery(userQueryInput.trim())
-              }}
-            >
-              <input
-                aria-label="Search users"
-                className="input"
-                style={{ width: '220px' }}
-                placeholder="Search name or email"
-                value={userQueryInput}
-                onChange={(event) => setUserQueryInput(event.target.value)}
-              />
-              <select
-                aria-label="Filter by status"
-                className="select"
-                style={{ width: '160px' }}
-                value={userStatusFilter}
-                onChange={(event) => setUserStatusFilter(event.target.value)}
-              >
-                <option value="">All statuses</option>
-                <option value="ACTIVE">ACTIVE</option>
-                <option value="TEMP_BLOCKED">TEMP_BLOCKED</option>
-                <option value="BANNED">BANNED</option>
-              </select>
-              <select
-                aria-label="Filter by role"
-                className="select"
-                style={{ width: '140px' }}
-                value={userRoleFilter}
-                onChange={(event) => setUserRoleFilter(event.target.value)}
-              >
-                <option value="">All roles</option>
-                <option value="STUDENT">STUDENT</option>
-                <option value="ADMIN">ADMIN</option>
-              </select>
-              <Button type="submit" kind="secondary" size="sm">Apply</Button>
-            </form>
+            {!activeError && activeTab === 'users' && (
+              <section className="nexus-section" aria-label="User management">
+                <h2 className="nexus-heading"><FlowIcon name="people" /> Users</h2>
+                <form
+                  className="btn-row"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    setUserQuery(userQueryInput.trim())
+                  }}
+                >
+                  <input
+                    aria-label="Search users"
+                    className="input"
+                    placeholder="Search name or email"
+                    value={userQueryInput}
+                    onChange={(event) => setUserQueryInput(event.target.value)}
+                  />
+                  <select
+                    aria-label="Filter by status"
+                    className="select"
+                    value={userStatusFilter}
+                    onChange={(event) => setUserStatusFilter(event.target.value)}
+                  >
+                    <option value="">All statuses</option>
+                    <option value="ACTIVE">Active</option>
+                    <option value="TEMP_BLOCKED">Temporarily blocked</option>
+                    <option value="BANNED">Banned</option>
+                  </select>
+                  <select
+                    aria-label="Filter by role"
+                    className="select"
+                    value={userRoleFilter}
+                    onChange={(event) => setUserRoleFilter(event.target.value)}
+                  >
+                    <option value="">All roles</option>
+                    <option value="STUDENT">STUDENT</option>
+                    <option value="ADMIN">ADMIN</option>
+                  </select>
+                  <Button type="submit" kind="secondary" size="sm">Apply</Button>
+                </form>
 
-            {usersLoading ? (
-              <SkeletonCard />
-            ) : usersList.length === 0 ? (
-              <EmptyState
-                title="No matching accounts"
-                description="Try clearing search or filter criteria."
-              />
-            ) : (
-              <div className="table-scroll">
-                <table className="admin-table">
-                  <thead>
-                    <tr>
-                      <th>Account</th>
-                      <th>Provider</th>
-                      <th>Role</th>
-                      <th>Status</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {usersList.map((account) => {
-                      const isSelf = account.id === user?.userId
-                      const busy = mutatingUserId === account.id
-                      return (
-                        <tr key={account.id}>
-                          <td>
-                            <div className="field-label">{account.name}</div>
-                            <div className="app-caption">{account.email} (#{account.id})</div>
-                          </td>
-                          <td><span className="badge">{account.authProvider}</span></td>
-                          <td>
-                            <select
-                              aria-label={`Role for ${account.email}`}
-                              className="select"
-                              style={{ width: '120px', minHeight: '36px' }}
-                              disabled={busy || isSelf}
-                              value={account.role}
-                              onChange={(event) => void handleRoleChange(account, event.target.value as AdminUserRole)}
-                            >
-                              <option value="STUDENT">STUDENT</option>
-                              <option value="ADMIN">ADMIN</option>
-                            </select>
-                          </td>
-                          <td>
-                            <select
-                              aria-label={`Status for ${account.email}`}
-                              className="select"
-                              style={{ width: '148px', minHeight: '36px' }}
-                              disabled={busy || isSelf}
-                              value={account.status}
-                              onChange={(event) => void handleStatusChange(account, event.target.value as AdminUserStatus)}
-                            >
-                              <option value="ACTIVE">ACTIVE</option>
-                              <option value="TEMP_BLOCKED">TEMP_BLOCKED</option>
-                              <option value="BANNED">BANNED</option>
-                            </select>
-                          </td>
-                          <td>
-                            <Button
-                              type="button"
-                              kind="secondary"
-                              size="sm"
-                              onClick={() => void openUserInspector(account.id)}
-                            >
-                              Details
-                            </Button>
-                          </td>
+                {usersLoading ? (
+                  <div role="status" aria-label="Loading"><SkeletonCard /></div>
+                ) : usersList.length === 0 ? (
+                  <EmptyState
+                    title="No matching accounts"
+                    description="Try clearing search or filter criteria."
+                  />
+                ) : (
+                  <div className="table-scroll" role="region" aria-label="Users table" tabIndex={0}>
+                    <table className="admin-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Account</th>
+                          <th scope="col">Provider</th>
+                          <th scope="col">Role</th>
+                          <th scope="col">Status</th>
+                          <th scope="col">Actions</th>
                         </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        )}
-      </div>
-
-      <ModalDialog
-        open={selectedReport !== null}
-        title={selectedReport ? `Resolve report #${selectedReport.id}` : 'Resolve report'}
-        onClose={() => setSelectedReport(null)}
-      >
-        {selectedReport && (
-          <form className="app-stack-sm" onSubmit={(event) => void handleResolveSubmit(event)}>
-            <p className="app-muted">
-              Reported account: <strong>{selectedReport.reportedEmail || `User #${selectedReport.reportedUserId}`}</strong>
-            </p>
-            <div className="app-card app-card--muted" style={{ padding: '0.75rem' }}>
-              <div className="field-label">{selectedReport.reason}</div>
-              {selectedReport.details && <p className="app-muted">{selectedReport.details}</p>}
-            </div>
-
-            <Field label="Moderation action" htmlFor="resolve-action">
-              <select
-                id="resolve-action"
-                className="select"
-                value={resolveAction}
-                onChange={(event) => setResolveAction(event.target.value as AdminResolveAction)}
-              >
-                <option value="NO_ACTION">NO_ACTION (Dismiss report)</option>
-                <option value="TEMP_BLOCK">TEMP_BLOCK (Temporarily block account)</option>
-                <option value="BAN">BAN (Ban account)</option>
-                <option value="UNBLOCK">UNBLOCK (Restore to ACTIVE)</option>
-              </select>
-            </Field>
-
-            <Field
-              label="Resolution note (optional)"
-              htmlFor="resolve-note"
-              rightLabel={<span className="app-caption">{resolveNote.length}/1000</span>}
-            >
-              <textarea
-                id="resolve-note"
-                className="textarea"
-                maxLength={1000}
-                placeholder="Document reasoning for audit history."
-                value={resolveNote}
-                onChange={(event) => setResolveNote(event.target.value)}
-              />
-            </Field>
-
-            <div className="btn-row" style={{ justifyContent: 'flex-end', marginTop: '0.4rem' }}>
-              <Button type="button" kind="secondary" size="sm" onClick={() => setSelectedReport(null)} disabled={resolving}>
-                Cancel
-              </Button>
-              <Button type="submit" size="sm" loading={resolving}>
-                {resolving ? 'Saving...' : 'Confirm resolution'}
-              </Button>
-            </div>
-          </form>
-        )}
-      </ModalDialog>
-
-      <ModalDialog
-        open={inspectedUser !== null || inspectLoading}
-        title={inspectedUser ? `User #${inspectedUser.id} — ${inspectedUser.name}` : 'Account details'}
-        onClose={() => setInspectedUser(null)}
-      >
-        {inspectLoading ? (
-          <SkeletonCard />
-        ) : inspectedUser && (
-          <div className="app-stack-sm">
-            <p className="app-muted">Email: {inspectedUser.email}</p>
-            <p className="app-muted">Provider: {inspectedUser.authProvider}</p>
-            <p className="app-muted">Role: {inspectedUser.role} · Status: {inspectedUser.status}</p>
-            <p className="app-caption">Created: {formatDateTime(inspectedUser.createdAt)}</p>
-            <p className="app-caption">Last active: {formatDateTime(inspectedUser.lastActiveAt)}</p>
-
-            {inspectedUser.id !== user?.userId && (
-              <div className="btn-row" style={{ marginTop: '0.5rem' }}>
-                <Button
-                  type="button"
-                  kind="secondary"
-                  size="sm"
-                  disabled={mutatingUserId === inspectedUser.id || inspectedUser.status === 'ACTIVE'}
-                  onClick={() => void handleStatusChange(inspectedUser, 'ACTIVE')}
-                >
-                  Restore ACTIVE
-                </Button>
-                <Button
-                  type="button"
-                  kind="danger"
-                  size="sm"
-                  disabled={mutatingUserId === inspectedUser.id || inspectedUser.status === 'TEMP_BLOCKED'}
-                  onClick={() => void handleStatusChange(inspectedUser, 'TEMP_BLOCKED')}
-                >
-                  Temp block
-                </Button>
-              </div>
+                      </thead>
+                      <tbody>
+                        {usersList.map((account) => {
+                          const isSelf = account.id === userId
+                          const busy = mutatingUserId !== null
+                          return (
+                            <tr key={account.id}>
+                              <td>
+                                <div className="field-label">{account.name}</div>
+                                <div className="app-caption">{account.email} (#{account.id})</div>
+                              </td>
+                              <td><span className="badge">{account.authProvider}</span></td>
+                              <td>
+                                <select
+                                  aria-label={`Role for ${account.email}`}
+                                  className="select"
+                                  disabled={busy || isSelf}
+                                  value={account.role}
+                                  onChange={(event) => void handleRoleChange(account, event.target.value as AdminUserRole)}
+                                >
+                                  <option value="STUDENT">STUDENT</option>
+                                  <option value="ADMIN">ADMIN</option>
+                                </select>
+                              </td>
+                              <td>
+                                <select
+                                  aria-label={`Status for ${account.email}`}
+                                  className="select"
+                                  disabled={busy || isSelf}
+                                  value={account.status}
+                                  onChange={(event) => void handleStatusChange(account, event.target.value as AdminUserStatus)}
+                                >
+                                  <option value="ACTIVE">Active</option>
+                                  <option value="TEMP_BLOCKED">Temporarily blocked</option>
+                                  <option value="BANNED">Banned</option>
+                                </select>
+                              </td>
+                              <td>
+                                <Button
+                                  type="button"
+                                  kind="secondary"
+                                  size="sm"
+                                  onClick={() => void openUserInspector(account.id)}
+                                >
+                                  Details
+                                </Button>
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
             )}
           </div>
-        )}
-      </ModalDialog>
+        </div>
+
+        <ModalDialog
+          open={selectedReport !== null}
+          title={selectedReport ? `Resolve report #${selectedReport.id}` : 'Resolve report'}
+          onClose={() => setSelectedReport(null)}
+        >
+          {selectedReport && (
+            <form className="app-stack-sm" onSubmit={(event) => void handleResolveSubmit(event)}>
+              <p className="app-muted">
+                Reported account: <strong>{selectedReport.reportedEmail || `User #${selectedReport.reportedUserId}`}</strong>
+              </p>
+              <div className="app-card app-card--muted" style={{ padding: '0.75rem' }}>
+                <div className="field-label">{selectedReport.reason}</div>
+                {selectedReport.details && <p className="app-muted">{selectedReport.details}</p>}
+              </div>
+
+              <Field label="Moderation action" htmlFor="resolve-action">
+                <select
+                  id="resolve-action"
+                  className="select"
+                  value={resolveAction}
+                  onChange={(event) => setResolveAction(event.target.value as AdminResolveAction)}
+                >
+                  <option value="NO_ACTION">NO_ACTION (Dismiss report)</option>
+                  <option value="TEMP_BLOCK">TEMP_BLOCK (Temporarily block account)</option>
+                  <option value="BAN">BAN (Ban account)</option>
+                  <option value="UNBLOCK">UNBLOCK (Restore to ACTIVE)</option>
+                </select>
+              </Field>
+
+              <p className="nexus-consequence">{resolutionDescriptions[resolveAction]}</p>
+              {resolveError && <StatusBanner kind="danger"><p>{resolveError}</p></StatusBanner>}
+
+              <Field
+                label="Resolution note (optional)"
+                htmlFor="resolve-note"
+                rightLabel={<span className="app-caption">{resolveNote.length}/1000</span>}
+              >
+                <textarea
+                  id="resolve-note"
+                  className="textarea"
+                  maxLength={1000}
+                  placeholder="Document reasoning for audit history."
+                  value={resolveNote}
+                  onChange={(event) => setResolveNote(event.target.value)}
+                />
+              </Field>
+
+              <div className="btn-row" style={{ justifyContent: 'flex-end', marginTop: '0.4rem' }}>
+                <Button type="button" kind="secondary" size="sm" onClick={() => setSelectedReport(null)} disabled={resolving}>
+                  Cancel
+                </Button>
+                <Button type="submit" size="sm" loading={resolving}>
+                  {resolving ? 'Saving...' : 'Confirm resolution'}
+                </Button>
+              </div>
+            </form>
+          )}
+        </ModalDialog>
+
+        <ModalDialog
+          open={inspectedUser !== null || inspectLoading}
+          title={inspectedUser ? `User #${inspectedUser.id} — ${inspectedUser.name}` : 'Account details'}
+          onClose={closeInspector}
+        >
+          {inspectLoading ? (
+            <div role="status" aria-label="Loading"><SkeletonCard /></div>
+          ) : inspectedUser && (
+            <div className="app-stack-sm">
+              {errorBanner && <StatusBanner kind="danger"><p>{errorBanner}</p></StatusBanner>}
+              <p className="app-muted">Email: {inspectedUser.email}</p>
+              <p className="app-muted">Provider: {inspectedUser.authProvider}</p>
+              <p className="app-muted">Role: {inspectedUser.role} · Status: {inspectedUser.status}</p>
+              <p className="app-caption">Created: {formatDateTime(inspectedUser.createdAt)}</p>
+              <p className="app-caption">Last active: {formatDateTime(inspectedUser.lastActiveAt)}</p>
+
+              {inspectedUser.id !== userId && (
+                <div className="btn-row" style={{ marginTop: '0.5rem' }}>
+                  <Button
+                    type="button"
+                    kind="secondary"
+                    size="sm"
+                    disabled={mutatingUserId !== null || inspectedUser.status === 'ACTIVE'}
+                    onClick={() => void handleStatusChange(inspectedUser, 'ACTIVE')}
+                  >
+                    Restore ACTIVE
+                  </Button>
+                  <Button
+                    type="button"
+                    kind="danger"
+                    size="sm"
+                    disabled={mutatingUserId !== null || inspectedUser.status === 'TEMP_BLOCKED'}
+                    onClick={() => void handleStatusChange(inspectedUser, 'TEMP_BLOCKED')}
+                  >
+                    Temp block
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+        </ModalDialog>
+      </div>
     </AppShell>
   )
 }

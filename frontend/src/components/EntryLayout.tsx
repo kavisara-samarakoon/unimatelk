@@ -73,7 +73,7 @@ export function EntryLayout({ kind, actions, children }: { kind: EntryKind; acti
 
       <main className="entry-main" id="main-content" tabIndex={-1}>
         <div className="entry-copy">
-          <Link to={onboarding ? '/dashboard' : '/'} className="entry-brand" aria-label={onboarding ? 'UniMateLK dashboard' : 'UniMateLK home'}>
+          <Link to="/" className="entry-brand" aria-label="UniMateLK home">
             <BrandWordmark />
           </Link>
           <p className="entry-story">{entry.heading}<span>{entry.accent}</span></p>

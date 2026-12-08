@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
+import { FlowIcon } from '../components/FlowIcon'
 import { ThemeToggle } from '../components/ThemeToggle'
 import { Action } from '../components/Action'
 import { BrandWordmark } from '../components/ui'
+import { LandingFooter } from '../components/LandingFooter'
 import { useSession } from '../lib/session'
 import { useTheme } from '../lib/theme'
 import { useEntrance } from '../motion/useEntrance'
 
-const desktop = '(min-width: 56rem)'
+const desktop = '(min-width: 60.01rem)'
 const imageSizes = '(max-width: 47.5rem) min(100vw, 420px), min(1672px, max(100vw, 177.7svh))'
 const assetRoot = `${import.meta.env.BASE_URL}coastal-aurora/`
 
@@ -98,6 +100,22 @@ export function LandingPage() {
     focusMenuOnOpen.current = false
   }, [menuOpen])
 
+  useEffect(() => {
+    document.title = 'UniMateLK — Find your people'
+  }, [])
+
+  useEffect(() => {
+    if (!menuOpen) return
+    function dismissOnEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      menuButton.current?.focus()
+      setMenuOpen(false)
+    }
+    document.addEventListener('keydown', dismissOnEscape)
+    return () => document.removeEventListener('keydown', dismissOnEscape)
+  }, [menuOpen])
+
   function closeMenu() {
     if (menuOpen) menuButton.current?.focus()
     setMenuOpen(false)
@@ -112,32 +130,31 @@ export function LandingPage() {
   const accountPath = signedIn ? '/dashboard' : '/register'
 
   return (
-    <div className="coast" ref={scene} onKeyDown={(event) => {
-      if (event.key === 'Escape' && menuOpen) closeMenu()
-    }}>
-      <a className="coast-skip" href="#main-content">Skip to content</a>
-      <header className="coast-header coast-glass">
-        <Link to="/" className="coast-brand" aria-label="UniMateLK home" onClick={closeMenu}>
+    <div className="coast" ref={scene}>
+      <a className="coast-skip" href="#main-content" tabIndex={0}>Skip to content</a>
+      <header className="coast-header flow-header">
+        <Link to="/" className="app-brand flow-brand" aria-label="UniMateLK home" onClick={closeMenu}>
           <BrandWordmark />
         </Link>
         <nav id="primary-navigation" aria-label="Main navigation" inert={compact && !menuOpen}
-          className={menuOpen ? 'coast-nav is-open' : 'coast-nav'}>
-          <Link to="/" ref={firstMenuLink} aria-current="page" onClick={closeMenu}>Home</Link>
-          <Link to="/discover" onClick={closeMenu}>Discover</Link>
-          <button type="button" onClick={showAbout}>About</button>
-          <Link to="/safety" onClick={closeMenu}>Safety</Link>
+          className={menuOpen ? 'coast-nav flow-nav is-open' : 'coast-nav flow-nav'}>
+          <span className="flow-nav-indicator" aria-hidden="true" />
+          <Link to="/" ref={firstMenuLink} aria-current="page" onClick={closeMenu}><FlowIcon name="home" /> Home</Link>
+          <Link to="/discover" onClick={closeMenu}><FlowIcon name="discover" /> Discover</Link>
+          <button type="button" onClick={showAbout}><FlowIcon name="people" /> About</button>
+          <Link to="/safety" onClick={closeMenu}><Icon name="shield" /> Safety</Link>
           <div className="coast-menu-account">
             {!signedIn && <Link to="/signin" onClick={closeMenu}>Sign in</Link>}
             <Link to={accountPath} className="coast-nav-primary" onClick={closeMenu}>{accountAction}</Link>
           </div>
         </nav>
-        <div className="coast-header-actions">
-          <ThemeToggle className="coast-theme" />
+        <div className="coast-header-actions flow-tools">
+          <ThemeToggle className="flow-theme" />
           <div className="coast-desktop-account">
             {!signedIn && <Link to="/signin" className="coast-signin">Sign in</Link>}
             <Link to={accountPath} className="coast-nav-primary">{accountAction}</Link>
           </div>
-          <button type="button" className="coast-menu-toggle" ref={menuButton} aria-label="Menu" aria-expanded={menuOpen}
+          <button type="button" className="coast-menu-toggle flow-account" ref={menuButton} aria-label="Menu" aria-expanded={menuOpen}
             aria-controls="primary-navigation" onClick={(event) => {
               focusMenuOnOpen.current = !menuOpen && event.detail === 0
               setMenuOpen(!menuOpen)
@@ -152,8 +169,8 @@ export function LandingPage() {
           <div className="coast-hero">
             <div className="coast-hero-copy">
               <p className="coast-kicker">Find · Connect · Share</p>
-              <h1 id="coast-title">Find your ideal <br className="coast-desktop-break" />roommate at <span>NSBM</span></h1>
-              <p className="coast-intro">Find compatible roommates, connect with students and make campus life easier.</p>
+              <h1 id="coast-title">Find your ideal <br className="coast-desktop-break" /><span>university roommate.</span></h1>
+              <p className="coast-intro">Find compatible roommates, connect with university students and make campus life easier.</p>
               <div className="coast-hero-actions">
                 <Action to={accountPath}>{signedIn ? 'Open dashboard' : 'Get started'}</Action>
                 <a className="action action--secondary" href="#how-it-works"><Icon name="play" /> See how it works</a>
@@ -210,11 +227,7 @@ export function LandingPage() {
           </section>
         </div>
       </main>
-      <footer className="coast-footer">
-        <Link to="/" className="coast-brand" aria-label="UniMateLK home"><BrandWordmark /></Link>
-        <span>Sri Lanka</span>
-        <button type="button" onClick={showAbout}>About</button>
-      </footer>
+      <LandingFooter />
       <dialog ref={about} aria-labelledby="about-title" className="coast-about">
         <h2 id="about-title">About UniMateLK</h2>
         <p>UniMateLK helps university students in Sri Lanka find compatible roommates and connect with other students.</p>

@@ -601,12 +601,6 @@
 @media (prefers-reduced-transparency: reduce) {
   .skybridge-diffusion { display: none; }
   .skybridge-identity { background: var(--skybridge-panel-solid); border-radius: 1.2rem; }
-  .flow-shell:has(.skybridge) .flow-header::before,
-  .flow-shell:has(.skybridge) .flow-nav {
-    background: var(--flow-nav-solid);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
   .skybridge-work {
     background: var(--skybridge-panel-solid);
     --skybridge-panel-heading: var(--skybridge-ink);

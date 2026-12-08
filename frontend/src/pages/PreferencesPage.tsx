@@ -15,11 +15,11 @@ import {
 import { useTheme } from '../lib/theme'
 import '../styles/living-preferences.css'
 
-const artworkSizes = '(max-width: 48rem) max(100vw, 105svh), 100vw'
+const artworkSizes = 'max(100vw, 162svh)'
 
-function CelestialArtwork() {
+function GentleRhythmArtwork() {
   const theme = useTheme()
-  const base = `${import.meta.env.BASE_URL}celestial-rhythm/celestial-${theme}`
+  const base = `${import.meta.env.BASE_URL}gentle-rhythm/gentle-rhythm-${theme}`
   return (
     <picture className="living-artwork" aria-hidden="true">
       <source type="image/avif" sizes={artworkSizes}
@@ -146,7 +146,7 @@ export function PreferencesPage() {
   return (
     <AppShell title="Living preferences" hidePageHeading>
       <div className="living-preferences">
-        <CelestialArtwork />
+        <GentleRhythmArtwork />
         <section className="living-editorial" aria-labelledby="living-title">
           <p className="living-eyebrow">Your living rhythm</p>
           <h1 id="living-title">Living <br className="living-title-break" />preferences<span>.</span></h1>

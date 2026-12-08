@@ -84,10 +84,10 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
   }
 
   return (
-    <div className={`app-shell flow-shell${dashboard ? ' flow-shell--home' : ''}${mobileThreadMode ? ' flow-shell--thread' : ''}`}>
+    <div className={`app-shell flow-shell${dashboard ? ' flow-shell--home' : ''}`}>
       <a className="app-skip" href="#main-content">Skip to main content</a>
       <header className="flow-header">
-        <Link to="/dashboard" className="app-brand flow-brand"><BrandWordmark /></Link>
+        <Link to="/" className="app-brand flow-brand" aria-label="UniMateLK home"><BrandWordmark /></Link>
         <nav className="flow-nav" aria-label="Application navigation" data-account-current={index === 4}
           style={{ '--nav-index': index, '--nav-from': fromIndex } as CSSProperties}>
           {index >= 0 && <span className="flow-nav-indicator" aria-hidden="true" />}

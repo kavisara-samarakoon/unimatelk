@@ -579,17 +579,82 @@ test('F11 safety block/unblock/report workflows and admin moderation vs student 
   await page.goto('/welcome/admin')
   await expect(page.getByText('Spam Account')).toBeVisible()
 
-  await page.getByRole('tab', { name: /Reports/ }).click()
+  await page.getByRole('navigation', { name: 'Workspace sections' }).getByRole('button', { name: /Reports/ }).click()
   await page.getByRole('button', { name: 'Resolve', exact: true }).click()
   await page.getByLabel('Moderation action').selectOption('TEMP_BLOCK')
   await page.getByLabel('Resolution note (optional)').fill('Verified repeated unsolicited links')
   await page.getByRole('button', { name: 'Confirm resolution' }).click()
   await expect(page.getByText(/Report #701 resolved \(TEMP_BLOCK\)/)).toBeVisible()
 
-  await page.getByRole('tab', { name: 'Users' }).click()
+  await page.getByRole('navigation', { name: 'Workspace sections' }).getByRole('button', { name: 'Users', exact: true }).click()
   await expect(page.getByLabel('Status for admin@campus.invalid')).toBeDisabled()
   await page.getByLabel('Status for spammer@campus.invalid').selectOption('ACTIVE')
   await expect(page.getByText('Updated spammer@campus.invalid status to ACTIVE.')).toBeVisible()
+})
+
+test('Command Nexus uses one route-backed section navigation on desktop and mobile', async ({ page }) => {
+  await setupFullMockStack(page, { approvedAdmin: true })
+  await page.goto('/welcome/admin?tab=reports')
+  const rail = page.getByRole('navigation', { name: 'Workspace sections' })
+  const reports = rail.getByRole('button', { name: /Reports/ })
+  await expect(reports).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('tablist')).toHaveCount(0)
+  const users = rail.getByRole('button', { name: 'Users', exact: true })
+  await users.focus()
+  await users.press('Enter')
+  await expect(page).toHaveURL(/tab=users/)
+  await page.goBack()
+  await expect(reports).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('table')).toHaveCount(1)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(rail).toBeVisible()
+  const region = page.getByRole('region', { name: 'Reports table' })
+  await region.focus()
+  await expect(region).toBeFocused()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+})
+
+test('Command Nexus desktop scroll keeps headings, filters and pagination visible', async ({ page }) => {
+  await setupFullMockStack(page, { approvedAdmin: true })
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await page.route('**/api/admin/reports?*', route => route.fulfill({
+    json: { page: 0, size: 15, totalItems: 27, totalPages: 2,
+      items: Array.from({ length: 15 }, (_, index) => ({
+        id: index + 1, status: 'OPEN', reportedUserId: 15, reporterUserId: 14,
+        reportedEmail: 'long-administration-test-account@example.invalid',
+        reporterEmail: 'reporter@example.invalid', reason: 'Synthetic evidence',
+        details: 'Long reported details remain visible in the independently scrollable table.',
+        createdAt: '2026-12-07T00:00:00Z',
+      })) },
+  }))
+  await page.goto('/welcome/admin?tab=reports')
+  const region = page.getByRole('region', { name: 'Reports table' })
+  const before = await page.getByRole('columnheader', { name: 'ID', exact: true }).boundingBox()
+  await region.focus()
+  await region.press('PageDown')
+  await expect.poll(() => region.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+  const after = await page.getByRole('columnheader', { name: 'ID', exact: true }).boundingBox()
+  expect(after?.y).toBeCloseTo(before?.y ?? -1, 0)
+  await expect(page.getByRole('button', { name: 'Filter', exact: true })).toBeInViewport()
+  await expect(page.getByRole('button', { name: 'Next', exact: true })).toBeInViewport()
+  expect(await page.evaluate(() => window.scrollY)).toBe(0)
+})
+
+test('Command Nexus retries failed reads and removes records when server access is denied', async ({ page }) => {
+  await setupFullMockStack(page, { approvedAdmin: true })
+  await page.route('**/api/admin/reports?*', route => route.fulfill({
+    status: 503, json: { message: 'Reports are temporarily unavailable.' },
+  }), { times: 1 })
+  await page.goto('/welcome/admin?tab=reports')
+  await expect(page.getByRole('alert')).toContainText('Reports are temporarily unavailable.')
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(page.getByRole('table')).toBeVisible()
+  await page.route('**/api/admin/users', route => route.fulfill({
+    status: 403, json: { message: 'Forbidden' },
+  }), { times: 1 })
+  await page.getByRole('navigation', { name: 'Workspace sections' }).getByRole('button', { name: 'Users', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Administrator access required' })).toBeVisible()
+  await expect(page.getByRole('table')).toHaveCount(0)
 })
 
 test('Guardian Deck distinguishes loading, failed fetch and a confirmed empty list', async ({ page }) => {
@@ -750,9 +815,13 @@ for (const [width, height] of MOBILE_THREAD_VIEWPORTS) {
     await expect(page.getByLabel('Message text')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
 
+    const dock = page.getByRole('navigation', { name: 'Application navigation' })
+    await expect(dock.getByRole('link', { name: 'Messages' })).toHaveAttribute('aria-current', 'page')
     const box = await composer.boundingBox()
+    const dockBox = await dock.boundingBox()
     expect(box).not.toBeNull()
-    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(height)
+    expect(dockBox).not.toBeNull()
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(dockBox?.y ?? 0)
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     expect(overflow).toBe(0)

@@ -1,4 +1,4 @@
-.flow-shell {
+.flow-shell, .coast {
   --motion-fast: 150ms;
   --motion-standard: 220ms;
   --motion-nav: 300ms;
@@ -17,7 +17,7 @@
   position: relative;
   isolation: isolate;
 }
-:root[data-theme="dark"] .flow-shell {
+:root[data-theme="dark"] :is(.flow-shell, .coast) {
   --flow-ink: #f7f4ec;
   --flow-copy: #d3dce7;
   --flow-nav-fill: rgb(13 26 44 / 86%);
@@ -78,7 +78,7 @@
   touch-action: manipulation;
   transition: color var(--motion-standard) var(--ease-out), transform var(--motion-fast) var(--ease-out);
 }
-.flow-shell .flow-nav a[aria-current], .flow-nav .flow-you:is([aria-current], [aria-expanded="true"]) { color: var(--flow-active-ink); }
+:is(.flow-shell, .coast) .flow-nav a[aria-current], .flow-nav .flow-you:is([aria-current], [aria-expanded="true"]) { color: var(--flow-active-ink); }
 .flow-nav svg { width: 1.3rem; height: 1.3rem; flex: none; }
 .flow-nav-indicator {
   position: absolute;
@@ -96,6 +96,7 @@
 }
 .flow-nav .flow-you { display: none; }
 @media (min-width: 60.01rem) {
+  .flow-header { width: min(83%, 86rem); }
   .flow-nav[data-account-current="true"] .flow-nav-indicator { display: none; }
 }
 .flow-tools {
@@ -178,8 +179,11 @@
   .flow-tools button:hover, .flow-nav :is(a,button):hover, .flow-menu :is(a,button):hover { background: var(--flow-active); }
 }
 @media (max-width: 60rem) {
-  .flow-shell { --flow-gutter: max(clamp(.85rem, 5vw, 2rem), env(safe-area-inset-left), env(safe-area-inset-right)); }
-  .flow-shell:not(.flow-shell--thread) { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  :is(.flow-shell, .coast) { --flow-gutter: max(clamp(.85rem, 5vw, 2rem), env(safe-area-inset-left), env(safe-area-inset-right)); }
+  .flow-shell {
+    --flow-dock-reserve: calc(5rem + env(safe-area-inset-bottom));
+    padding-bottom: var(--flow-dock-reserve);
+  }
   .flow-header {
     top: 0;
     margin: 0;
@@ -206,7 +210,6 @@
   .flow-nav-indicator { width: calc((100% - .4rem) / 5); inset: .2rem auto .2rem .2rem; }
   .flow-nav .flow-you { display: flex; }
   .flow-menu { inset-inline-end: var(--flow-gutter); }
-  .flow-shell--thread .flow-nav { display: none; }
   @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
     .flow-nav { background: var(--flow-nav-fill); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
   }
@@ -214,4 +217,13 @@
 @media (prefers-reduced-motion: reduce) {
   .flow-shell :is(.flow-nav-indicator, .flow-nav a, .flow-nav button, .flow-menu, .flow-theme, .flow-account),
   .flow-header::before { animation: none; transition: none; }
+}
+
+/* Keep document-level focus scrolling clear of the shared fixed and sticky navigation. */
+:root:has(.flow-shell) { scroll-padding-block-start: 5.25rem; }
+@media (max-width: 60rem) {
+  :root:has(.flow-shell) {
+    scroll-padding-block-start: calc(4rem + env(safe-area-inset-top));
+    scroll-padding-block-end: calc(5rem + env(safe-area-inset-bottom));
+  }
 }

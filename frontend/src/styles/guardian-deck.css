@@ -6,27 +6,28 @@
 
 .guardian {
   --guardian-paper: #f7eee9;
-  --guardian-tint: rgb(255 247 241 / 15%);
-  --guardian-contrast: linear-gradient(115deg, rgb(246 244 249 / 47%), rgb(255 243 236 / 49%));
+  --guardian-contrast: linear-gradient(115deg, rgb(247 244 236 / 72%), rgb(246 243 237 / 67%));
   --guardian-edge: rgb(255 250 246 / 82%);
   --guardian-line: rgb(20 45 73 / 26%);
-  --guardian-accent: #873a21;
+  --guardian-accent: #662910;
   --guardian-action: rgb(255 249 244 / 88%);
   --guardian-action-hover: #fff9f4;
-  --guardian-hero-fill: rgb(245 245 253 / 98%);
+  --guardian-action-edge: #38526d;
+  --guardian-hero-fill: rgb(247 244 236 / 48%);
   color: var(--flow-ink);
 }
 
 :root[data-theme="dark"] .guardian {
   --guardian-paper: #142338;
-  --guardian-tint: rgb(14 33 53 / 15%);
-  --guardian-contrast: linear-gradient(115deg, rgb(18 38 62 / 58%), rgb(22 39 62 / 46%));
+  --guardian-contrast: linear-gradient(115deg, rgb(13 29 49 / 76%), rgb(18 34 54 / 69%));
   --guardian-edge: rgb(211 227 251 / 45%);
   --guardian-line: rgb(232 240 255 / 32%);
   --guardian-accent: var(--app-accent);
   --guardian-action: rgb(13 29 48 / 88%);
   --guardian-action-hover: #1c3651;
-  --guardian-hero-fill: rgb(4 18 37 / 98%);
+  --guardian-action-edge: #a4b9ce;
+  --guardian-hero-fill: rgb(8 17 30 / 49%);
+  --guardian-mobile-copy-fill: rgb(8 17 30 / 74%);
 }
 
 .guardian-artwork {
@@ -41,7 +42,7 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: center;
+  object-position: right center;
 }
 
 .guardian-hero {
@@ -65,7 +66,7 @@
   inset: -4rem -5rem;
   z-index: -1;
   pointer-events: none;
-  background: radial-gradient(ellipse 50% 50% at center, var(--guardian-hero-fill) 63%, transparent);
+  background: radial-gradient(ellipse closest-side, var(--guardian-hero-fill) 52%, transparent);
 }
 
 .guardian-eyebrow {
@@ -91,7 +92,7 @@
 .guardian .btn {
   min-height: 44px;
   border-radius: 999px;
-  border-color: var(--guardian-line);
+  border-color: var(--guardian-action-edge);
   background: var(--guardian-action);
   color: var(--flow-ink);
   touch-action: manipulation;
@@ -111,21 +112,11 @@
 
 @supports (backdrop-filter: blur(1px)) {
   .guardian-deck {
-    background: var(--guardian-contrast), var(--guardian-tint);
-    backdrop-filter: blur(7px);
+    background: var(--guardian-contrast);
+    backdrop-filter: blur(13px);
   }
 }
 
-.guardian :is(.guardian-intro h1, .guardian-intro p, .guardian-deck h2, .guardian-deck h3, .guardian-deck p, summary) {
-  text-shadow: 0 0 2px var(--guardian-paper), 0 0 3px var(--guardian-paper), 0 0 6px var(--guardian-paper);
-}
-
-.guardian .guardian-intro .guardian-eyebrow {
-  text-shadow: 0 0 1px var(--guardian-paper), 0 0 1px var(--guardian-paper),
-    0 0 3px var(--guardian-paper), 0 0 6px var(--guardian-paper);
-}
-
-.guardian-deck .banner p { text-shadow: none; }
 .guardian-blocked { min-width: 0; padding-inline-end: clamp(.9rem, 2vw, 2rem); }
 .guardian-guidance {
   min-width: 0;
@@ -241,6 +232,7 @@
 
 @media (max-width: 60rem) {
   .flow-shell:has(.guardian) > .app-main { padding-bottom: 1.5rem; }
+  .guardian-artwork img { object-position: 86% center; }
   .guardian-hero { min-height: clamp(18rem, 48svh, 28rem); }
   .guardian-intro::before { inset: -2rem -1rem; }
   .guardian-deck { grid-template-columns: minmax(0, 1fr); }
@@ -254,6 +246,13 @@
 }
 
 @media (max-width: 34rem) {
+  .guardian-artwork img { object-position: 82.5% center; }
+  .guardian-intro::before {
+    inset: -2.5rem -2rem -2.5rem -2rem;
+    background:
+      radial-gradient(ellipse 49% 30% at 53% 57%, var(--guardian-mobile-copy-fill, transparent) 55%, transparent),
+      radial-gradient(ellipse closest-side, var(--guardian-hero-fill) 62%, transparent);
+  }
   .guardian-hero {
     align-items: start;
     min-height: max(25rem, 54svh);

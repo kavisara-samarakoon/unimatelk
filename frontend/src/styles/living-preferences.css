@@ -8,16 +8,26 @@
 .living-preferences {
   --living-paper: #f7eee9;
   --living-tint: rgb(255 247 241 / 15%);
-  --living-contrast: linear-gradient(155deg, rgb(240 248 255 / 51%), rgb(255 242 233 / 46%) 72%, rgb(255 249 240 / 48%));
+  --living-contrast: linear-gradient(155deg, rgb(245 246 238 / 56%), rgb(255 246 234 / 54%) 72%, rgb(255 249 240 / 53%));
+  --living-glass-blur: 5px;
   --living-glass-brightness: 1.10;
   --living-edge: rgb(255 250 246 / 76%);
   --living-line: rgb(20 45 73 / 17%);
   --living-control: rgb(255 252 249 / 73%);
-  --living-selected: var(--flow-active);
+  --living-selected: var(--flow-peach);
+  --living-save: #f2ac90;
   --living-selected-ink: var(--flow-ink);
-  --living-accent: #823819;
-  --living-ring: #c5572d;
-  --living-local: rgb(243 248 255 / 90%);
+  --living-accent: #702e17;
+  --living-control-edge: #536b82;
+  --living-selected-edge: #784c39;
+  --living-ring: #b64a27;
+  --living-workspace-copy: var(--flow-ink);
+  --living-local: rgb(247 244 236 / 39%);
+  --living-intro-veil: rgb(247 244 236 / 62%);
+  --living-progress-veil: rgb(247 244 236 / 49%);
+  --living-progress-rim: rgb(255 250 242 / 77%);
+  --living-matches-fill: var(--flow-peach);
+  --living-matches-edge: #85543e;
   display: grid;
   grid-template-columns: minmax(15.75rem, 1fr) minmax(0, 2.8fr);
   align-items: start;
@@ -29,15 +39,28 @@
   --living-paper: #15293e;
   --living-tint: rgb(14 33 53 / 15%);
   --living-contrast: linear-gradient(155deg, rgb(26 52 85 / 48%), rgb(14 34 60 / 42%) 70%, rgb(26 42 67 / 35%));
+  --living-glass-blur: 7px;
+  --living-workspace-shadow: 0 0 2px var(--living-paper), 0 0 3px var(--living-paper), 0 0 6px var(--living-paper);
   --living-glass-brightness: .9;
   --living-edge: rgb(200 222 255 / 36%);
   --living-line: rgb(224 236 255 / 20%);
   --living-control: rgb(5 21 40 / 47%);
   --living-selected: var(--app-accent);
+  --living-save: var(--living-selected);
   --living-selected-ink: var(--app-accent-ink);
   --living-accent: var(--app-accent);
+  --living-control-edge: #8ca2b8;
+  --living-selected-edge: #402b2c;
   --living-ring: var(--app-accent);
-  --living-local: rgb(5 20 41 / 91%);
+  --living-workspace-copy: var(--flow-copy);
+  --living-local: rgb(8 17 30 / 26%);
+  --living-intro-veil: rgb(8 17 30 / 37%);
+  --living-narrow-eyebrow-veil: rgb(8 17 30 / 55%);
+  --living-track-opacity: .54;
+  --living-progress-veil: rgb(8 17 30 / 34%);
+  --living-progress-rim: rgb(8 17 30 / 47%);
+  --living-matches-fill: #eba98f;
+  --living-matches-edge: #744735;
 }
 
 .living-artwork {
@@ -52,12 +75,7 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: 58% center;
-}
-
-@media (min-width: 62.01rem) {
-  .living-artwork img { transform: scale(1.19); transform-origin: 35% 83%; }
-  :root[data-theme="dark"] .living-artwork img { transform-origin: 35% 55%; }
+  object-position: center 42%;
 }
 
 .living-editorial {
@@ -70,8 +88,13 @@
   content: "";
   position: absolute;
   z-index: -1;
-  inset: -3rem -2rem;
-  background: radial-gradient(ellipse at 46% 45%, var(--living-local) 22%, transparent 73%);
+  inset: -3rem -1.4rem auto -3.25rem;
+  height: clamp(19.5rem, 24vw, 24rem);
+  background:
+    radial-gradient(ellipse 47% 18% at 39% 23%, var(--living-local) 52%, transparent),
+    radial-gradient(ellipse 55% 28% at 54% 46%, var(--living-local) 63%, transparent),
+    radial-gradient(ellipse 51% 23% at 46% 73%, var(--living-intro-veil) 68%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 7% 96%, transparent);
   pointer-events: none;
 }
 
@@ -109,6 +132,7 @@
 
 .living-progress {
   position: relative;
+  isolation: isolate;
   width: clamp(8.8rem, 20svh, 12rem);
   aspect-ratio: 1;
   display: grid;
@@ -116,9 +140,19 @@
   text-align: center;
 }
 
+.living-progress::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(circle closest-side,
+    var(--living-progress-veil) 49%, var(--living-progress-rim) 88% 92%, transparent 100%);
+}
+
 .living-progress svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .living-progress circle { fill: none; stroke-width: 8; }
-.living-progress-track { stroke: currentColor; opacity: .22; }
+.living-progress-track { stroke: currentColor; opacity: var(--living-track-opacity, .7); }
 .living-progress-value { stroke: var(--living-ring); stroke-linecap: round; }
 .living-progress strong { display: block; font-size: clamp(1.95rem, 4.7svh, 2.8rem); line-height: 1; }
 .living-progress span { display: block; max-width: 11ch; margin: .42rem auto 0; font-size: .87rem; line-height: 1.22; }
@@ -135,12 +169,12 @@
 @supports (backdrop-filter: blur(1px)) {
   .living-workspace {
     background: var(--living-contrast), var(--living-tint);
-    backdrop-filter: blur(7px) brightness(var(--living-glass-brightness));
+    backdrop-filter: blur(var(--living-glass-blur)) brightness(var(--living-glass-brightness));
   }
 
   /* Support text over bright reflections and deep shadows in the artwork. */
   .living-workspace :is(.living-workspace-head, .living-label, .living-hint) {
-    text-shadow: 0 0 2px var(--living-paper), 0 0 3px var(--living-paper), 0 0 6px var(--living-paper);
+    text-shadow: var(--living-workspace-shadow, none);
   }
 }
 
@@ -151,7 +185,7 @@
   line-height: 1.12;
   letter-spacing: -.035em;
 }
-.living-workspace-head p { margin-top: .36rem; color: var(--flow-copy); line-height: 1.4; }
+.living-workspace-head p { margin-top: .36rem; color: var(--living-workspace-copy); line-height: 1.4; }
 .living-workspace .banner { margin-block: .55rem; }
 
 .living-row {
@@ -169,7 +203,7 @@
   align-items: stretch;
   gap: .1rem;
   padding: .12rem;
-  border: 1px solid var(--living-line);
+  border: 1px solid var(--living-control-edge);
   border-radius: 2rem;
   background: var(--living-control);
 }
@@ -206,7 +240,7 @@
 .living-choice input:checked + span {
   color: var(--living-selected-ink);
   background: var(--living-selected);
-  border-color: var(--living-line);
+  border-color: var(--living-selected-edge);
   font-weight: 750;
 }
 
@@ -233,7 +267,7 @@
   padding-inline-start: clamp(.75rem, 2.4vw, 2.7rem);
   border-inline-start: 1px solid var(--living-line);
 }
-.living-hint { font-size: .78rem; color: var(--flow-copy); line-height: 1.32; }
+.living-hint { font-size: .78rem; color: var(--living-workspace-copy); line-height: 1.32; }
 
 .living-actions {
   display: flex;
@@ -253,18 +287,33 @@
 }
 
 .living-preferences .btn svg { width: 1.18rem; height: 1.18rem; }
-.living-preferences .living-matches { padding-inline: 1.15rem; background: var(--living-control); color: var(--flow-ink); }
+.living-preferences .living-matches {
+  padding-inline: 1.15rem;
+  background: var(--living-matches-fill);
+  border-color: var(--living-matches-edge);
+  box-shadow: inset 0 1px 0 rgb(255 248 240 / 30%), 0 2px 6px rgb(17 39 61 / 18%);
+  color: #142d49;
+}
 .living-actions .btn--ghost { color: var(--flow-ink); }
+:root[data-theme="dark"] .living-actions .btn--ghost:not(:disabled, :hover) {
+  background: rgb(8 17 30 / 52%);
+}
+
 .living-workspace .living-actions .btn--primary {
   padding-inline: 1.4rem;
-  background: var(--living-selected);
+  border-color: var(--living-selected-edge);
+  background: var(--living-save);
   color: var(--living-selected-ink);
   transition: transform var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out);
 }
 
 @media (hover: hover) {
+  .living-preferences .living-matches:hover {
+    background: color-mix(in srgb, var(--living-matches-fill) 86%, #fff7ed);
+  }
+
   .living-workspace .living-actions .btn--primary:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--living-selected) 88%, var(--living-selected-ink));
+    background: color-mix(in srgb, var(--living-save) 88%, var(--living-selected-ink));
   }
 }
 .living-preferences :is(input, label, button, a) { scroll-margin-block: 5.5rem; }
@@ -277,7 +326,15 @@
   .living-preferences { grid-template-columns: minmax(0, 1fr); }
   .flow-shell:has(.living-preferences) > .app-main { width: min(92%, 48rem); }
   .living-editorial { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 1rem; }
-  .living-editorial::before { inset-inline: 0; }
+  .living-editorial::before {
+    inset-inline: -.9rem;
+    height: 16rem;
+    background:
+      radial-gradient(ellipse 56% 17% at 23% 30%, var(--living-narrow-eyebrow-veil, var(--living-local)) 49%, transparent),
+      radial-gradient(ellipse 62% 31% at 39% 53%, var(--living-local) 48%, transparent),
+      radial-gradient(ellipse 51% 18% at 33% 68%, var(--living-intro-veil) 53%, transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 3.5% 96%, transparent);
+  }
   .living-editorial :is(.living-eyebrow, h1, .living-intro) { grid-column: 1; }
   .living-title-break { display: none; }
   .living-summary { grid-column: 2; grid-row: 1 / span 3; margin-top: 0; }
@@ -287,7 +344,8 @@
 }
 
 @media (max-width: 45rem) {
-  .living-artwork img { object-position: 85% center; }
+  .living-artwork img { object-position: 96.5% center; }
+  :root[data-theme="dark"] .living-artwork img { object-position: 93% center; }
   .living-row { grid-template-columns: minmax(0, 1fr); gap: .5rem; padding-block: .68rem; }
   .living-choice span { min-height: 44px; }
 }

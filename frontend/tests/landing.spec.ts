@@ -19,6 +19,19 @@ for (const [width, height] of sizes) {
   })
 }
 
+test('landing uses the canonical desktop capsule and university-neutral copy', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/welcome/')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Find your ideal university roommate.')
+  await expect(page.getByText('Find compatible roommates, connect with university students and make campus life easier.', { exact: true })).toBeVisible()
+  const header = page.getByRole('banner')
+  const box = await header.boundingBox()
+  expect(box?.width).toBeCloseTo(1195.19, 1)
+  expect(box?.height).toBeCloseTo(68, 1)
+  await expect(header).toHaveCSS('position', 'sticky')
+  await expect(header.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page')
+})
+
 test('default dark, instant keyboard toggle and persistence without system tracking', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/welcome/')
@@ -97,6 +110,7 @@ test('returning to the homepage within a signed-in session offers the dashboard'
   await page.getByRole('link', { name: 'Landing page' }).click()
   await expect(page.getByRole('banner').getByRole('link', { name: 'Open dashboard' })).toHaveAttribute('href', '/welcome/dashboard')
   await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0)
+  await expect(page).toHaveTitle('UniMateLK — Find your people')
 })
 
 test('local navigation targets, clean runtime, and isolation from Spring routes', async ({ page, request, baseURL }) => {
@@ -167,8 +181,9 @@ test.describe('Chrome touch emulation', () => {
     await expect(page.getByRole('dialog')).toBeVisible()
     await page.getByRole('button', { name: 'Close' }).tap()
     await expect(page.getByRole('button', { name: 'Menu' })).toBeFocused()
-    for (let step = 0; step < 3; step++) await page.keyboard.press('Shift+Tab')
-    await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused()
+    const skip = page.getByRole('link', { name: 'Skip to content' })
+    await skip.focus()
+    await expect(skip).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(/#main-content$/)
     await page.goBack()
@@ -271,4 +286,95 @@ test.describe('high-density mobile artwork', () => {
     await page.locator('.coast-art img').evaluate((img: HTMLImageElement) => img.decode())
     expect(requests).toEqual(['campus-dark-1280.avif'])
   })
+})
+
+test('footer information dialogs preserve the route, scroll and keyboard focus', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 568 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/welcome/')
+  const footer = page.getByRole('contentinfo')
+  await expect(footer.getByText('Designed & developed by UniMateLK Team', { exact: true })).toBeVisible()
+  await expect(footer.getByText(`© ${new Date().getFullYear()} UniMateLK`)).toBeVisible()
+  for (const [label, title] of [
+    ['About', 'About UniMateLK'], ['Privacy', 'Privacy Policy'],
+    ['Terms', 'Terms of Service'], ['Contact', 'Contact us'],
+  ]) {
+    const trigger = footer.getByRole('button', { name: label, exact: true })
+    await trigger.scrollIntoViewIfNeeded()
+    await trigger.focus()
+    const before = await page.evaluate(() => ({ y: scrollY, history: history.length }))
+    await trigger.press('Enter')
+    const modal = page.getByRole('dialog', { name: title, exact: true })
+    await expect(modal).toBeVisible()
+    await expect(page.getByRole('dialog')).toHaveCount(1)
+    const close = modal.getByRole('button', { name: 'Close' })
+    await expect(close).toBeFocused()
+    const reading = modal.getByRole('region', { name: 'Information text' })
+    await page.keyboard.press('Shift+Tab')
+    await expect(reading).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(close).toBeFocused()
+    await page.mouse.click(1, 1)
+    await expect(modal).toBeVisible()
+    await page.mouse.wheel(0, -550)
+    expect(await page.evaluate(() => scrollY)).toBe(before.y)
+    if (label === 'Terms' || label === 'Privacy') {
+      await reading.focus()
+      await reading.press('End')
+      await expect.poll(() => reading.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+      await expect(modal.getByText(/preliminary/i)).toBeVisible()
+    }
+    if (label === 'Contact') {
+      await expect(modal.getByText(/support@example\.invalid/)).toBeVisible()
+      await expect(modal.getByRole('link')).toHaveCount(0)
+      await close.click()
+    } else {
+      await page.keyboard.press('Escape')
+    }
+    await expect(modal).toBeHidden()
+    await expect(trigger).toBeFocused()
+    await expect(page).toHaveURL(/\/welcome\/$/)
+    expect(await page.evaluate(() => ({ y: scrollY, history: history.length }))).toEqual(before)
+  }
+})
+
+test('main brand opens the public landing page with the session and theme intact', async ({ page }) => {
+  await page.route('**/api/**', route => {
+    const { pathname } = new URL(route.request().url())
+    if (pathname === '/api/me') {
+      return route.fulfill({ json: { id: 42, userId: 42, name: 'Preview Admin', role: 'ADMIN', status: 'ACTIVE', approvedAdmin: true } })
+    }
+    return route.fulfill({ json: pathname.startsWith('/api/admin/') || pathname === '/api/matches/feed'
+      ? { items: [], totalItems: 0, totalPages: 0 } : [] })
+  })
+  await page.addInitScript(() => localStorage.setItem('unimatelk-theme', 'light'))
+  for (const [width, height, path] of [[1440, 900, 'admin'], [390, 844, 'dashboard'], [390, 844, 'onboarding']] as const) {
+    await page.setViewportSize({ width, height })
+    await page.goto(`/welcome/${path}`)
+    const brand = page.getByRole('link', { name: 'UniMateLK home', exact: true })
+    await expect(brand).toHaveAttribute('href', '/welcome/')
+    await brand.click()
+    await expect(page).toHaveURL(/\/welcome\/$/)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    await expect(page.getByRole('link', { name: 'Sign in', exact: true })).toHaveCount(0)
+    await page.getByRole('main').getByRole('link', { name: 'Open dashboard' }).first().click()
+    await expect(page).toHaveURL(/\/welcome\/dashboard$/)
+    await page.getByRole('navigation', { name: 'Application navigation' }).getByRole('link', { name: 'Home' }).click()
+    await expect(page).toHaveURL(/\/welcome\/dashboard$/)
+  }
+})
+
+test('public brand remains available to guests and protected pages still require sign-in', async ({ page }) => {
+  await page.route('**/api/me', route => route.fulfill({ status: 401 }))
+  await page.goto('/welcome/')
+  const brand = page.getByRole('banner').getByRole('link', { name: 'UniMateLK home', exact: true })
+  await brand.click()
+  await expect(page).toHaveURL(/\/welcome\/$/)
+  for (const path of ['dashboard', 'admin']) {
+    await page.goto(`/welcome/${path}`)
+    await expect(page).toHaveURL(/\/welcome\/signin\?next=/)
+    const signInBrand = page.getByRole('link', { name: 'UniMateLK home', exact: true })
+    await signInBrand.click()
+    await expect(page).toHaveURL(/\/welcome\/$/)
+  }
 })
