@@ -58,6 +58,51 @@ class ChatUnreadMySqlIntegrationTest {
     }
 
     @Test
+    void textResponseIdentifiesCommittedMessagesAndPreservesAuthorizationAndUnread() throws Exception {
+        Participant sender = signup(), peer = signup(), outsider = signup();
+        long room = connect(sender, peer);
+        String endpoint = "/api/chat/rooms/{room}/messages";
+        String text = "{\"content\":\"Same deliberate text\"}";
+        mvc.perform(post(endpoint, room).session(sender.session()).contentType(APPLICATION_JSON).content(text))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(endpoint, room).with(csrf()).contentType(APPLICATION_JSON).content(text))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post(endpoint, room).with(csrf()).session(outsider.session()).contentType(APPLICATION_JSON).content(text))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(endpoint, room).with(csrf()).session(sender.session()).contentType(APPLICATION_JSON)
+                        .content("{\"content\":\"   \"}"))
+                .andExpect(status().isBadRequest());
+        assertEquals(List.of(), jdbc.queryForList("SELECT id FROM messages WHERE room_id=?", Long.class, room));
+
+        List<Long> ids = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            MvcResult response = mvc.perform(post(endpoint, room).with(csrf()).session(sender.session())
+                            .contentType(APPLICATION_JSON).content(text))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.roomId").value(room))
+                    .andExpect(jsonPath("$.senderUserId").value(sender.id()))
+                    .andExpect(jsonPath("$.type").value("TEXT"))
+                    .andExpect(jsonPath("$.content").value("Same deliberate text"))
+                    .andReturn();
+            ids.add(((Number) JsonPath.read(response.getResponse().getContentAsString(), "$.id")).longValue());
+        }
+        assertNotEquals(ids.getFirst(), ids.getLast());
+        assertEquals(ids, jdbc.queryForList("SELECT id FROM messages WHERE room_id=? ORDER BY id", Long.class, room));
+        mvc.perform(get(endpoint, room).session(peer.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(ids.getLast()))
+                .andExpect(jsonPath("$.items[1].id").value(ids.getFirst()));
+        assertEquals(0, unread(sender.session(), room));
+        assertEquals(2, unread(peer.session(), room));
+
+        mvc.perform(post("/api/safety/block/{id}", peer.id()).with(csrf()).session(sender.session()))
+                .andExpect(status().isOk());
+        mvc.perform(post(endpoint, room).with(csrf()).session(sender.session()).contentType(APPLICATION_JSON).content(text))
+                .andExpect(status().isForbidden());
+        assertEquals(ids, jdbc.queryForList("SELECT id FROM messages WHERE room_id=? ORDER BY id", Long.class, room));
+    }
+
+    @Test
     void exactReadsPersistIndependentlyAndRejectUnauthorizedBatchesAtomically() throws Exception {
         Participant alice = signup(), bob = signup(), carol = signup();
         MockHttpSession secondAliceSession = signIn(alice.email());

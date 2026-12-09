@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { AppShell } from '../components/AppShell'
 import { FlowIcon } from '../components/FlowIcon'
@@ -46,32 +46,35 @@ function Terrace() {
   </div>
 }
 
-function CirclePortrait({ name, picture }: { name: string; picture?: string | null }) {
-  const src = safeAvatarUrl(picture)
-  const [failed, setFailed] = useState<string | null>(null)
+function CirclePortrait({ name, src }: { name: string; src?: string | null }) {
+  const [failed, setFailed] = useState(false)
   const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part.charAt(0).toUpperCase()).join('') || '?'
-  return <span className="circle-portrait" aria-hidden="true">
-    {src && src !== failed
-      ? <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(src)} />
-      : <span>{initials}</span>}
-  </span>
+  return <>
+    <span className="circle-portrait" aria-hidden="true">
+      {src && !failed && <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />}
+    </span>
+    {(!src || failed) && <span className="circle-initials" aria-hidden="true">{initials}</span>}
+  </>
 }
 
 function requestLabel(purpose: ConnectionPurpose | null) {
   return purpose === 'ROOMMATE' ? 'Roommate request' : purpose === 'SOCIAL' ? 'Friend request' : 'Older request'
 }
 
-function Purpose({ purpose, request = false }: { purpose?: ConnectionPurpose | null; request?: boolean }) {
+function Purpose({ purpose }: { purpose: ConnectionPurpose | null }) {
   return <span className="circle-purpose" data-purpose={purpose ?? 'neutral'}>
     <FlowIcon name={purpose === 'ROOMMATE' ? 'home' : purpose === 'SOCIAL' ? 'people' : 'person'} />
-    {request ? requestLabel(purpose ?? null) : 'Connection'}
+    {requestLabel(purpose)}
   </span>
 }
 
-function Person({ id, name, picture, children }: {
-  id: number; name: string; picture?: string | null; children: ReactNode
+function CircleCard({ id, name, picture, context, details, busy, children }: {
+  id: number; name: string; picture?: string | null; context: string; details?: ReactNode
+  busy?: boolean; children: ReactNode
 }) {
-  const element = useRef<HTMLDivElement>(null)
+  const element = useRef<HTMLElement>(null)
+  const nameId = useId()
+  const descriptionId = useId()
   const [profile, setProfile] = useState<PublicProfile | null>()
   useEffect(() => {
     const node = element.current
@@ -87,15 +90,27 @@ function Person({ id, name, picture, children }: {
     observer.observe(node)
     return () => { observer.disconnect(); controller.abort() }
   }, [id])
-  const details = [profile?.campus, profile?.degree, profile?.yearOfStudy ? `Year ${profile.yearOfStudy}` : null].filter(Boolean)
-  return <div className="circle-person" ref={element}>
-    <CirclePortrait name={name} picture={profile === undefined ? null : safeAvatarUrl(profile?.profilePhotoPath) ?? picture} />
-    <div className="circle-identity">
-      <h3><Link to={`/people/${id}`}>{name}</Link></h3>
-      <p className="circle-academic">{details.join(' · ')}</p>
-      {children}
+  const src = profile === undefined ? null : safeAvatarUrl(profile?.profilePhotoPath) ?? safeAvatarUrl(picture)
+  const degree = profile?.degree
+  const year = profile?.yearOfStudy ? `Year ${profile.yearOfStudy}` : null
+  const description = [profile?.campus, context].filter(Boolean).join('. ')
+  return <article className="circle-card" ref={element} aria-labelledby={nameId} aria-describedby={descriptionId} aria-busy={busy}>
+    <CirclePortrait key={src} name={name} src={src} />
+    <Link to={`/people/${id}`} className="circle-profile-link" aria-labelledby={nameId} aria-describedby={descriptionId}>
+      <span aria-hidden="true"><FlowIcon name="arrow" /></span>
+    </Link>
+    <div className="circle-card-copy">
+      <h3 id={nameId} title={name}>{name}</h3>
+      {(degree || year) && <p className="circle-academic">
+        {degree && <span className="circle-degree" title={degree}>{degree}</span>}
+        {degree && year && <span aria-hidden="true">•</span>}
+        {year && <span>{year}</span>}
+      </p>}
+      <span hidden id={descriptionId}>{description}</span>
+      {details}
+      <div className="circle-actions">{children}</div>
     </div>
-  </div>
+  </article>
 }
 
 function RequestCard({ request, view, busy, checking, onAction }: {
@@ -105,32 +120,27 @@ function RequestCard({ request, view, busy, checking, onAction }: {
   const incoming = view === 'incoming'
   const time = Date.parse(request.createdAt)
   const locked = Boolean(busy) || checking
-  return <article className="circle-card" aria-busy={locked}>
-    <Person id={incoming ? request.fromUserId : request.toUserId} name={incoming ? request.fromName : request.toName}
-      picture={incoming ? request.fromPicture : null}>
-      <Purpose purpose={request.purpose} request />
-      {Number.isFinite(time) && <time dateTime={request.createdAt}>Sent {new Date(time).toLocaleDateString(undefined, {
-        month: 'short', day: 'numeric', year: 'numeric',
-      })}</time>}
-    </Person>
-    {!request.purpose && <p className="circle-older">{incoming
-      ? 'Decline this older request and ask the sender to send a new one.'
-      : 'Cancel this older request before sending a new one.'}</p>}
-    <div className="circle-actions">
-      {incoming ? <>
-        {request.purpose && <button type="button" className="circle-button circle-primary" aria-disabled={locked}
-          onClick={event => onAction(event, request, 'accept')}>{busy === 'accept' ? actions.accept.busy : 'Accept'}</button>}
-        <button type="button" className="circle-button" aria-disabled={locked}
-          onClick={event => onAction(event, request, 'decline')}>{busy === 'decline' ? actions.decline.busy : 'Decline'}</button>
-      </> : <>
-        <span className="circle-awaiting"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
-        </svg>Awaiting response</span>
-        <button type="button" className="circle-button" aria-disabled={locked}
-          onClick={event => onAction(event, request, 'cancel')}>{busy === 'cancel' ? actions.cancel.busy : 'Cancel request'}</button>
-      </>}
-    </div>
-  </article>
+  const sentDate = Number.isFinite(time) ? `Sent ${new Date(time).toLocaleDateString(undefined, {
+    month: 'short', day: 'numeric', year: 'numeric',
+  })}` : null
+  return <CircleCard id={incoming ? request.fromUserId : request.toUserId} name={incoming ? request.fromName : request.toName}
+    picture={incoming ? request.fromPicture : null} busy={locked}
+    context={[requestLabel(request.purpose), incoming ? null : 'Awaiting response', sentDate].filter(Boolean).join('. ')}
+    details={<>
+      <Purpose purpose={request.purpose} />
+      {!request.purpose && <p className="circle-older">{incoming
+        ? 'Decline and ask for a new request.'
+        : 'Cancel before sending a new request.'}</p>}
+      {!incoming && <p className="circle-awaiting">Awaiting response</p>}
+    </>}>
+    {incoming ? <>
+      {request.purpose && <button type="button" className="circle-button circle-primary" aria-disabled={locked}
+        onClick={event => onAction(event, request, 'accept')}>{busy === 'accept' ? actions.accept.busy : 'Accept'}</button>}
+      <button type="button" className="circle-button" aria-disabled={locked}
+        onClick={event => onAction(event, request, 'decline')}>{busy === 'decline' ? actions.decline.busy : 'Decline'}</button>
+    </> : <button type="button" className="circle-button" aria-disabled={locked}
+      onClick={event => onAction(event, request, 'cancel')}>{busy === 'cancel' ? actions.cancel.busy : 'Cancel request'}</button>}
+  </CircleCard>
 }
 
 export function ConnectionsPage() {
@@ -297,20 +307,17 @@ export function ConnectionsPage() {
             <div aria-busy={waiting}>
               {waiting && !current && <div key="loading" className="circle-grid" data-view={view} aria-hidden="true">
                 {Array.from({ length: view === 'friends' ? 3 : 2 }, (_, index) => <div key={index} className="circle-card circle-skeleton">
-                  <span className="circle-portrait" /><span className="circle-skeleton-text" />
+                  <span className="circle-portrait" />
                 </div>)}
               </div>}
               {!failed && current && (count ? <div key="results" className="circle-grid" data-view={view}>
                 {current.view === 'friends' ? current.friends.map(friend => {
                   const roomId = current.rooms.find(room => room.otherUserId === friend.id)?.roomId
-                  return <article key={friend.id} className="circle-card">
-                    <Person id={friend.id} name={friend.name} picture={friend.picture}>
-                      <Purpose />
-                    </Person>
+                  return <CircleCard key={friend.id} id={friend.id} name={friend.name} picture={friend.picture} context="Connection">
                     <Link className="circle-chat circle-button" to={roomId ? `/messages/${roomId}` : '/messages'} aria-label={`Open chat with ${friend.name}`}>
-                      <FlowIcon name="chat" />
+                      <FlowIcon name="chat" />Message
                     </Link>
-                  </article>
+                  </CircleCard>
                 }) : current.requests.map(request => <RequestCard key={request.id} request={request} view={current.view}
                   busy={busy[request.id]} checking={Boolean(checking[request.id])} onAction={handleAction} />)}
               </div> : !waiting && <div className="circle-state">

@@ -1,6 +1,7 @@
 import { deferred } from './deferred.ts'
 import { expect, test, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
+import type { ChatMessageDto } from '../src/lib/api'
 
 const ONE_BY_ONE_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
@@ -22,7 +23,8 @@ async function setupFullMockStack(
     rejectNextWs?: boolean
     holdMessagesFetch?: Promise<void>
     holdConnected?: Promise<void>
-    dropTextEcho?: boolean
+    loseTextConfirmation?: boolean
+    holdTextConfirmation?: Promise<void>
   } = {},
 ) {
   let authed = (opts.sessionStatus ?? 200) === 200
@@ -200,6 +202,16 @@ async function setupFullMockStack(
   const subscribedDestinations: string[] = []
   const unsubscribedIds: string[] = []
   const textWrites: number[] = []
+  let nextTextId = 1000
+
+  function broadcast(message: ChatMessageDto) {
+    activeWs?.send(stompFrame('MESSAGE', {
+      subscription: activeSubId,
+      destination: '/topic/rooms/' + message.roomId,
+      'message-id': 'm-' + message.id,
+      'content-type': 'application/json',
+    }, JSON.stringify(message)))
+  }
 
   await page.routeWebSocket(/\/ws\/websocket$/, (ws) => {
     wsConnections += 1
@@ -208,7 +220,6 @@ async function setupFullMockStack(
       ws.close({ code: 1008, reason: 'Policy Violation' })
       return
     }
-    let subId = 'sub-0'
     ws.onMessage((raw) => {
       const text = typeof raw === 'string' ? raw : raw.toString('utf8')
       if (text.startsWith('CONNECT') || text.startsWith('STOMP')) {
@@ -219,44 +230,12 @@ async function setupFullMockStack(
         const destMatch = /destination:([^\n]+)/.exec(text)
         const idMatch = /id:([^\n]+)/.exec(text)
         if (idMatch?.[1]) {
-          subId = idMatch[1]
-          activeSubId = subId
+          activeSubId = idMatch[1]
         }
         if (destMatch?.[1]) subscribedDestinations.push(destMatch[1])
       } else if (text.startsWith('UNSUBSCRIBE')) {
         const id = /id:([^\n]+)/.exec(text)?.[1]
         if (id) unsubscribedIds.push(id)
-      } else if (text.startsWith('SEND')) {
-        const destMatch = /destination:\/app\/chat\.send\/(\d+)/.exec(text)
-        const roomId = Number(destMatch?.[1] ?? '0')
-        textWrites.push(roomId)
-        if (opts.dropTextEcho) return
-        const bodyStart = text.indexOf('\n\n')
-        const rawBody = bodyStart >= 0 ? text.slice(bodyStart + 2).split('\u0000').join('') : '{}'
-        const parsed = JSON.parse(rawBody) as { content: string }
-        const created = {
-          id: Date.now() % 100000 + Math.floor(Math.random() * 100),
-          roomId,
-          senderUserId: me.userId,
-          senderName: me.name,
-          type: 'TEXT',
-          content: parsed.content,
-          attachmentUrl: null,
-          createdAt: new Date().toISOString(),
-        }
-        messagesByRoom[roomId] = [...(messagesByRoom[roomId] ?? []), created]
-        ws.send(
-          stompFrame(
-            'MESSAGE',
-            {
-              subscription: subId,
-              destination: `/topic/rooms/${roomId}`,
-              'message-id': `m-${created.id}`,
-              'content-type': 'application/json',
-            },
-            JSON.stringify(created),
-          ),
-        )
       } else if (text.startsWith('DISCONNECT')) {
         wsClosedCleanly += 1
         ws.close()
@@ -319,6 +298,20 @@ async function setupFullMockStack(
     if (p === '/api/chat/rooms') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rooms) })
 
     if (/^\/api\/chat\/rooms\/\d+\/messages$/.test(p)) {
+      if (req.method() === 'POST') {
+        const roomId = Number(p.split('/')[4])
+        textWrites.push(roomId)
+        if (opts.loseTextConfirmation) return route.abort('failed')
+        const body: { content: string } = req.postDataJSON()
+        const created = {
+          id: nextTextId++, roomId, senderUserId: me.userId, senderName: me.name, type: 'TEXT',
+          content: body.content, attachmentUrl: null, createdAt: new Date().toISOString(),
+        }
+        messagesByRoom[roomId] = [...(messagesByRoom[roomId] ?? []), created]
+        broadcast(created)
+        await opts.holdTextConfirmation
+        return route.fulfill({ status: 201, json: created })
+      }
       if (opts.holdMessagesFetch) {
         await opts.holdMessagesFetch
       }
@@ -454,29 +447,23 @@ async function setupFullMockStack(
   return {
     expireSession: () => { authed = false },
     closeActiveWs: () => { activeWs?.close({ code: 1008, reason: 'Session expired' }) },
-    pushServerMessage: (roomId: number, content: string, id = 8888) => {
+    pushServerMessage: (roomId: number, content: string, id = 8888, senderUserId = 24) => {
       const dto = {
         id,
         roomId,
-        senderUserId: 24,
-        senderName: 'Achini Jayawardena',
+        senderUserId,
+        senderName: senderUserId === me.userId ? me.name : 'Achini Jayawardena',
         type: 'TEXT',
         content,
         attachmentUrl: null,
         createdAt: new Date().toISOString(),
       }
-      activeWs?.send(
-        stompFrame(
-          'MESSAGE',
-          {
-            subscription: activeSubId,
-            destination: `/topic/rooms/${roomId}`,
-            'message-id': `m-${id}`,
-            'content-type': 'application/json',
-          },
-          JSON.stringify(dto),
-        ),
-      )
+      broadcast(dto)
+    },
+    repeatMessage: (roomId: number, id: number) => {
+      const saved = messagesByRoom[roomId]?.find(message => message.id === id)
+      if (!saved) throw new Error('Expected a fixture message to rebroadcast')
+      broadcast(saved)
     },
     getWsStats: () => ({ wsConnections, wsClosedCleanly, subscribedDestinations, unsubscribedIds }),
     getTextWrites: () => [...textWrites],
@@ -490,10 +477,10 @@ test('F09 friends list, request accept/reject/cancel, and chat shortcut without 
   await expect(page.getByRole('heading', { name: 'Achini Jayawardena' })).toBeVisible()
   const social = page.getByRole('article').filter({ hasText: 'Dinithi Perera' })
   await expect(social.getByText('Friend request', { exact: true })).toBeVisible()
-  await expect(social.getByText(/^Sent /)).toBeVisible()
+  await expect(social).toHaveAccessibleDescription(/Friend request.*Sent /)
   const historical = page.locator('article').filter({ hasText: 'Historical Sender' })
   await expect(historical.getByText('Older request', { exact: true })).toBeVisible()
-  await expect(historical.getByText(/^Sent /)).toBeVisible()
+  await expect(historical).toHaveAccessibleDescription(/Older request.*Sent /)
   await expect(historical.getByRole('button', { name: 'Accept' })).toHaveCount(0)
   await expect(historical.getByRole('button', { name: 'Decline' })).toBeVisible()
   await page.getByRole('button', { name: 'Accept' }).first().click()
@@ -513,14 +500,21 @@ test('F09 friends list, request accept/reject/cancel, and chat shortcut without 
   await expect(page.getByRole('button', { name: /Unfriend/i })).toHaveCount(0)
 })
 
-test('F10 real-time STOMP text send, deduplicated private image sharing, mobile stack, and expired session stop', async ({ page }) => {
+test('F10 confirmed text with STOMP updates, private image sharing, mobile stack, and expired session stop', async ({ page }) => {
   const stack = await setupFullMockStack(page)
   await page.goto('/welcome/messages')
   await expect(page).toHaveURL(/\/welcome\/messages\/501$/)
   await expect(page.getByText('Live', { exact: true })).toBeVisible()
   await expect(page.getByText('Older message one')).toBeVisible()
+  const thread = page.getByRole('region', { name: 'Message thread' })
+  await expect(thread).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(thread).toHaveCSS('background-image', 'none')
+  await expect(thread).toHaveCSS('backdrop-filter', 'blur(5px)')
+  await expect(thread).toHaveCSS('filter', 'none')
+  await expect(thread).toHaveCSS('opacity', '1')
+  expect(await thread.evaluate(element => parseFloat(getComputedStyle(element).paddingBlockStart))).toBeGreaterThanOrEqual(12)
 
-  // Send STOMP message
+  // Send through the text API while the room receives live STOMP updates.
   await page.getByLabel('Message text').fill('Hello via STOMP')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect(page.getByRole('log', { name: 'Chat messages' }).getByText('Hello via STOMP')).toBeVisible()
@@ -543,6 +537,8 @@ test('F10 real-time STOMP text send, deduplicated private image sharing, mobile 
   await page.getByRole('link', { name: /Nimali Fernando/ }).click()
   await expect(page).toHaveURL(/\/welcome\/messages\/501$/)
   await expect(page.getByRole('link', { name: 'Back to conversations' })).toBeVisible()
+  await expect(thread).toHaveCSS('backdrop-filter', 'blur(5px)')
+  await expect(thread).toHaveCSS('padding', '8px')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
 
   // Logout cleanly closes STOMP connection without reconnect storm
@@ -968,7 +964,7 @@ test('Messages pins use only authorized rooms and search leaves the active threa
 })
 
 test('R02 preserves unresolved submitted text independently of the editor', async ({ page }) => {
-  const stack = await setupFullMockStack(page, { dropTextEcho: true })
+  const stack = await setupFullMockStack(page, { loseTextConfirmation: true })
   await page.route('**/api/chat/rooms', route => route.fulfill({ json: [
     { roomId: 501, otherUserId: 30, otherName: 'Nimali Fernando' },
     { roomId: 502, otherUserId: 31, otherName: 'Avery Silva' },
@@ -978,13 +974,13 @@ test('R02 preserves unresolved submitted text independently of the editor', asyn
   const send = page.getByRole('button', { name: 'Send', exact: true })
   await draft.fill('Keep this in the first room.')
   await send.click()
-  await expect(page.getByText('Text submitted. Delivery unconfirmed.')).toBeVisible()
+  await expect(page.getByText('Message status unconfirmed.')).toBeVisible()
   await draft.fill('Replacement in the first room.')
   await expect(send).toBeDisabled({ timeout: 3500 })
   await draft.press('Enter')
   await page.getByRole('button', { name: 'Check history' }).click()
-  await expect(page.getByText('History checked. Delivery is still unconfirmed.')).toBeVisible()
-  stack.pushServerMessage(501, 'Keep this in the first room.')
+  await expect(page.getByText('History checked. Message status is still unconfirmed.')).toBeVisible()
+  stack.pushServerMessage(501, 'Keep this in the first room.', 8888, 11)
   await expect(page.getByRole('log').getByText('Keep this in the first room.', { exact: true })).toBeVisible()
   await expect(send).toBeDisabled()
   const connections = stack.getWsStats().wsConnections
@@ -1008,7 +1004,7 @@ test('R02 preserves unresolved submitted text independently of the editor', asyn
   await rail.getByRole('link', { name: /Avery Silva/ }).click()
   historyRelease.resolve()
   await pendingRead
-  await expect(page.getByText('History checked. Delivery is still unconfirmed.')).toHaveCount(0)
+  await expect(page.getByText('History checked. Message status is still unconfirmed.')).toHaveCount(0)
   await expect(draft).toHaveValue('')
   await draft.fill('A separate unsent draft.')
   await rail.getByRole('link', { name: /Nimali Fernando/ }).click()
@@ -1143,7 +1139,87 @@ test('Messages transport status does not resize the narrow conversation header',
 const REMEDIATION_ROOMS = [
   { roomId: 501, otherUserId: 30, otherName: 'Nimali Fernando' },
   { roomId: 502, otherUserId: 31, otherName: 'Avery Silva' },
-]
+] as const
+
+test('FU01 confirms each text from its own response across room switches and repeated echoes', async ({ page }) => {
+  const confirmation = deferred<void>()
+  const stack = await setupFullMockStack(page, { holdTextConfirmation: confirmation.promise })
+  await page.route('**/api/chat/rooms', route => route.fulfill({ json: REMEDIATION_ROOMS }))
+  try {
+    await page.goto('/welcome/messages/501')
+    await expect(page.getByText('Live', { exact: true })).toBeVisible()
+    const rail = page.locator('.chat-room-list')
+    const draft = page.getByRole('textbox', { name: 'Message text' })
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    const log = page.getByRole('log', { name: 'Chat messages' })
+    const message = log.getByText('Identical deliberate text', { exact: true })
+    await draft.fill('Identical deliberate text')
+    await send.click()
+    await expect(page.getByRole('status').filter({ hasText: 'Submitting message…' })).toBeVisible()
+    await expect(message).toHaveCount(1)
+    stack.repeatMessage(501, 1000)
+    await expect(message).toHaveCount(1)
+    await draft.fill('Newer first-room draft')
+    await expect(send).toBeDisabled()
+    await rail.getByRole('link', { name: /Avery Silva/ }).click()
+    await expect(page).toHaveURL(/messages\/502$/)
+    await expect(page.getByRole('heading', { name: 'Avery Silva' })).toBeVisible()
+    await expect(draft).toBeEnabled()
+    await draft.fill('Independent second-room draft')
+    await expect(draft).toHaveValue('Independent second-room draft')
+    const first = page.waitForResponse(response => response.request().method() === 'POST'
+      && response.url().endsWith('/api/chat/rooms/501/messages'))
+    confirmation.resolve()
+    expect(await (await first).json()).toMatchObject({ id: 1000, roomId: 501, senderUserId: 11 })
+    await expect(draft).toHaveValue('Independent second-room draft')
+    await expect(message).toHaveCount(0)
+    await rail.getByRole('link', { name: /Nimali Fernando/ }).click()
+    await expect(draft).toHaveValue('Newer first-room draft')
+    await expect(message).toHaveCount(1)
+    await expect(send).toBeEnabled()
+    await draft.fill('Identical deliberate text')
+    const second = page.waitForResponse(response => response.request().method() === 'POST'
+      && response.url().endsWith('/api/chat/rooms/501/messages'))
+    await send.click()
+    expect(await (await second).json()).toMatchObject({ id: 1001, roomId: 501, senderUserId: 11 })
+    await expect(message).toHaveCount(2)
+    await expect(page.getByText('Message status unconfirmed.')).toHaveCount(0)
+    await page.reload()
+    await expect(message).toHaveCount(2)
+    expect(stack.getTextWrites()).toEqual([501, 501])
+  } finally { confirmation.resolve() }
+})
+
+test('FU01 restores a definitively rejected text and keeps an independently edited draft', async ({ page }) => {
+  await setupFullMockStack(page)
+  const started = deferred<void>()
+  const reject = deferred<void>()
+  await page.route('**/api/chat/rooms/501/messages', async route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    started.resolve()
+    await reject.promise
+    return route.fulfill({ status: 400, json: { message: 'Synthetic validation rejection' } })
+  })
+  try {
+    await page.goto('/welcome/messages/501')
+    const draft = page.getByRole('textbox', { name: 'Message text' })
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    await draft.fill('Rejected text')
+    await send.click()
+    await started.promise
+    await draft.fill('Keep the newer draft')
+    reject.resolve()
+    await expect(page.getByText('Message rejected.', { exact: true })).toBeVisible()
+    await expect(draft).toHaveValue('Keep the newer draft')
+    await page.getByText('Review rejected text', { exact: true }).click()
+    await expect(page.locator('details').getByText('Rejected text', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Copy to empty draft' })).toBeDisabled()
+    await draft.clear()
+    await page.getByRole('button', { name: 'Copy to empty draft' }).click()
+    await expect(draft).toHaveValue('Rejected text')
+    await expect(page.getByRole('log').getByText('Rejected text', { exact: true })).toHaveCount(0)
+  } finally { reject.resolve() }
+})
 
 for (const navigation of ['stay', 'return before failure', 'return after failure', 'leave workspace'] as const) {
   test(`R01 upload failure belongs to its room when users ${navigation}`, async ({ page }) => {
@@ -1207,39 +1283,139 @@ for (const navigation of ['stay', 'return before failure', 'return after failure
 
 for (const initial of ['success', 'delay', 'failure', 'denied'] as const) {
   test(`R03 mobile deep link can reach and recover the inbox after ${initial}`, async ({ page }) => {
-    await setupFullMockStack(page)
-    const release = deferred<void>()
+    const stack = await setupFullMockStack(page)
+    const roomsRelease = deferred<void>()
+    const historyRelease = deferred<void>()
+    const staleHistorySettled = deferred<void>()
+    const [room, otherRoom] = REMEDIATION_ROOMS
     let listStatus = initial === 'failure' ? 503 : 200
+    let unread = 1
+    let failHistory = initial === 'failure'
+    let holdHistory = initial === 'delay'
+    const reads: unknown[] = []
     await page.route('**/api/chat/rooms', async route => {
-      if (initial === 'delay') await release.promise
-      await route.fulfill({ status: listStatus, json: listStatus === 200 ? REMEDIATION_ROOMS : {} })
+      if (initial === 'delay') await roomsRelease.promise
+      await route.fulfill({ status: listStatus, json: listStatus === 200
+        ? [{ ...room, unreadCount: unread }, otherRoom] : {} })
     })
-    if (initial === 'denied') {
-      await page.route('**/api/chat/rooms/501/messages?*', route => route.fulfill({ status: 403, json: {} }))
-    }
-    try {
-      await page.setViewportSize({ width: 320, height: 568 })
-      await page.goto('/welcome/messages/501')
-      const dock = page.getByRole('navigation', { name: 'Application navigation' })
-      await expect(dock).toBeHidden()
-      if (initial === 'denied') {
-        await expect(page.getByText('Conversation unavailable')).toBeVisible()
-        await expect(page.getByRole('log')).toHaveCount(0)
+    await page.route('**/api/chat/rooms/501/messages?*', async route => {
+      if (initial === 'denied') return route.fulfill({ status: 403, json: {} })
+      if (failHistory) return route.fulfill({ status: 503, json: {} })
+      if (holdHistory) {
+        await historyRelease.promise
+        try {
+          await route.fulfill({ json: { items: [], total: 0 } })
+        } finally {
+          staleHistorySettled.resolve()
+        }
+        return
       }
-      await expect(page.getByRole('link', { name: 'Back to conversations' })).toBeVisible({ timeout: 3500 })
-      await page.getByRole('link', { name: 'Back to conversations' }).click()
-      await expect(page).toHaveURL(/messages$/)
+      return route.fallback()
+    })
+    await page.route('**/api/chat/rooms/*/read', async route => {
+      reads.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() })
+      unread = 0
+      await route.fulfill({ status: 204 })
+    })
+    const back = page.getByRole('link', { name: 'Back to conversations' })
+    const dock = page.getByRole('navigation', { name: 'Application navigation' })
+    const messages = dock.getByRole('link', { name: 'Messages' })
+    const log = page.getByRole('log', { name: 'Chat messages' })
+    const composer = page.getByRole('textbox', { name: 'Message text' })
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    const inbox = page.getByRole('heading', { name: /^Conversations/ })
+    const roomLink = page.locator('.chat-room-list').getByRole('link', { name: /Nimali Fernando/ })
+
+    async function aboveDock(control: typeof back) {
+      await expect(control).toBeInViewport({ ratio: 1 })
+      await expect.poll(() => control.evaluate((element) => {
+        const navigation = document.querySelector('.flow-nav')
+        if (!navigation) throw new Error('Expected the application dock')
+        return navigation.getBoundingClientRect().top - element.getBoundingClientRect().bottom
+      })).toBeGreaterThanOrEqual(0)
+    }
+
+    try {
+      await page.setViewportSize(initial === 'success' ? { width: 390, height: 844 } : { width: 320, height: 568 })
+      await page.goto('/welcome/messages/501')
+      await expect(dock).toBeInViewport({ ratio: 1 })
+      await expect(messages).toHaveAttribute('aria-current', 'page')
       await expect(dock.getByRole('link')).toHaveCount(4)
       await expect(dock.getByRole('button', { name: 'You' })).toBeVisible()
+      await aboveDock(back)
+
+      if (initial === 'denied') {
+        await expect(page.getByText('Conversation unavailable')).toBeVisible()
+        await expect(log).toHaveCount(0)
+        await expect(composer).toHaveCount(0)
+        await expect(send).toHaveCount(0)
+        await aboveDock(back)
+        await back.click()
+        await expect(page).toHaveURL(/messages$/)
+        await expect(inbox).toBeVisible()
+        await expect(messages).toHaveAttribute('aria-current', 'page')
+        expect(reads).toEqual([])
+        expect(stack.getTextWrites()).toEqual([])
+        return
+      }
+
+      if (initial === 'delay') {
+        await expect(page.locator('.open-conversation .skeleton')).not.toHaveCount(0)
+        await expect(composer).toHaveCount(0)
+        expect(reads).toEqual([])
+        roomsRelease.resolve()
+        await expect(log.locator('.skeleton')).not.toHaveCount(0)
+        await expect(composer).toBeDisabled()
+        await messages.click()
+        await expect(page).toHaveURL(/messages$/)
+        await expect(inbox).toBeVisible()
+        await expect(roomLink).toContainText('1 unread message')
+        holdHistory = false
+        historyRelease.resolve()
+        await staleHistorySettled.promise
+        await expect(log).toHaveCount(0)
+        expect(reads).toEqual([])
+        await roomLink.click()
+      }
       if (initial === 'failure') {
         await expect(page.getByText('Could not load conversations')).toBeVisible()
+        const retryInbox = page.getByRole('button', { name: 'Retry conversations' })
+        await aboveDock(retryInbox)
         listStatus = 200
-        await page.getByRole('button', { name: 'Retry conversations' }).click()
+        await retryInbox.click()
+        await expect(page.getByText('Could not load message history')).toBeVisible()
+        await expect(composer).toBeDisabled()
+        const retry = page.getByRole('button', { name: 'Retry history' })
+        await aboveDock(retry)
+        await aboveDock(back)
+        expect(reads).toEqual([])
+        failHistory = false
+        await retry.click()
       }
-      release.resolve()
-      await expect(page.getByRole('heading', { name: /^Conversations/ })).toBeVisible()
+
+      await expect(page.getByRole('heading', { name: room.otherName })).toBeVisible()
+      const incoming = log.getByText('Older message one')
+      await expect(incoming).toBeVisible()
+      await expect(composer).toBeEnabled()
+      await aboveDock(composer)
+      await aboveDock(send)
+      await aboveDock(log)
+      await composer.focus()
+      await expect(composer).toBeFocused()
+      await incoming.scrollIntoViewIfNeeded()
+      await expect.poll(() => reads).toEqual([{ path: '/api/chat/rooms/501/read', body: { messageIds: [1] } }])
+      await aboveDock(back)
+      await back.click()
+      await expect(page).toHaveURL(/messages$/)
+      await expect(inbox).toBeVisible()
+      await expect(roomLink).not.toContainText('unread message')
+      await roomLink.click()
+      await expect(page).toHaveURL(/messages\/501$/)
+      await expect(incoming).toBeVisible()
+      await expect(messages).toHaveAttribute('aria-current', 'page')
     } finally {
-      release.resolve()
+      roomsRelease.resolve()
+      historyRelease.resolve()
     }
   })
 }
@@ -1280,7 +1456,7 @@ test('R04 delayed image dimensions cannot shift nearby history rows', async ({ p
 
 for (const scenario of ['confirm', 'switch rooms', 'sign out'] as const) {
   test(`R02 discard safeguard handles ${scenario}`, async ({ page, browserName }, testInfo) => {
-    const stack = await setupFullMockStack(page, { dropTextEcho: true })
+    const stack = await setupFullMockStack(page, { loseTextConfirmation: true })
     await page.route('**/api/chat/rooms', route => route.fulfill({ json: REMEDIATION_ROOMS }))
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.goto('/welcome/messages/502')
@@ -1292,10 +1468,10 @@ for (const scenario of ['confirm', 'switch rooms', 'sign out'] as const) {
     await expect(page.getByRole('log').getByText('Older message one')).toBeVisible()
     await draft.fill('Original unconfirmed text')
     await send.click()
-    await expect(page.getByText('Text submitted. Delivery unconfirmed.', { exact: true })).toBeVisible()
+    await expect(page.getByText('Message status unconfirmed.', { exact: true })).toBeVisible()
     await draft.fill('Replacement draft')
     await page.getByText('Review unconfirmed text').click()
-    const status = page.getByText('Text submitted. Delivery unconfirmed.', { exact: true })
+    const status = page.getByText('Message status unconfirmed.', { exact: true })
     const original = page.locator('details').getByText('Original unconfirmed text', { exact: true })
     const trigger = page.getByRole('button', { name: 'Discard unconfirmed text', exact: true })
     const dialog = page.getByRole('dialog', { name: 'Discard unconfirmed text?' })
@@ -1309,7 +1485,7 @@ for (const scenario of ['confirm', 'switch rooms', 'sign out'] as const) {
     await expect(status).toBeVisible()
     await expect(original).toBeVisible()
     await expect(dialog).toBeVisible()
-    await expect(dialog).toHaveAccessibleDescription(/may already have been delivered.*does not delete a message from the server/i)
+    await expect(dialog).toHaveAccessibleDescription(/may already have saved your original message.*does not delete a message from the server/i)
     await expect(cancel).toBeFocused()
     await expect(draft).toHaveValue('Replacement draft')
     const staleConfirm = await confirm.elementHandle()

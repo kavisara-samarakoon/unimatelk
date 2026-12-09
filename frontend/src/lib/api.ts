@@ -515,6 +515,8 @@ export function createApiClient(
       const query = buildQuery({ page, size })
       return read<ChatMessagePage>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/messages${query}`, signal)
     },
+    sendChatText: (roomId: number, content: string, signal?: AbortSignal) =>
+      mutate<ChatMessageDto>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/messages`, 'POST', { content }, signal),
     acknowledgeChatRead: (roomId: number, messageIds: number[], signal?: AbortSignal) =>
       mutate<void>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/read`, 'POST', { messageIds }, signal),
     uploadChatImage: (roomId: number, file: File, signal?: AbortSignal) => {

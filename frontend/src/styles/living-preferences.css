@@ -356,6 +356,7 @@
     padding: 1rem 0 1.5rem;
   }
   .living-editorial { display: block; }
+  .living-editorial::before { inset-inline: calc(-1 * min(.9rem, 4vw)); }
   .living-editorial h1 { margin-block: .45rem; }
   .living-summary { display: flex; justify-content: space-between; align-items: center; width: auto; margin-top: .7rem; }
   .living-progress { width: 6.35rem; }

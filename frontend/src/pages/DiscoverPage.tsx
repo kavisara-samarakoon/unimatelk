@@ -165,11 +165,11 @@ function FilterBar({ applied, campus, onApply, onReset }: {
 
 function GalleryPortrait({ candidate }: { candidate: MatchCard }) {
   const photo = safeAvatarUrl(candidate.profilePhotoPath)
-  const [failedPhoto, setFailedPhoto] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
   const initials = candidate.name.trim().split(/\s+/).slice(0, 2).map(part => part.charAt(0).toUpperCase()).join('')
   return <div className="gallery-portrait">
-    {photo && photo !== failedPhoto
-      ? <img src={photo} alt="" loading="lazy" decoding="async" onError={() => setFailedPhoto(photo)} />
+    {photo && !failed
+      ? <img src={photo} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
       : <span className="gallery-initials" aria-hidden="true">{initials || '–'}</span>}
   </div>
 }
@@ -394,7 +394,7 @@ export function DiscoverPage() {
               <p role="status" className="app-sr-only">{feedState ? 'Refreshing roommate results' : 'Loading roommate results'}</p>
               <div key="skeletons" className="gallery-grid gallery-skeletons" aria-hidden="true">
                 {Array.from({ length: 4 }, (_, i) => <div className="gallery-tile gallery-skeleton" key={i}>
-                  <div className="gallery-portrait" /><div className="gallery-tile-copy"><span /><span /><span /></div>
+                  <div className="gallery-portrait" />
                 </div>)}
               </div>
             </> : loadError || !feed ? <div className="gallery-state">
@@ -423,41 +423,44 @@ export function DiscoverPage() {
                 {feed.items.map(candidate => {
                   const relation = sentRelations[candidate.userId] ?? candidateRelation(relationships, candidate.userId)
                   const sending = Boolean(sendingIds[candidate.userId])
-                  return <article className="gallery-tile" key={candidate.userId}>
-                    <div className="gallery-photo">
-                      <GalleryPortrait candidate={candidate} />
-                      <span className="gallery-score">
-                        <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
-                          <circle cx="16" cy="16" r="13" />
-                          {candidate.matchPercent !== null && candidate.matchPercent > 0 &&
-                            <circle cx="16" cy="16" r="13" pathLength="100" strokeDasharray={`${candidate.matchPercent} 100`} />}
-                        </svg>
-                        <span>{candidate.matchPercent === null ? <small>No score</small>
-                          : <><strong>{candidate.matchPercent}%</strong><small>Match</small></>}</span>
-                      </span>
-                    </div>
+                  const year = candidate.yearOfStudy ? `Year ${candidate.yearOfStudy}` : null
+                  const score = matchScoreLabel(candidate)
+                  const previewScore = candidate.matchPercent !== null ? score
+                    : candidate.comparablePreferenceCount === 0 ? 'Insufficient data' : 'Limited data'
+                  const identityId = `gallery-student-${candidate.userId}`
+                  const matchId = `${identityId}-match`
+                  const campusId = candidate.campus ? `${identityId}-campus` : undefined
+                  return <article className="gallery-tile" key={candidate.userId} aria-labelledby={identityId}
+                    aria-describedby={[campusId, matchId].filter(Boolean).join(' ')}>
+                    <GalleryPortrait key={candidate.profilePhotoPath} candidate={candidate} />
+                    <Link to={`/people/${candidate.userId}`} className="gallery-profile-link"
+                      aria-label={`View profile: ${candidate.name}`} aria-describedby={campusId}>
+                      <span aria-hidden="true"><FlowIcon name="arrow" /></span>
+                    </Link>
                     <div className="gallery-tile-copy">
-                      <h3>{candidate.name}</h3>
-                      <div className="gallery-details">
-                        {candidate.degree && <span><GalleryIcon name="degree" />{candidate.degree}</span>}
-                        {candidate.yearOfStudy ? <span><GalleryIcon name="year" />Year {candidate.yearOfStudy}</span> : null}
-                        {candidate.campus && <span className="gallery-campus"><GalleryIcon name="campus" />{candidate.campus}</span>}
+                      <h3 id={identityId} title={candidate.name}>{candidate.name}</h3>
+                      {(candidate.degree || year) && <p className="gallery-details">
+                        {candidate.degree && <span className="gallery-degree" title={candidate.degree}>{candidate.degree}</span>}
+                        {candidate.degree && year && <span aria-hidden="true">•</span>}
+                        {year && <span>{year}</span>}
+                      </p>}
+                      <p className="gallery-score" aria-hidden="true">{previewScore}</p>
+                      {campusId && <span hidden id={campusId}>{candidate.campus}</span>}
+                      <span hidden id={matchId}>{score}. {matchCoverageLabel(candidate)}</span>
+                      <div className="gallery-tile-actions">
+                        <button type="button" className="gallery-quiet gallery-why" aria-label="Why matched" title="Why matched"
+                          aria-describedby={matchId} onClick={() => void handleOpenExplain(candidate)}>
+                          <span aria-hidden="true">?</span>
+                        </button>
+                        {relation === 'LOADING' ? <span>Checking relationship…</span>
+                          : relation === 'UNAVAILABLE' ? <span>Relationship unavailable</span>
+                            : relation === 'CONNECTED' ? <Link className="gallery-quiet" to="/messages">Open chat</Link>
+                              : relation === 'INCOMING_PENDING' ? <Link className="gallery-quiet" to="/requests">Respond</Link>
+                                : relation === 'OUTGOING_PENDING' ? <span>Requested</span>
+                                  : <button type="button" className="gallery-quiet gallery-request" disabled={sending}
+                                    aria-label={sending ? 'Sending roommate request' : 'Send roommate request'}
+                                    onClick={() => void handleSendRequest(candidate)}>{sending ? 'Sending…' : 'Send request'}</button>}
                       </div>
-                      {candidate.matchPercent === null && <p className="gallery-coverage">{matchScoreLabel(candidate)}</p>}
-                      <p className="gallery-coverage">{matchCoverageLabel(candidate)}</p>
-                      <Link to={`/people/${candidate.userId}`} className="gallery-profile-link" aria-label={`View profile: ${candidate.name}`}>
-                        <FlowIcon name="arrow" />
-                      </Link>
-                    </div>
-                    <div className="gallery-tile-actions">
-                      <button type="button" className="gallery-quiet" onClick={() => void handleOpenExplain(candidate)}>Why matched</button>
-                      {relation === 'LOADING' ? <span>Checking relationship…</span>
-                        : relation === 'UNAVAILABLE' ? <span>Relationship unavailable</span>
-                          : relation === 'CONNECTED' ? <Link className="gallery-quiet" to="/messages">Open chat</Link>
-                        : relation === 'INCOMING_PENDING' ? <Link className="gallery-quiet" to="/requests">Respond</Link>
-                          : relation === 'OUTGOING_PENDING' ? <span>Requested</span>
-                            : <button type="button" className="gallery-quiet gallery-request" disabled={sending}
-                              onClick={() => void handleSendRequest(candidate)}>{sending ? 'Sending…' : 'Send roommate request'}</button>}
                     </div>
                   </article>
                 })}

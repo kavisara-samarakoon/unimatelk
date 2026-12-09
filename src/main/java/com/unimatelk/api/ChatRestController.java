@@ -6,9 +6,13 @@ import com.unimatelk.service.ChatService;
 import com.unimatelk.service.CurrentUserService;
 import com.unimatelk.service.ChatImageUploadService;
 import jakarta.validation.Valid;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
+import org.springframework.messaging.MessagingException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.web.bind.annotation.*;
@@ -20,6 +24,7 @@ import java.util.Set;
 @RestController
 @RequestMapping("/api/chat")
 public class ChatRestController {
+    private static final Logger log = LoggerFactory.getLogger(ChatRestController.class);
 
     private final CurrentUserService current;
     private final ChatService chatService;
@@ -55,6 +60,25 @@ public class ChatRestController {
         Page<Message> p = chatService.listMessages(me, roomId, PageRequest.of(page, size));
         List<ChatDtos.MessageDto> items = p.getContent().stream().map(this::toDto).toList();
         return new ChatDtos.MessagePage(items, page, size, p.getTotalElements());
+    }
+
+    @PostMapping("/rooms/{roomId}/messages")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ChatDtos.MessageDto sendText(Authentication auth, @PathVariable Long roomId,
+                                       @RequestBody ChatDtos.SendMessage body) {
+        AppUser sender = current.requireUser(auth);
+        if (!chatService.canAccessRoom(roomId, sender.getId())) {
+            throw new AccessDeniedException("Chat room is not accessible");
+        }
+        Message saved = chatService.sendText(sender, chatService.getRoomOrThrow(roomId), body.content());
+        // The service transaction has committed before notification or the sender response.
+        ChatDtos.MessageDto dto = toDto(saved);
+        try {
+            messaging.convertAndSend("/topic/rooms/" + roomId, dto);
+        } catch (MessagingException ex) {
+            log.warn("Could not publish committed chat message {}", dto.id());
+        }
+        return dto;
     }
 
     @PostMapping("/rooms/{roomId}/read")

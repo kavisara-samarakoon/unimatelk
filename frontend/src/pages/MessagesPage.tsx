@@ -30,7 +30,7 @@ import { useSession } from '../lib/session'
 import { useTheme } from '../lib/theme'
 import { FlowIcon } from '../components/FlowIcon'
 import { MessageAvatar } from '../components/MessageAvatar'
-import { useMessageComposer } from '../lib/messageComposer'
+import { useMessageComposer, type TextSubmission } from '../lib/messageComposer'
 import { readMessagePins, writeMessagePins } from '../lib/messagePins'
 import { useChatRead } from '../lib/chatRead'
 import '../styles/open-conversation.css'
@@ -39,6 +39,7 @@ const PAGE_SIZE = 30
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 const ACCEPTED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const COMPACT_QUERY = '(max-width: 960px)'
+const TEXT_CONFIRMATION_TIMEOUT = 10_000
 
 function Seaside() {
   const theme = useTheme()
@@ -91,7 +92,7 @@ function MessageImage({ src, sender }: { src: string; sender: string }) {
   )
 }
 
-function DiscardSubmissionDialog({ onDecision }: { onDecision: (confirmed: boolean) => void }) {
+function DiscardSubmissionDialog({ rejected, onDecision }: { rejected: boolean; onDecision: (confirmed: boolean) => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const titleId = useId()
@@ -119,11 +120,13 @@ function DiscardSubmissionDialog({ onDecision }: { onDecision: (confirmed: boole
         decide(false)
       }}>
       <div className="app-dialog-head">
-        <h2 id={titleId} className="app-h2">Discard unconfirmed text?</h2>
+        <h2 id={titleId} className="app-h2">{rejected ? 'Discard rejected text?' : 'Discard unconfirmed text?'}</h2>
       </div>
       <div className="app-stack-sm">
         <p id={descriptionId} className="app-muted">
-          Your original message may already have been delivered. Discarding this local copy does not delete a message from the server.
+          {rejected
+            ? 'This removes the local copy of the rejected text. Any separate draft is kept.'
+            : 'The server may already have saved your original message. Discarding this local copy does not delete a message from the server.'}
         </p>
         <div className="btn-row" style={{ justifyContent: 'flex-end' }}>
           <button ref={cancelRef} type="button" className="btn btn--secondary btn--sm" onClick={() => decide(false)}>Cancel</button>
@@ -186,7 +189,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
   const [reportOpen, setReportOpen] = useState(false)
   const [discardRequest, setDiscardRequest] = useState<{
     roomId: number
-    submission: string
+    submission: TextSubmission
     trigger: HTMLButtonElement
   } | null>(null)
   const [unreadBelowRoomId, setUnreadBelowRoomId] = useState<number | null>(null)
@@ -212,18 +215,21 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
   const visibleMatches = visibleRooms.filter(room => room.otherName.toLocaleLowerCase().includes(needle))
   const orderedPins = pins.flatMap(id => visibleRooms.find(room => room.roomId === id) ?? [])
   const quick = activeRoom ? [activeRoom, ...orderedPins.filter(room => room.roomId !== activeRoom.roomId)] : orderedPins
-  const { draft = '', submission, upload } = roomComposer
+  const { draft = '', submission, confirmedText, upload } = roomComposer
   const uploadingImage = upload?.status === 'pending'
   const selectedFile = attachment && attachment.roomId === activeRoomId ? attachment.file : null
   const previewUrl = attachment && attachment.roomId === activeRoomId ? attachment.url : null
   const sendError = sendErrorState && sendErrorState.roomId === activeRoomId ? sendErrorState.message : null
   const unreadBelow = activeRoomId !== null && unreadBelowRoomId === activeRoomId
 
-  const savedImage = upload?.status === 'saved' ? upload.message : null
-  if (savedImage && threadState && threadState.roomId === activeRoomId
-      && !threadState.messages.some(message => message.id === savedImage.id)) {
-    const merged = mergeChatMessages(threadState.messages, [savedImage])
-    setThreadState({ ...threadState, messages: merged, total: Math.max(threadState.total, merged.length) })
+  if (threadState?.roomId === activeRoomId && threadState) {
+    const saved = [confirmedText, upload?.status === 'saved' ? upload.message : undefined]
+      .filter((message): message is ChatMessageDto =>
+        message !== undefined && !threadState.messages.some(existing => existing.id === message.id))
+    if (saved.length) {
+      const merged = mergeChatMessages(threadState.messages, saved)
+      setThreadState({ ...threadState, messages: merged, total: Math.max(threadState.total, merged.length) })
+    }
   }
 
   const historyLoading = activeRoomId !== null && !(threadState?.roomId === activeRoomId && threadState.loaded)
@@ -262,6 +268,10 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
       setInboxRevision(value => value + 1)
     }, 120)
   }, [])
+
+  useEffect(() => {
+    if (confirmedText) refreshInbox()
+  }, [confirmedText, refreshInbox])
 
   useChatRead(activeRoomId, ready && (activeRoom?.unreadCount ?? 0) > 0
     && !blockOpen && !reportOpen && !discardRequest, scrollBoxRef, refreshInbox)
@@ -644,8 +654,10 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
 
   async function checkHistory(roomId: number) {
     const sequence = roomLoadSeqRef.current
+    const original = composer.get(roomId).submission
     const isCurrent = () => mounted.current && activeRoomIdRef.current === roomId
       && roomLoadSeqRef.current === sequence && !sessionEndedRef.current && !revokedRef.current.has(roomId)
+      && composer.get(roomId).submission === original
     setCheckingHistory(true)
     setHistoryNotice('')
     try {
@@ -658,11 +670,11 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
             total: Math.max(previous.total, page.total),
           }
         : previous)
-      setHistoryNotice('History checked. Delivery is still unconfirmed.')
+      setHistoryNotice('History checked. Message status is still unconfirmed.')
     } catch (error) {
       if (!isCurrent()) return
       if (error instanceof ApiError && (error.status === 403 || error.status === 404)) revokeRoom(roomId)
-      else setHistoryNotice('Could not check history. Delivery is still unconfirmed.')
+      else setHistoryNotice('Could not check history. Message status is still unconfirmed.')
     } finally {
       if (isCurrent()) setCheckingHistory(false)
     }
@@ -707,18 +719,39 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
       return
     }
 
-    const trimmed = current.draft?.trim()
-    if (!canSendText || !trimmed || current.submission) return
+    const content = current.draft?.trim()
+    if (!canSendText || !content || current.submission) return
+    const pending: TextSubmission = { status: 'pending', content }
     setSendErrorState(null)
     setHistoryNotice('')
+    setCheckingHistory(false)
+    stickToBottomRef.current = true
+    composer.update(roomId, { submission: pending, draft: '' })
     try {
-      const transport = transportRef.current
-      if (!transport) throw new Error('Live messaging is unavailable.')
-      transport.sendText(roomId, trimmed)
-      stickToBottomRef.current = true
-      composer.update(roomId, { submission: trimmed, draft: '' })
-    } catch {
-      setSendErrorState({ roomId, message: 'Text could not be submitted. Your draft is still here.' })
+      const saved = await api.sendChatText(roomId, content, AbortSignal.timeout(TEXT_CONFIRMATION_TIMEOUT))
+      if (!saved || !Number.isSafeInteger(saved.id) || saved.id <= 0 || saved.roomId !== roomId
+        || saved.senderUserId !== currentUserId || saved.type !== 'TEXT') {
+        throw new Error('Message save could not be verified.')
+      }
+      if (composer.get(roomId).submission !== pending) return
+      composer.update(roomId, { submission: undefined, confirmedText: saved })
+      if (mounted.current) refreshInbox()
+    } catch (error) {
+      const latest = composer.get(roomId)
+      if (latest.submission !== pending) return
+      if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+        if (mounted.current) revokeRoom(roomId)
+        else composer.revoke(roomId)
+      } else if (error instanceof ApiError && (error.status === 400 || error.status === 422)) {
+        if (latest.draft) {
+          composer.update(roomId, { submission: { ...pending, status: 'rejected' } })
+        } else {
+          composer.update(roomId, { submission: undefined, draft: current.draft })
+          if (mounted.current) setSendErrorState({ roomId, message: 'Message rejected. Your draft was restored.' })
+        }
+      } else {
+        composer.update(roomId, { submission: { ...pending, status: 'unconfirmed' } })
+      }
     }
   }
 
@@ -1073,25 +1106,30 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                           }}>Dismiss<span className="app-sr-only"> upload notice</span></button>
                         </div>
                       )}
-                      {submission && <div className="message-submission">
-                        <p role="status">Text submitted. Delivery unconfirmed.</p>
-                        <button type="button" disabled={!ready || checkingHistory}
+                      {submission?.status === 'pending' && <p role="status" className="message-submission-pending">Submitting message…</p>}
+                      {submission && submission.status !== 'pending' && <div className="message-submission">
+                        <p role="status">{submission.status === 'rejected' ? 'Message rejected.' : 'Message status unconfirmed.'}</p>
+                        {submission.status === 'unconfirmed' && <button type="button" disabled={!ready || checkingHistory}
                           onClick={() => void checkHistory(activeRoomId)}>
                           {checkingHistory ? 'Checking history…' : 'Check history'}
-                        </button>
+                        </button>}
                         {historyNotice && <p className="message-history-notice" role="status">{historyNotice}</p>}
                         <details key={activeRoomId}>
-                          <summary>Review unconfirmed text</summary>
-                          <p className="message-submitted-text">{submission}</p>
-                          <p>Sending it again may deliver a duplicate. Resolve this submission before sending more text.</p>
-                          <div className="btn-row">
-                            <button type="button" disabled={Boolean(draft)}
-                              onClick={() => composer.update(activeRoomId, { draft: submission })}>
-                              Copy to empty draft
-                            </button>
-                            <button type="button" disabled={!ready} onClick={event => setDiscardRequest({
-                              roomId: activeRoomId, submission, trigger: event.currentTarget,
-                            })}>Discard unconfirmed text</button>
+                          <summary>{submission.status === 'rejected' ? 'Review rejected text' : 'Review unconfirmed text'}</summary>
+                          <div className="message-submission-details">
+                            <p className="message-submitted-text">{submission.content}</p>
+                            <p>{submission.status === 'rejected'
+                              ? 'The server rejected this attempt. Keep the text or discard the local copy before sending more.'
+                              : 'The server may have saved this message. Sending it again may create a duplicate.'}</p>
+                            <div className="btn-row">
+                              <button type="button" disabled={Boolean(draft)}
+                                onClick={() => composer.update(activeRoomId, { draft: submission.content })}>
+                                Copy to empty draft
+                              </button>
+                              <button type="button" disabled={!ready} onClick={event => setDiscardRequest({
+                                roomId: activeRoomId, submission, trigger: event.currentTarget,
+                              })}>{submission.status === 'rejected' ? 'Discard rejected text' : 'Discard unconfirmed text'}</button>
+                            </div>
                           </div>
                         </details>
                       </div>}
@@ -1148,7 +1186,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                     </form>
 
                     {discardRequest && (
-                      <DiscardSubmissionDialog onDecision={confirmed => {
+                      <DiscardSubmissionDialog rejected={discardRequest.submission.status === 'rejected'} onDecision={confirmed => {
                         const { roomId, submission: original, trigger } = discardRequest
                         setDiscardRequest(null)
                         if (!mounted.current || sessionEndedRef.current || revokedRef.current.has(roomId)
@@ -1159,6 +1197,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                         }
                         composer.update(roomId, { submission: undefined })
                         setHistoryNotice('')
+                        setCheckingHistory(false)
                         document.getElementById('chat-message-input')?.focus()
                       }} />
                     )}

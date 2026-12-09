@@ -61,7 +61,6 @@ export type ChatTransportCallbacks = {
 export type ChatTransportHandle = {
   setRoom: (roomId: number | null) => void
   setInboxRooms: (roomIds: readonly number[]) => void
-  sendText: (roomId: number, content: string) => void
   reconnect: () => void
   disconnect: () => Promise<void>
 }
@@ -204,25 +203,6 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
       if (disposed) return
       inboxRoomIds = roomIds
       syncSubscriptions()
-    },
-    sendText(roomId: number, content: string) {
-      if (disposed || !client || !client.connected || interruptedClient === client) {
-        throw new Error('Live connection is not ready yet.')
-      }
-      if (activeRoomId !== roomId) {
-        throw new Error('Select a valid conversation room.')
-      }
-      const trimmed = content.trim()
-      if (!trimmed) {
-        throw new Error('Enter a message before sending.')
-      }
-      if (trimmed.length > 2000) {
-        throw new Error('Messages may contain at most 2,000 characters.')
-      }
-      client.publish({
-        destination: `/app/chat.send/${roomId}`,
-        body: JSON.stringify({ content: trimmed }),
-      })
     },
     reconnect() {
       if (disposed) return

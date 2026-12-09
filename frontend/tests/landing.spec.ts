@@ -1,5 +1,6 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
+import { deferred } from './deferred.ts'
 
 const sizes = [[320, 568], [375, 667], [390, 844], [393, 852], [667, 375], [768, 1024], [1024, 768],
   [1280, 650], [1366, 600], [1440, 900], [1568, 1182], [1920, 1080], [2560, 1440]] as const
@@ -124,11 +125,54 @@ test('returning to the homepage within a signed-in session offers the dashboard'
   await expect(page).toHaveTitle('UniMateLK — Find your people')
 })
 
+test('direct landing and reload offer the dashboard after session confirmation', async ({ page }) => {
+  const release = deferred<void>()
+  const started = deferred<void>()
+  let status = 200
+  await page.route('**/api/me', async route => {
+    started.resolve()
+    await release.promise
+    return route.fulfill({ status, json: status === 200
+      ? { userId: 42, name: 'Sample Student', role: 'STUDENT', status: 'ACTIVE' }
+      : {} })
+  })
+  try {
+    const banner = page.getByRole('banner')
+    const guest = banner.getByRole('link', { name: 'Create account', exact: true })
+    const dashboard = banner.getByRole('link', { name: 'Open dashboard' })
+    await page.goto('/welcome/', { waitUntil: 'domcontentloaded' })
+    await started.promise
+    await expect(guest).toBeVisible()
+    await expect(dashboard).toHaveCount(0)
+    release.resolve()
+    await expect(dashboard).toHaveAttribute('href', '/welcome/dashboard')
+    await expect(guest).toHaveCount(0)
+    await page.reload()
+    await expect(dashboard).toBeVisible()
+
+    for (const failure of [503, 401]) {
+      status = failure
+      const read = page.waitForResponse(response => new URL(response.url()).pathname === '/api/me' && response.status() === failure)
+      await page.reload()
+      await read
+      await expect(guest).toBeVisible()
+      await expect(dashboard).toHaveCount(0)
+      await expect(page).toHaveURL(/\/welcome\/$/)
+    }
+  } finally { release.resolve() }
+})
+
 test('local navigation targets, clean runtime, and isolation from Spring routes', async ({ page, request, baseURL }) => {
   const problems: string[] = []
   page.on('pageerror', error => problems.push(error.message))
-  page.on('console', message => { if (message.type() === 'error') problems.push(message.text()) })
+  await page.route('**/api/me', route => route.fulfill({ status: 401, json: {} }))
+  page.on('console', message => {
+    if (message.type() !== 'error') return
+    if (message.location().url === baseURL + '/api/me' && /401/.test(message.text())) return
+    problems.push(message.text())
+  })
   page.on('request', outgoing => {
+    if (outgoing.method() === 'GET' && outgoing.url() === baseURL + '/api/me') return
     if (!outgoing.url().startsWith(baseURL + '/welcome/')) problems.push(outgoing.url())
   })
   await page.goto('/welcome/')
@@ -259,45 +303,71 @@ test('200% browser zoom retains reachable content and native scrolling', async (
   await cdp.detach()
 })
 
+function campusRequests(page: Page) {
+  const files: string[] = []
+  page.on('request', request => {
+    const file = new URL(request.url()).pathname.match(/\/coastal-aurora\/([^/]+)$/)?.[1]
+    if (file) files.push(file)
+  })
+  return files
+}
+
+async function expectCampusArtwork(campus: Locator, asset: string, requests: string[], browserName: string) {
+  await expect.poll(() => campus.evaluate((image: HTMLImageElement) => new URL(image.currentSrc, document.baseURI).pathname))
+    .toBe(`/welcome/coastal-aurora/${asset}.avif`)
+  await expect(campus).toBeVisible()
+  const decoded = await campus.evaluate(async (image: HTMLImageElement) => {
+    await image.decode()
+    const { width, height } = image.getBoundingClientRect()
+    return { naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight, width, height }
+  })
+  expect(decoded.naturalWidth).toBeGreaterThan(0)
+  expect(decoded.naturalHeight).toBeGreaterThan(0)
+  expect(decoded.width).toBeGreaterThan(0)
+  expect(decoded.height).toBeGreaterThan(0)
+  expect(requests.filter(file => file === `${asset}.avif`)).toHaveLength(1)
+  // WebKit can request the matching WebP before the picture source selection settles.
+  const fallback = requests.filter(file => file !== `${asset}.avif`)
+  if (browserName === 'webkit' && fallback.length) expect(fallback).toEqual([`${asset}.webp`])
+  else expect(fallback).toEqual([])
+  return { width: decoded.width, height: decoded.height }
+}
+
 for (const { width, height, theme, variant } of [
   { width: 390, height: 844, theme: 'light', variant: 768 },
   { width: 1280, height: 650, theme: 'dark', variant: 1280 },
   { width: 1440, height: 900, theme: 'light', variant: 1672 },
 ] as const) {
-  test(`only the selected campus asset loads initially at ${width} × ${height} in ${theme}`, async ({ page }) => {
+  test(`decodes the selected campus artwork at ${width} × ${height} in ${theme}`, async ({ page, browserName }) => {
     await page.setViewportSize({ width, height })
     await page.addInitScript(value => localStorage.setItem('unimatelk-theme', value), theme)
     await page.emulateMedia({ colorScheme: theme })
-    const requests: string[] = []
-    page.on('request', request => {
-      const path = new URL(request.url()).pathname
-      if (path.includes('/coastal-aurora/')) requests.push(path.split('/').at(-1)!)
-    })
+    const requests = campusRequests(page)
     await page.goto('/welcome/')
     const campus = page.locator('.coast-art img')
-    await campus.evaluate((img: HTMLImageElement) => img.decode())
-    expect(requests).toEqual([`campus-${theme}-${variant}.avif`])
+    const before = await expectCampusArtwork(campus, `campus-${theme}-${variant}`, requests, browserName)
+    requests.length = 0
     const other = theme === 'light' ? 'dark' : 'light'
     await page.getByRole('button', { name: `Switch to ${other} theme` }).click()
-    await expect.poll(() => campus.evaluate((img: HTMLImageElement) => img.currentSrc))
-      .toContain(`campus-${other}-${variant}.avif`)
-    await campus.evaluate((img: HTMLImageElement) => img.decode())
-    expect(requests).toEqual([`campus-${theme}-${variant}.avif`, `campus-${other}-${variant}.avif`])
+    await expect(page.locator('html')).toHaveAttribute('data-theme', other)
+    const after = await expectCampusArtwork(campus, `campus-${other}-${variant}`, requests, browserName)
+    expect(after).toEqual(before)
   })
 }
 
 test.describe('high-density mobile artwork', () => {
   test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 })
 
-  test('a portrait phone loads one mid-sized illustration', async ({ page }) => {
-    const requests: string[] = []
-    page.on('request', request => {
-      if (request.url().includes('/coastal-aurora/')) requests.push(request.url().split('/').at(-1)!)
-    })
+  test('a portrait phone decodes the mid-sized illustration and its WebP fallback', async ({ page, browserName }) => {
+    const requests = campusRequests(page)
     await page.emulateMedia({ colorScheme: 'dark' })
     await page.goto('/welcome/')
-    await page.locator('.coast-art img').evaluate((img: HTMLImageElement) => img.decode())
-    expect(requests).toEqual(['campus-dark-1280.avif'])
+    const campus = page.locator('.coast-art img')
+    await expectCampusArtwork(campus, 'campus-dark-1280', requests, browserName)
+    await page.locator('.coast-art source[type="image/avif"]').evaluate(source => source.setAttribute('type', 'image/unsupported'))
+    await expect.poll(() => campus.evaluate((image: HTMLImageElement) => image.currentSrc)).toMatch(/\/campus-dark-1280\.webp$/)
+    await campus.evaluate((image: HTMLImageElement) => image.decode())
+    await expect(campus).toBeVisible()
   })
 })
 

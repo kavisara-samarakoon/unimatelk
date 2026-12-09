@@ -1,7 +1,7 @@
 import { deferred } from './deferred.ts'
 import { expect, test, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import type { ConnectionPurpose, MatchRequestDto } from '../src/lib/api'
+import type { ConnectionPurpose, MatchCard, MatchRequestDto } from '../src/lib/api'
 
 const ONE_BY_ONE_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
@@ -17,18 +17,20 @@ type MockOptions = {
   firstMatchPhoto?: string
   secondMatchPhoto?: string
   accountPicture?: string
+  linkedPortrait?: string
   savedPhotos?: boolean
 }
 
 async function setupMockBackend(page: Page, opts: MockOptions = {}) {
   let isAuthed = opts.authenticated ?? false
+  const initialPortrait = opts.linkedPortrait ?? (opts.savedPhotos ? '/uploads/profiles/11/profile-11.png' : null)
   const user = {
     authenticated: true as const,
     id: 11,
     userId: 11,
     name: 'Kasun Perera',
     email: 'kasun@campus.invalid',
-    picture: opts.accountPicture ?? (opts.savedPhotos ? '/uploads/profiles/11/profile-11.png' : null),
+    picture: opts.accountPicture ?? initialPortrait,
     role: opts.approvedAdmin ? 'ADMIN' : 'STUDENT',
     status: 'ACTIVE' as const,
     approvedAdmin: opts.approvedAdmin ?? false,
@@ -45,9 +47,9 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
     genderPreference: 'ANY',
     moveInMonth: '2026-09',
     bio: 'Quiet student focused on coursework.',
-    profilePhotoPath: opts.savedPhotos ? '/uploads/profiles/11/profile-11.png' : opts.accountPicture ?? null,
+    profilePhotoPath: initialPortrait ?? opts.accountPicture ?? null,
     coverPhotoPath: opts.savedPhotos ? '/uploads/profiles/11/cover-11.png' : null,
-    hasOwnPortrait: opts.savedPhotos ?? false,
+    hasOwnPortrait: initialPortrait !== null,
     contactVisible: false,
     phone: '0770001122',
     facebookUrl: 'https://facebook.com/kasun',
@@ -200,9 +202,9 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
 
     if (path === '/api/profile/me/profile-photo' && req.method() === 'POST') {
       const nextUrl = '/uploads/profiles/11/profile-11.png'
+      if (profile.hasOwnPortrait && user.picture === profile.profilePhotoPath) user.picture = nextUrl
       profile.profilePhotoPath = nextUrl
       profile.hasOwnPortrait = true
-      user.picture = nextUrl
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ url: nextUrl }) })
       return
     }
@@ -475,8 +477,9 @@ for (const failure of ['404', 'decode', 'network'] as const) {
     await expect(failedAvatar).toHaveText('SM')
     await expect(failedAvatar).toHaveAttribute('aria-hidden', 'true')
     await expect(failedAvatar.locator('img')).toHaveCount(0)
-    const validAvatar = card('Student Match 2').getByRole('img', { name: 'Student Match 2 avatar' })
+    const validAvatar = card('Student Match 2').locator('.flow-peer-portrait img')
     await expect(validAvatar).toHaveJSProperty('naturalWidth', 1)
+    await expect(validAvatar).toHaveCSS('object-fit', 'cover')
     await expect(card('Student Match 3').locator('.avatar')).toHaveText('SM')
   })
 }
@@ -486,7 +489,7 @@ for (const previous of ['failed', 'pending'] as const) {
     const oldUrl = '/uploads/profiles/11/profile-10.png'
     const release = deferred<void>()
     const settled = deferred<void>()
-    await setupMockBackend(page, { authenticated: true, accountPicture: oldUrl })
+    await setupMockBackend(page, { authenticated: true, linkedPortrait: oldUrl })
     await page.route(`**${oldUrl}`, async route => {
       if (previous === 'pending') await release.promise
       await route.fulfill({ status: 404 }).catch(() => undefined)
@@ -578,19 +581,47 @@ test('UNI-QA-01-F003 offers no portrait removal for an account fallback', async 
 })
 
 test('F06 profile edit, safe URL validation, and PNG photo uploads', async ({ page }) => {
-  await setupMockBackend(page, { authenticated: true })
+  const linkedPortrait = '/uploads/profiles/11/profile-10.png'
+  await setupMockBackend(page, { authenticated: true, linkedPortrait })
+  const profileWrites: unknown[] = []
+  await page.route('**/api/my/profile', route => {
+    if (route.request().method() === 'PUT') profileWrites.push(route.request().postDataJSON())
+    return route.fallback()
+  })
   await page.goto('/welcome/profile')
 
+  const bio = 'Early riser looking for quiet roommates.'
+  const facebook = page.getByLabel('Facebook profile URL')
+  const save = page.getByRole('button', { name: 'Save profile' })
+  await page.getByLabel('Short bio').fill(bio)
   await page.getByRole('button', { name: 'Contact preferences' }).click()
-  await page.getByLabel('Facebook profile URL').fill('javascript:alert(1)')
-  await page.getByRole('button', { name: 'Save profile' }).click()
-  await expect(page.getByText(/without script schemes/i)).toBeVisible()
+  for (const invalid of ['javascript:alert(1)', 'http://facebook.com/kasun', 'https://facebook.com.example.invalid/kasun']) {
+    await facebook.fill(invalid)
+    await save.click()
+    await expect(facebook).toHaveAttribute('aria-invalid', 'true')
+    await expect(facebook).toHaveAccessibleDescription('Enter a valid link from facebook.com using HTTPS.')
+    await expect(facebook).toBeFocused()
+    await expect(page.getByRole('alert').filter({ hasText: 'Enter a valid link from facebook.com using HTTPS.' })).toBeVisible()
+    expect(profileWrites).toEqual([])
+  }
 
-  await page.getByLabel('Facebook profile URL').fill('https://facebook.com/kasun.perera')
-  await page.getByRole('button', { name: 'Personal details' }).click()
-  await page.getByLabel('Short bio').fill('Early riser looking for quiet roommates.')
-  await page.getByRole('button', { name: 'Save profile' }).click()
+  const valid = 'https://facebook.com/kasun.perera'
+  await facebook.fill(valid)
+  await save.click()
   await expect(page.getByText('Profile saved.')).toBeVisible()
+  await expect(facebook).not.toHaveAttribute('aria-invalid', 'true')
+  expect(profileWrites).toEqual([expect.objectContaining({ bio, facebookUrl: valid })])
+
+  const portrait = page.locator('.skybridge-portrait img')
+  const cover = page.getByRole('img', { name: 'Profile cover photograph' })
+  const accountAvatar = page.getByRole('button', { name: 'Account menu' }).locator('img')
+  const assertPhoto = async (image: typeof portrait, path: string) => {
+    await expect(image).toHaveAttribute('src', path)
+    await expect(image).toBeVisible()
+    await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1)
+    await image.evaluate((element: HTMLImageElement) => element.decode())
+  }
+  await assertPhoto(accountAvatar, linkedPortrait)
 
   await page.getByRole('button', { name: 'Academic & photographs', exact: true }).click()
   await page.locator('#upload-profile-photo').setInputFiles({
@@ -600,6 +631,8 @@ test('F06 profile edit, safe URL validation, and PNG photo uploads', async ({ pa
   })
   await expect(page.locator('.skybridge-upload-announcement').filter({ hasText: 'Profile photo updated.' })).toHaveAttribute('role', 'status')
   await expect(page.locator('.skybridge-photo-status')).toHaveCount(0)
+  await assertPhoto(portrait, '/uploads/profiles/11/profile-11.png')
+  await assertPhoto(accountAvatar, '/uploads/profiles/11/profile-11.png')
 
   await page.locator('#upload-cover-photo').setInputFiles({
     name: 'cover.png',
@@ -608,6 +641,15 @@ test('F06 profile edit, safe URL validation, and PNG photo uploads', async ({ pa
   })
   await expect(page.locator('.skybridge-upload-announcement').filter({ hasText: 'Cover photo updated.' })).toHaveAttribute('role', 'status')
   await expect(page.locator('.skybridge-photo-status')).toHaveCount(0)
+  await assertPhoto(cover, '/uploads/profiles/11/cover-11.png')
+
+  await page.reload()
+  await expect(page.getByLabel('Short bio')).toHaveValue(bio)
+  await page.getByRole('button', { name: 'Contact preferences' }).click()
+  await expect(facebook).toHaveValue(valid)
+  await assertPhoto(portrait, '/uploads/profiles/11/profile-11.png')
+  await assertPhoto(accountAvatar, '/uploads/profiles/11/profile-11.png')
+  await assertPhoto(cover, '/uploads/profiles/11/cover-11.png')
 })
 
 test('Living preferences opens from the account menu and saves a new rating', async ({ page }) => {
@@ -663,22 +705,23 @@ test('Living preferences keyboard choices preserve unset, saved values and reset
 
 test('Living preferences exposes loading, saving and errors accessibly', async ({ page }) => {
   await setupMockBackend(page, { authenticated: true })
-  const load = deferred()
+  const load = deferred<void>()
   await page.route('**/api/my/prefs', async (route) => {
     await load.promise
     await route.fallback()
-  }, { times: 1 })
+  })
   await page.goto('/welcome/preferences')
   await expect(page.getByRole('status').filter({ hasText: 'Loading preferences' })).toBeVisible()
   load.resolve()
   const noise = page.getByRole('radiogroup', { name: 'Noise tolerance' })
   await noise.getByText('Low noise', { exact: true }).click()
 
-  const save = deferred()
+  const save = deferred<void>()
   await page.route('**/api/my/prefs', async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback()
     await save.promise
     await route.fulfill({ status: 500, json: { message: 'Preferences could not be saved.' } })
-  }, { times: 1 })
+  })
   await page.getByRole('button', { name: 'Save preferences' }).click()
   await expect(page.getByRole('button', { name: 'Saving preferences…' })).toBeDisabled()
   await expect(page.getByRole('button', { name: 'Reset changes' })).toBeDisabled()
@@ -690,7 +733,7 @@ test('Living preferences exposes loading, saving and errors accessibly', async (
 
   await page.route('**/api/my/prefs', route => route.fulfill({
     status: 503, json: { message: 'Preferences could not be loaded.' },
-  }), { times: 1 })
+  }))
   await page.reload()
   await expect(page.getByRole('alert')).toContainText('Preferences could not be loaded.')
 })
@@ -776,7 +819,7 @@ test('Living preferences passes focused accessibility checks in both themes', as
   await setupMockBackend(page, { authenticated: true })
   await page.goto('/welcome/preferences')
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  for (const [width, height] of [[1366, 768], [390, 844]]) {
+  for (const [width, height] of [[1366, 768], [390, 844], [320, 568]] as const) {
     await page.setViewportSize({ width, height })
     for (const mode of ['dark', 'light']) {
       const html = page.locator('html')
@@ -785,6 +828,7 @@ test('Living preferences passes focused accessibility checks in both themes', as
       }
       await expect(html).toHaveAttribute('data-theme', mode)
       await expect(page.getByRole('radiogroup')).toHaveCount(7)
+      expect(await html.evaluate(element => element.scrollWidth)).toBe(width)
       const axe = await new AxeBuilder({ page }).include('.living-preferences')
         .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()
       expect(axe.violations, `${width}px ${mode}`).toEqual([])
@@ -938,16 +982,20 @@ test('QA02 comparison coverage separates unavailable scores from genuine zero an
   await page.goto('/welcome/dashboard')
   const suggestions = page.getByRole('region', { name: 'Roommate suggestions' })
   await expect(suggestions.getByText('0% match', { exact: true })).toBeVisible()
-  await expect(suggestions.getByText('0 of 7 preferences compared', { exact: true })).toBeVisible()
-  await expect(suggestions.getByText('Insufficient preference data', { exact: true })).toBeVisible()
+  await expect(suggestions.getByRole('link', { name: /Zero fixture.*0% match.*3 of 7 living preferences compared/ })).toBeVisible()
+  await expect(suggestions.getByRole('link', { name: /Unset fixture.*Insufficient preference data.*0 of 7 living preferences compared/ })).toBeVisible()
+  await expect(suggestions.getByText('Insufficient data', { exact: true })).toBeVisible()
 
   await page.goto('/welcome/discover')
   const zero = page.locator('.gallery-tile').filter({ hasText: 'Zero fixture' })
   const unset = page.locator('.gallery-tile').filter({ hasText: 'Unset fixture' })
-  await expect(zero.getByText('0%', { exact: true })).toBeVisible()
-  await expect(unset.getByText('No score', { exact: true })).toBeVisible()
-  await expect(unset.getByText('0 of 7 preferences compared', { exact: true })).toBeVisible()
+  await expect(zero.getByText('0% match', { exact: true })).toBeVisible()
+  await expect(unset.getByText('Insufficient data', { exact: true })).toBeVisible()
+  await expect(unset.getByRole('button', { name: 'Why matched' })).toHaveAccessibleDescription(
+    'Insufficient preference data. 0 of 7 preferences compared',
+  )
   const why = zero.getByRole('button', { name: 'Why matched' })
+  await expect(why).toHaveAccessibleDescription('0% match. 3 of 7 preferences compared · Based on shared answers')
   await why.focus()
   await page.keyboard.press('Enter')
   const dialog = page.getByRole('dialog')
@@ -968,7 +1016,7 @@ test('student profiles send explicit friend requests and Requests labels the pur
   await page.getByRole('link', { name: 'Sent', exact: true }).click()
   const sent = page.getByRole('article').filter({ hasText: 'Achini Jayawardena' })
   await expect(sent.getByText('Friend request', { exact: true })).toBeVisible()
-  await expect(sent.getByText(/^Sent /)).toBeVisible()
+  await expect(sent).toHaveAccessibleDescription(/Friend request.*Awaiting response.*Sent /)
 })
 
 function circleRequest(id: number, name: string, purpose: MatchRequestDto['purpose']): MatchRequestDto {
@@ -984,9 +1032,11 @@ test('Social Circle shows supported friend data, chat access, and navigable requ
   await page.goto('/welcome/friends')
   const nav = page.getByRole('navigation', { name: 'Connections pages' })
   await expect(page.getByRole('heading', { name: 'Friends · 1' })).toBeVisible()
-  await expect(page.getByText('Connection', { exact: true })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Connected Student', exact: true })).toHaveAttribute('href', '/welcome/people/24')
-  await expect(page.getByRole('link', { name: 'Open chat with Connected Student' })).toHaveAttribute('href', '/welcome/messages/41')
+  const friend = page.getByRole('article', { name: 'Connected Student' })
+  await expect(friend).toHaveAccessibleDescription(/Connection/)
+  await expect(friend.getByRole('link', { name: 'Connected Student', exact: true })).toHaveAttribute('href', '/welcome/people/24')
+  await expect(friend.getByRole('link', { name: 'Open chat with Connected Student' })).toHaveAttribute('href', '/welcome/messages/41')
+  await expect(friend).toHaveCSS('aspect-ratio', '4 / 5')
   await nav.getByRole('link', { name: 'Incoming' }).click()
   await expect(page.getByText('Older request', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Accept' })).toHaveCount(0)
@@ -1058,7 +1108,7 @@ test('Social Circle reconciles a failed cancel without replaying the write', asy
     await cancel.click()
     await expect(page.getByRole('alert')).toContainText('couldn’t confirm')
     await expect(cancel).toBeDisabled()
-    await expect(page.getByText('Awaiting response')).toBeVisible()
+    await expect(page.getByText('Awaiting response', { exact: true })).toBeVisible()
     release.resolve()
     await expect(cancel).toBeEnabled()
     expect(writes).toBe(1)
@@ -1139,6 +1189,172 @@ for (const [width, height] of VIEWPORTS) {
     }
   })
 }
+
+test('FU01 Dashboard suggestions keep score and identity readable across the supported widths', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const student = {
+    campus: 'Synthetic University of Applied Science and Community Research',
+    yearOfStudy: 4,
+    totalPreferenceCount: 7,
+    whyMatched: [],
+  }
+  const complete = { ...student, userId: 20, name: 'Alexandra Genevieve Samarawickrama',
+    matchPercent: 100, comparablePreferenceCount: 7, profilePhotoPath: '/uploads/profiles/20/profile-20.png' }
+  const limited = { ...student, userId: 21, name: 'Priya Longname', matchPercent: null, comparablePreferenceCount: 2,
+    profilePhotoPath: '/uploads/profiles/21/profile-21.png' }
+  const zero = { ...student, userId: 22, name: 'Jordan Taylor', matchPercent: 0, comparablePreferenceCount: 3 }
+  let items: MatchCard[] = [complete, limited, zero]
+  let unavailable = false
+  await page.route('**/api/matches/feed?*', route => unavailable ? route.fulfill({ status: 503, json: {} })
+    : route.fulfill({ json: { items } }))
+  await page.route('**/uploads/profiles/21/profile-21.png', route => route.fulfill({ status: 404 }))
+  await page.goto('/welcome/dashboard')
+  const region = page.getByRole('region', { name: 'Roommate suggestions' })
+  await expect(region.getByRole('heading', { level: 3 })).toHaveText([complete.name, limited.name, zero.name])
+  await expect(region.getByText('100% match', { exact: true })).toBeVisible()
+  await expect(region.getByText('0% match', { exact: true })).toBeVisible()
+  await expect(region.getByText('Limited data', { exact: true })).toBeVisible()
+  for (const [name, label, status, count] of [
+    [complete.name, '100% match', '100% match', 7],
+    [limited.name, 'Limited data', 'Limited preference data', 2],
+    [zero.name, '0% match', '0% match', 3],
+  ] as const) {
+    const card = region.getByRole('link', { name: new RegExp(name) })
+    await expect(card.locator('.flow-peer-identity > :not(.app-sr-only)')).toHaveText([name, label])
+    await expect(card).toHaveAccessibleName(new RegExp(`${name}.*${student.campus}.*Year 4.*${status}.*${count} of 7 living preferences compared`))
+  }
+  await expect(region.locator('.flow-peer-portrait img')).toHaveJSProperty('naturalWidth', 1)
+  await expect(region.locator('.avatar').filter({ hasText: /^PL$/ })).toBeVisible()
+  for (const [width, height, expectedCardWidth, nameSize, matchSize] of [
+    [1440, 900, 176, 15, 13], [1366, 768, 144.3, 13.8, 12.05],
+    [1366, 600, 112, 13, 11.5], [1024, 768, 144.3, 13.8, 12.05],
+    [768, 1024, 152, 13, 11.5], [390, 844, 110.3, 13, 11.5], [320, 568, 89.3, 13, 11.5],
+  ] as const) {
+    await page.setViewportSize({ width, height })
+    for (const theme of ['dark', 'light']) {
+      const html = page.locator('html')
+      if (await html.getAttribute('data-theme') !== theme) {
+        await page.getByRole('button', { name: 'Switch to ' + theme + ' theme' }).click()
+      }
+      await expect(html).toHaveAttribute('data-theme', theme)
+      expect(await html.evaluate(element => element.scrollWidth)).toBe(width)
+      const accessibleDetails = region.locator('.flow-peer .app-sr-only').first()
+      await expect(accessibleDetails).toHaveCSS('position', 'absolute')
+      await expect(accessibleDetails).toHaveCSS('clip-path', 'inset(50%)')
+      await expect(region.getByRole('heading', { name: complete.name })).toHaveCSS('color', 'rgb(255, 249, 245)')
+      await expect(region.getByText('Limited data', { exact: true })).toHaveCSS('color', 'rgb(255, 249, 245)')
+      const sizes = await region.locator('.flow-peer').evaluateAll(cards =>
+        cards.map(card => {
+          const { x, y, width, height, bottom } = card.getBoundingClientRect()
+          const portrait = card.querySelector('.avatar')!.getBoundingClientRect()
+          const details = card.querySelector('.flow-peer-identity')!.getBoundingClientRect()
+          const nameSize = parseFloat(getComputedStyle(card.querySelector('h3')!).fontSize)
+          const matchSize = parseFloat(getComputedStyle(card.querySelector('.flow-match')!).fontSize)
+          return { x, y, width, height, bottom, portrait: portrait.toJSON(), detailsBottom: details.bottom, nameSize, matchSize }
+        }))
+      expect(sizes).toHaveLength(3)
+      for (const [index, size] of sizes.entries()) {
+        expect(size.portrait).toMatchObject({ x: size.x, y: size.y, width: size.width, height: size.height })
+        expect(size.detailsBottom).toBeCloseTo(size.bottom)
+        expect(size.width / size.height).toBeCloseTo(4 / 5)
+        expect(size.width).toBeCloseTo(expectedCardWidth, 0)
+        expect(size.nameSize).toBeCloseTo(nameSize, 1)
+        expect(size.matchSize).toBeCloseTo(matchSize, 1)
+        const previous = sizes[index - 1]
+        if (previous) {
+          expect(size.y).toBeCloseTo(previous.y)
+          expect(size.x - (previous.x + previous.width)).toBeCloseTo(width <= 576 ? 10 : 12)
+        }
+      }
+      if ([900, 768].includes(height)) expect(sizes.every(card => card.y >= 0 && card.bottom <= height)).toBe(true)
+    }
+  }
+  const link = region.getByRole('link', { name: new RegExp(complete.name) })
+  await page.keyboard.press('Tab')
+  await link.focus()
+  await expect(link).toBeFocused()
+  await expect(link).toHaveCSS('outline-style', 'solid')
+  await expect(link).toHaveAttribute('href', '/welcome/people/20')
+  items = [{ ...zero, yearOfStudy: 0, matchPercent: null, comparablePreferenceCount: 0 }]
+  await page.reload()
+  await expect(region.getByRole('heading', { level: 3 })).toHaveCount(1)
+  await expect(region.getByText('Insufficient data', { exact: true })).toBeVisible()
+  await expect(region.getByRole('link', { name: new RegExp(zero.name) })).toHaveAccessibleName(
+    `${zero.name} ${student.campus}. Insufficient preference data. 0 of 7 living preferences compared`,
+  )
+  items = []
+  await page.reload()
+  await expect(region.getByText('No roommate suggestions yet.')).toBeVisible()
+  unavailable = true
+  await page.reload()
+  await expect(region.getByText('Suggestions are unavailable right now.')).toBeVisible()
+})
+
+test('FU08 Dashboard keeps the ranked zero-to-five response and requests only five', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  const matches = Array.from({ length: 5 }, (_, index) => ({
+    userId: 20 + index, name: `Ranked student ${index + 1}`, matchPercent: 100 - index,
+    comparablePreferenceCount: 7, totalPreferenceCount: 7, whyMatched: [],
+  }))
+  let returned = 0
+  await page.route('**/api/matches/feed?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    expect(params.get('page')).toBe('0')
+    expect(params.get('size')).toBe('5')
+    return route.fulfill({ json: { items: matches.slice(0, returned), total: returned, page: 0, size: 5 } })
+  })
+  const region = page.getByRole('region', { name: 'Roommate suggestions' })
+  for (returned = 0; returned <= matches.length; returned++) {
+    await page.goto('/welcome/dashboard')
+    if (returned === 0) {
+      await expect(region.getByText('No roommate suggestions yet.')).toBeVisible()
+      await expect(region.getByRole('link', { name: 'View all' })).toHaveCount(0)
+    } else {
+      await expect(region.getByRole('heading', { level: 3 })).toHaveText(matches.slice(0, returned).map(item => item.name))
+    }
+  }
+})
+
+test('FU08 Dashboard resizes the ranked prefix without refetching and retains keyboard focus', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await page.setViewportSize({ width: 2560, height: 1440 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const matches = Array.from({ length: 5 }, (_, index) => ({
+    userId: 20 + index, name: `Ranked student ${index + 1}`, matchPercent: 100 - index,
+    comparablePreferenceCount: 7, totalPreferenceCount: 7, whyMatched: [],
+  }))
+  let reads = 0
+  await page.route('**/api/matches/feed?*', route => {
+    reads++
+    return route.fulfill({ json: { items: matches, total: 6, page: 0, size: 5 } })
+  })
+  await page.goto('/welcome/dashboard')
+  const region = page.getByRole('region', { name: 'Roommate suggestions' })
+  const checkPrefix = async (count: number) => {
+    await expect(region.getByRole('heading', { level: 3 })).toHaveText(matches.slice(0, count).map(item => item.name))
+    expect(await region.locator('.flow-peer').evaluateAll(cards => cards.every(card =>
+      card.getBoundingClientRect().top === cards[0]?.getBoundingClientRect().top))).toBe(true)
+  }
+  await checkPrefix(5)
+  await region.getByRole('link', { name: /Ranked student 5/ }).focus()
+  const list = region.getByRole('list')
+  for (const available of [927.875, 928, 927.875, 928]) {
+    await list.evaluate((element, width) => { element.style.width = `${width}px` }, available)
+    await checkPrefix(available < 928 ? 4 : 5)
+    await expect(region.getByRole('link', { name: /Ranked student 4/ })).toBeFocused()
+  }
+  await list.evaluate(element => { element.style.removeProperty('width') })
+  for (const [width, height, count] of [[1440, 900, 4], [1366, 768, 5], [1024, 768, 3], [390, 844, 3], [2560, 1440, 5]] as const) {
+    await page.setViewportSize({ width, height })
+    await checkPrefix(count)
+  }
+  expect(reads).toBe(1)
+  await expect(region.getByRole('link', { name: 'View all' })).toHaveAttribute('href', '/welcome/discover')
+  await region.getByRole('link', { name: /Ranked student 5/ }).press('Enter')
+  await expect(page).toHaveURL(/\/welcome\/people\/24$/)
+})
 
 for (const mode of ['light', 'dark'] as const) {
   test(`WCAG 2.2 AA axe audit and runtime errors stay clean across app routes in ${mode} mode`, async ({ page }) => {
@@ -1280,6 +1496,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.evaluate(() => document.fonts.ready)
       const tracked = [first, crop, first.getByRole('link', { name: /View profile/ }), next]
       const before = await Promise.all(tracked.map(node => node.boundingBox()))
+      expect(before[1]!.width / before[1]!.height).toBeCloseTo(4 / 5, 2)
 
       release.resolve()
       await photo.evaluate(img => (img as HTMLImageElement).decode())
@@ -1726,20 +1943,42 @@ test('UXR-02 rapid theme choices settle on the final campus illustration and pre
   expect(await page.locator('.entry-art').evaluate(element => getComputedStyle(element, '::before').transitionDuration)).toBe('0s')
 })
 
-test('UXR-02 simulated 200% zoom keeps sign-up controls reachable', async ({ page }) => {
+test('UXR-02 simulated 200% zoom keeps sign-up controls reachable', async ({ page, browserName }) => {
   await setupMockBackend(page)
-  const cdp = await page.context().newCDPSession(page)
-  try {
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 683, height: 300, deviceScaleFactor: 2, mobile: false })
-    await page.goto('/welcome/register')
+  // Match the CSS viewport of a 1366 × 600 window at 200% for cross-engine reflow coverage.
+  await page.setViewportSize({ width: 683, height: 300 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/welcome/register')
+  for (const theme of ['dark', 'light']) {
+    if (theme === 'light') {
+      await page.getByRole('button', { name: 'Switch to light theme' }).click()
+      await page.reload()
+    }
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    const name = page.getByLabel('Full name')
+    const password = page.getByLabel('Password', { exact: true })
     const submit = page.getByRole('button', { name: 'Create account', exact: true })
-    await submit.scrollIntoViewIfNeeded()
-    await expect(submit).toBeInViewport()
-    await submit.focus()
-    await expect(submit).toBeFocused()
+    await name.focus()
+    await expect(name).toBeInViewport({ ratio: 1 })
+    const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
+    for (const control of [page.getByLabel('Email', { exact: true }), password,
+      page.getByRole('button', { name: 'Show password', exact: true }),
+      page.getByLabel('Confirm password', { exact: true }),
+      page.getByRole('button', { name: 'Show password confirmation', exact: true }), submit]) {
+      await page.keyboard.press(tab)
+      await expect(control).toBeFocused()
+      await expect(control).toBeInViewport({ ratio: 0.5 })
+      await control.scrollIntoViewIfNeeded()
+      await expect(control).toBeInViewport({ ratio: 1 })
+    }
+    await expect(submit).toBeEnabled()
+    await page.keyboard.press('Enter')
+    await expect(name).toHaveAttribute('aria-invalid', 'true')
+    await expect(password).toHaveAccessibleDescription(/at least 8 characters/i)
+    const passwordFeedback = page.getByRole('alert').filter({ hasText: /at least 8 characters/i })
+    await passwordFeedback.scrollIntoViewIfNeeded()
+    await expect(passwordFeedback).toBeInViewport({ ratio: 1 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(683)
-  } finally {
-    await cdp.detach()
   }
 })
 
@@ -2308,17 +2547,30 @@ test('Skybridge R02 keeps localized contrast support on upload and save announce
 test('Skybridge R04 changes only the initials foreground across themes', async ({ page }) => {
   await setupMockBackend(page, { authenticated: true })
   await page.addInitScript(() => localStorage.setItem('unimatelk-theme', 'light'))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/welcome/profile')
-  const portrait = page.locator('.skybridge-portrait')
+  const portrait = page.locator('.skybridge-portrait:visible')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await expect(portrait).toBeVisible()
   await expect(portrait).toHaveText('KP')
+  await page.evaluate(() => document.fonts.ready)
   const material = (element: Element) => {
     const style = getComputedStyle(element)
     const { width, height } = element.getBoundingClientRect()
-    return { color: style.color, fill: style.backgroundImage, width, height }
+    return { color: style.color, fill: style.backgroundImage, shadow: style.boxShadow,
+      radius: style.borderRadius, width, height }
   }
+  await expect.poll(() => portrait.evaluate(element => {
+    const { width, height } = element.getBoundingClientRect()
+    return width > 0 && height > 0 && getComputedStyle(element).backgroundImage.includes('gradient(')
+  })).toBe(true)
   const light = await portrait.evaluate(material)
+  expect(light.width).toBeGreaterThan(0)
+  expect(light.height).toBeGreaterThan(0)
   await page.getByRole('button', { name: /switch to dark theme/i }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect(portrait).toBeVisible()
+  await expect(portrait).not.toHaveCSS('color', light.color)
   const dark = await portrait.evaluate(material)
   expect(dark.color).not.toBe(light.color)
   expect(dark).toEqual({ ...light, color: dark.color })

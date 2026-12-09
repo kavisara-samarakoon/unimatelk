@@ -128,12 +128,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [cancelRead, publish, setLogoutPhase])
 
-  const onLanding = pathname === '/'
   useEffect(() => {
-    if (onLanding || current.current.status !== 'idle') return
+    if (current.current.status !== 'idle') return
     void checkSession('initial')
     return cancelRead
-  }, [onLanding, checkSession, cancelRead])
+  }, [checkSession, cancelRead])
 
   // A completion from an earlier render cannot use a later session's authority.
   const refresh = async () => {

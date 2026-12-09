@@ -1,14 +1,16 @@
-import { useEffect, useId, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { AppShell } from '../components/AppShell'
 import { FlowIcon } from '../components/FlowIcon'
 import { Avatar } from '../components/ui'
 import { api, ApiError, type ChatRoomCard, type MatchCard, type MyProfile } from '../lib/api'
-import { matchCoverageLabel, matchScoreLabel } from '../lib/matchComparison'
+import { matchScoreLabel } from '../lib/matchComparison'
 import { safeAvatarUrl } from '../lib/media'
 import { useSession } from '../lib/session'
 import { useTheme } from '../lib/theme'
 import '../styles/flow-dashboard.css'
+
+const RECOMMENDATION_LIMIT = 5
 
 function profileCompletion(profile: MyProfile) {
   const fields = [profile.name, profile.campus, profile.faculty, profile.degree, profile.yearOfStudy,
@@ -138,12 +140,15 @@ function Dashboard({ firstName }: { firstName?: string }) {
   const navigate = useNavigate()
   const [summary, setSummary] = useState<Summary | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const [fittingCount, setFittingCount] = useState(1)
+  const peers = useRef<HTMLUListElement>(null)
+  const matches = summary?.matches
 
   useEffect(() => {
     const controller = new AbortController()
     const signal = controller.signal
     void Promise.allSettled([
-      api.myProfile(signal), api.matchFeed({ page: 0, size: 3 }, signal),
+      api.myProfile(signal), api.matchFeed({ page: 0, size: RECOMMENDATION_LIMIT }, signal),
       api.incomingRequests(signal), api.outgoingRequests(signal), api.chatRooms(signal),
     ] as const).then(results => {
       if (signal.aborted) return
@@ -154,7 +159,7 @@ function Dashboard({ firstName }: { firstName?: string }) {
       const [profile, matches, incoming, outgoing, rooms] = results
       setSummary({
         profile: profile.status === 'fulfilled' ? profile.value : undefined,
-        matches: matches.status === 'fulfilled' ? matches.value.items.slice(0, 3) : undefined,
+        matches: matches.status === 'fulfilled' ? matches.value.items.slice(0, RECOMMENDATION_LIMIT) : undefined,
         incoming: incoming.status === 'fulfilled' ? incoming.value.length : undefined,
         outgoing: outgoing.status === 'fulfilled' ? outgoing.value.length : undefined,
         rooms: rooms.status === 'fulfilled' ? rooms.value : undefined,
@@ -163,6 +168,40 @@ function Dashboard({ firstName }: { firstName?: string }) {
     })
     return () => controller.abort()
   }, [attempt, navigate])
+
+  useLayoutEffect(() => {
+    const list = peers.current
+    const first = list?.firstElementChild
+    const returnedCount = matches?.length ?? 0
+    if (!list || !first || !returnedCount) return
+    let previous: number | undefined
+
+    const measure = () => {
+      const style = getComputedStyle(list)
+      const available = list.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+        - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth)
+      const card = first.getBoundingClientRect().width
+      if (available <= 0 || card <= 0) return
+      const gap = parseFloat(style.columnGap)
+      const limit = Number(style.getPropertyValue('--flow-peer-limit')) || RECOMMENDATION_LIMIT
+      // Allow for subpixel layout quantization when a card ends exactly at the row edge.
+      const fit = Math.floor((available + gap + .02) / (card + gap))
+      const count = Math.min(returnedCount, limit, Math.max(1, fit))
+      if (count === previous) return
+      previous = count
+      const active = document.activeElement
+      if (active && [...list.children].slice(count).some(item => item.contains(active))) {
+        list.children[count - 1]?.querySelector('a')?.focus({ preventScroll: true })
+      }
+      setFittingCount(count)
+    }
+
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(list)
+    observer.observe(first)
+    return () => observer.disconnect()
+  }, [matches])
 
   const requestsKnown = summary?.incoming !== undefined && summary.outgoing !== undefined
   const requestText = requestsKnown
@@ -194,17 +233,29 @@ function Dashboard({ firstName }: { firstName?: string }) {
             <section aria-labelledby="flow-suggestions-title" className="flow-recommendations">
               <div className="flow-section-title">
                 <span className="flow-icon-tile"><FlowIcon name="people"/></span>
-                <div><h2 id="flow-suggestions-title">Roommate suggestions</h2><p>Explore eligible students and compare shared preferences.</p></div>
+                <div><h2 id="flow-suggestions-title">Roommate suggestions</h2></div>
                 {!!summary?.matches?.length && <Link to="/discover" className="flow-view-all">View all <FlowIcon name="arrow"/></Link>}
               </div>
-              {summary?.matches?.length ? <ul className="flow-peers">
-                {summary.matches.map(peer => (
+              {matches?.length ? <ul className="flow-peers" ref={peers}>
+                {matches.slice(0, fittingCount).map(peer => (
                   <li key={peer.userId}><Link className="flow-peer" to={`/people/${peer.userId}`}>
-                    <Avatar src={safeAvatarUrl(peer.profilePhotoPath)} name={peer.name} size="lg"/>
-                    <div><h3>{peer.name}</h3>
-                      <p>{[peer.campus, peer.yearOfStudy && `Year ${peer.yearOfStudy}`].filter(Boolean).join(' · ')}</p>
-                      <span className="flow-match">{matchScoreLabel(peer)}</span>
-                      <p>{matchCoverageLabel(peer)}</p>
+                    <span className="flow-peer-portrait" aria-hidden="true">
+                      <Avatar src={safeAvatarUrl(peer.profilePhotoPath)} name={peer.name} size="md"/>
+                    </span>
+                    <div className="flow-peer-identity">
+                      <h3>{peer.name}</h3>
+                      <p className="flow-match" data-score={peer.matchPercent !== null} aria-hidden="true">
+                        {peer.matchPercent !== null ? matchScoreLabel(peer)
+                          : peer.comparablePreferenceCount === 0 ? 'Insufficient data' : 'Limited data'}
+                      </p>
+                      <span className="app-sr-only">
+                        {[
+                          peer.campus,
+                          peer.yearOfStudy ? `Year ${peer.yearOfStudy}` : null,
+                          matchScoreLabel(peer),
+                          `${peer.comparablePreferenceCount} of ${peer.totalPreferenceCount} living preferences compared`,
+                        ].filter(Boolean).join('. ')}
+                      </span>
                     </div>
                   </Link></li>
                 ))}

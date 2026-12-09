@@ -7,9 +7,15 @@ type ImageUpload =
   | { status: 'saved'; message: ChatMessageDto }
   | { status: 'failed'; warning: string }
 
+export type TextSubmission = {
+  status: 'pending' | 'unconfirmed' | 'rejected'
+  content: string
+}
+
 type RoomComposer = {
   draft?: string
-  submission?: string
+  submission?: TextSubmission
+  confirmedText?: ChatMessageDto
   upload?: ImageUpload
 }
 
@@ -34,7 +40,7 @@ function createComposerStore() {
     update(roomId: number, patch: Partial<RoomComposer>) {
       const next = new Map(rooms)
       const room = { ...rooms.get(roomId), ...patch }
-      if (room.draft || room.submission || room.upload) next.set(roomId, room)
+      if (room.draft || room.submission || room.confirmedText || room.upload) next.set(roomId, room)
       else next.delete(roomId)
       publish(next)
     },
