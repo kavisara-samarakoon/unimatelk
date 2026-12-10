@@ -1618,3 +1618,81 @@ test('live unread pulse waits for its persisted message through stale inbox read
     gate.resolve()
   }
 })
+
+const pinLimitRooms = Array.from({ length: 6 }, (_, i) => ({
+  roomId: 501 + i, otherUserId: 30 + i, otherName: 'Pin Student ' + (i + 1),
+}))
+
+test('Messages limits pins to four, preserves the current shortcut, and saves a replacement', async ({ page }) => {
+  await setupFullMockStack(page)
+  await page.route('**/api/chat/rooms', route => route.fulfill({ json: pinLimitRooms }))
+  await page.goto('/welcome/messages/501')
+  const rail = page.locator('.chat-room-list')
+  const quick = page.getByRole('region', { name: 'Current and pinned conversations' })
+  const pin = page.getByRole('button', { name: 'Pin chat', exact: true })
+  const unpin = page.getByRole('button', { name: 'Unpin chat', exact: true })
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('unimatelk:message-pins:11') ?? 'null'))
+  const openChat = (name: string) => rail.getByRole('link', { name }).click()
+
+  for (const { otherName } of pinLimitRooms.slice(0, 4)) {
+    await openChat(otherName)
+    await pin.click()
+    await expect(unpin).toBeVisible()
+  }
+  const initial = { version: 1, rooms: [501, 502, 503, 504] }
+  expect(await saved()).toEqual(initial)
+  await openChat('Pin Student 5')
+  await expect(quick.getByRole('link').first()).toHaveAccessibleName('Pin Student 5')
+  await expect(quick.getByRole('link')).toHaveCount(5)
+  await pin.evaluate(control => {
+    const button = control as HTMLButtonElement
+    button.click()
+    button.click()
+  })
+  await expect(page.getByRole('status').filter({
+    hasText: 'You can pin up to 4 chats. Unpin a chat to pin another.',
+  })).toBeVisible()
+  await expect(pin).toHaveAttribute('aria-pressed', 'false')
+  expect(await saved()).toEqual(initial)
+
+  await openChat('Pin Student 2')
+  await unpin.click()
+  await expect(pin).toBeVisible()
+  await openChat('Pin Student 5')
+  // Two same-turn toggles should cancel each other even before a render.
+  await pin.evaluate(control => {
+    const button = control as HTMLButtonElement
+    button.click()
+    button.click()
+  })
+  expect(await saved()).toEqual({ version: 1, rooms: [501, 503, 504] })
+  await pin.click()
+  await expect(unpin).toBeVisible()
+  await page.reload()
+  await expect(unpin).toBeVisible()
+  await openChat('Pin Student 6')
+  await expect(quick.getByRole('link')).toHaveCount(5)
+  const shortcuts = quick.getByRole('link')
+  for (const [index, name] of ['Pin Student 6', 'Pin Student 1', 'Pin Student 3', 'Pin Student 4', 'Pin Student 5'].entries()) {
+    await expect(shortcuts.nth(index)).toHaveAccessibleName(name)
+  }
+  expect(await saved()).toEqual({ version: 1, rooms: [501, 503, 504, 505] })
+})
+
+test('Messages restores only the first four valid unique pins for the signed-in account', async ({ page }) => {
+  await setupFullMockStack(page)
+  await page.route('**/api/chat/rooms', route => route.fulfill({ json: pinLimitRooms }))
+  await page.addInitScript(() => {
+    localStorage.setItem('unimatelk:message-pins:11', JSON.stringify({
+      version: 1, rooms: [504, 504, '501', -1, 502, 0, 501, 503, 505, 506],
+    }))
+    localStorage.setItem('unimatelk:message-pins:30', JSON.stringify({ version: 1, rooms: [505] }))
+  })
+  await page.goto('/welcome/messages/506')
+  const shortcuts = page.getByRole('region', { name: 'Current and pinned conversations' }).getByRole('link')
+  await expect(shortcuts).toHaveCount(5)
+  for (const [index, name] of ['Pin Student 6', 'Pin Student 4', 'Pin Student 2', 'Pin Student 1', 'Pin Student 3'].entries()) {
+    await expect(shortcuts.nth(index)).toHaveAccessibleName(name)
+  }
+  await expect(page.getByRole('button', { name: 'Pin chat', exact: true })).toHaveAttribute('aria-pressed', 'false')
+})

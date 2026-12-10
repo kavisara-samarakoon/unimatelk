@@ -35,7 +35,7 @@ import { useTheme } from '../lib/theme'
 import { FlowIcon } from '../components/FlowIcon'
 import { MessageAvatar } from '../components/MessageAvatar'
 import { useMessageComposer, type TextSubmission } from '../lib/messageComposer'
-import { readMessagePins, writeMessagePins } from '../lib/messagePins'
+import { MAX_MESSAGE_PINS, readMessagePins, writeMessagePins } from '../lib/messagePins'
 import { useChatRead } from '../lib/chatRead'
 import '../styles/open-conversation.css'
 
@@ -216,6 +216,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
   const [checkingHistory, setCheckingHistory] = useState(false)
   const [historyNotice, setHistoryNotice] = useState('')
   const [pins, setPins] = useState(() => readMessagePins(currentUserId))
+  const latestPins = useRef(pins)
   const [pinNotice, setPinNotice] = useState('')
   const [query, setQuery] = useState('')
   const [inboxRevision, setInboxRevision] = useState(0)
@@ -740,7 +741,15 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
 
   function togglePin(roomId: number) {
     if (!visibleRooms.some(room => room.roomId === roomId)) return
-    const next = pins.includes(roomId) ? pins.filter(id => id !== roomId) : [...pins, roomId]
+    const previous = latestPins.current
+    const wasPinned = previous.includes(roomId)
+    if (!wasPinned && previous.length >= MAX_MESSAGE_PINS) {
+      setPinNotice('You can pin up to 4 chats. Unpin a chat to pin another.')
+      return
+    }
+    // Update synchronously so another click can see the latest pins before React renders.
+    const next = wasPinned ? previous.filter(id => id !== roomId) : [...previous, roomId]
+    latestPins.current = next
     setPins(next)
     setPinNotice(writeMessagePins(currentUserId, next) ? '' : 'Pins are available until you leave this workspace.')
   }
