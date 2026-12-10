@@ -2,23 +2,72 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 import { EntryLayout, GoogleHandoff, PasswordInput } from '../components/EntryLayout'
 import { Button, Field, StatusBanner } from '../components/ui'
-import { api, ApiError } from '../lib/api'
+import { api, ApiError, isProfileOnboardingComplete } from '../lib/api'
 import { LogoutFeedback, useSession } from '../lib/session'
 import { RecoveryEntry } from './PasswordRecoveryPages'
 
 function sanitizeNextPath(raw: string | null): string {
-  if (!raw?.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) return '/dashboard'
-  const { pathname, search } = new URL(raw, 'https://unimatelk.invalid')
+  if (!raw?.startsWith('/') || raw.startsWith('//') || raw.includes('\\') ||
+      Array.from(raw).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) return '/dashboard'
+  const origin = 'https://unimatelk.invalid'
+  const { pathname, search, origin: targetOrigin } = new URL(raw, origin)
+  if (targetOrigin !== origin || pathname.startsWith('//')) return '/dashboard'
   if (/^\/(?:signin|register|verify-email|migrate-account)\/?$/i.test(pathname)) {
     return '/dashboard'
   }
   return pathname + search
 }
 
+function googleFeedback(outcome: string | null) {
+  switch (outcome) {
+    case 'cancelled': return 'Google sign-in was cancelled. Try again or sign in with email.'
+    case 'existing': return 'If you already have a UniMateLK account, use your existing sign-in method.'
+    case 'mailbox': return 'UniMateLK can’t confirm ownership of this address through Google. Create an account with email and follow the verification link we send you.'
+    case 'unavailable': return 'Google sign-in is unavailable right now. You can still sign in with email.'
+    case 'failed':
+    case 'success': return 'Google sign-in could not be completed. Try again or use your existing sign-in method.'
+    default: return null
+  }
+}
+
+function GoogleSignInContinuation({ next }: { next: string }) {
+  const [destination, setDestination] = useState<string | null>(null)
+  const [error, setError] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void api.myProfile(controller.signal).then(
+      profile => {
+        if (!controller.signal.aborted) setDestination(isProfileOnboardingComplete(profile) ? next : '/onboarding')
+      },
+      () => { if (!controller.signal.aborted) setError(true) },
+    )
+    return () => controller.abort()
+  }, [attempt, next])
+
+  if (destination) return <Navigate to={destination} replace />
+  return (
+    <EntryLayout kind="signin">
+      <section className="entry-panel" aria-labelledby="google-signin-title">
+        <h1 id="google-signin-title" className="entry-title">Sign in to UniMateLK</h1>
+        {error ? <>
+          <StatusBanner kind="warning"><p>Couldn’t load your profile. Try again to continue.</p></StatusBanner>
+          <Button kind="secondary" onClick={() => {
+            setError(false)
+            setAttempt(current => current + 1)
+          }}>Try again</Button>
+        </> : <p role="status">Loading your profile…</p>}
+      </section>
+    </EntryLayout>
+  )
+}
+
 export function SignInPage() {
   const session = useSession()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
+  const google = searchParams.get('google')
   const freshSignIn = searchParams.get('verified') === '1' && searchParams.get('next') === '/onboarding'
   const nextPath = sanitizeNextPath(searchParams.get('next'))
 
@@ -32,12 +81,14 @@ export function SignInPage() {
     document.title = 'Sign in — UniMateLK'
   }, [])
 
-  if (session.status === 'authenticated' && !session.logoutError && !freshSignIn) {
+  if (session.status === 'authenticated' && !session.logoutError && !freshSignIn && google !== 'conflict') {
+    if (google === 'success') return <GoogleSignInContinuation key={session.user.userId} next={nextPath} />
     return <Navigate to={nextPath} replace />
   }
 
-  const needsSignOut = session.status === 'verification_required' || (freshSignIn &&
-    (session.status === 'authenticated' || session.status === 'restricted'))
+  const needsSignOut = google === 'conflict' || session.status === 'verification_required' ||
+    session.status === 'restricted' || (freshSignIn && session.status === 'authenticated')
+  const providerFeedback = google === 'success' && session.status !== 'anonymous' ? null : googleFeedback(google)
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -94,11 +145,18 @@ export function SignInPage() {
         )}
 
         {needsSignOut && <StatusBanner kind="warning">
-          <p>{session.status === 'verification_required' ? session.error : 'Sign out of the active session before using your new account.'}</p>
-          <Button type="button" kind="secondary" size="sm" onClick={() => void session.logout()}>Sign out</Button>
+          <p>{session.status === 'verification_required' ? session.error : 'Sign out of the active session before continuing.'}</p>
+          <Button type="button" kind="secondary" size="sm" onClick={() => void session.logout().then(confirmed => {
+            if (confirmed && google === 'conflict') {
+              const params = new URLSearchParams(searchParams)
+              params.delete('google')
+              navigate({ search: params.toString() }, { replace: true })
+            }
+          })}>Sign out</Button>
         </StatusBanner>}
 
         <LogoutFeedback />
+        {providerFeedback && <StatusBanner kind="warning"><p>{providerFeedback}</p></StatusBanner>}
         {session.status === 'anonymous' && session.error && (
           <StatusBanner kind="warning"><p>{session.error}</p></StatusBanner>
         )}
@@ -163,10 +221,11 @@ export function SignInPage() {
           </Button>
         </form>
 
-        {!freshSignIn && (session.identityMode === 'compatibility' || session.identityMode === 'checking') &&
-          (session.status === 'anonymous' || session.status === 'idle' || session.status === 'loading') && (
-          <GoogleHandoff pending={session.status !== 'anonymous' || session.identityMode !== 'compatibility'} />
-        )}
+        {!freshSignIn && session.identityMode !== 'unavailable' &&
+          (session.status === 'anonymous' || session.status === 'idle' || session.status === 'loading') &&
+          !session.error && !session.logoutError && !needsSignOut && !conflictSession &&
+          <GoogleHandoff next={nextPath === '/dashboard' ? undefined : nextPath}
+            pending={session.status !== 'anonymous' || session.identityMode === 'checking' || submitting} />}
 
         <p className="entry-switch">
           New to UniMateLK?{' '}

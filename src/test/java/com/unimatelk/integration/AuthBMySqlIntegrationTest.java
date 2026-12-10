@@ -346,7 +346,7 @@ class AuthBMySqlIntegrationTest {
     }
 
     @Test
-    void protectedMediaAndBothGoogleEntrypointsFailClosedInEnforcement() throws Exception {
+    void protectedMediaRemainsPrivateAndUnconfiguredGoogleReturnsToSignIn() throws Exception {
         try (var browser = new Browser()) {
             for (String path : List.of("/uploads/profile_1_123.png", "/uploads/profiles/1/profile-123.png",
                     "/uploads/chat/1/u1-123.png")) {
@@ -354,9 +354,11 @@ class AuthBMySqlIntegrationTest {
                 assertEquals(401, browser.call("HEAD", path, null, false).statusCode());
             }
             for (String path : List.of("/oauth2/authorization/google", "/login/oauth2/code/google")) {
-                var denied = browser.call("GET", path, null, false);
-                assertTrue(denied.statusCode() == 401 || denied.statusCode() == 403);
-                assertTrue(denied.headers().firstValue("Location").isEmpty());
+                var redirect = browser.call("GET", path, null, false);
+                assertEquals(302, redirect.statusCode());
+                var location = URI.create(redirect.headers().firstValue("Location").orElseThrow());
+                assertEquals("/welcome/signin", location.getRawPath());
+                assertEquals("google=unavailable", location.getRawQuery());
             }
         }
     }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, Navigate } from 'react-router'
 import { EnrollmentPanel } from '../components/EnrollmentPanel'
+import { GoogleHandoff } from '../components/EntryLayout'
 import { Button, Field, StatusBanner } from '../components/ui'
 import { api, ApiError } from '../lib/api'
 import { LogoutFeedback, useSession } from '../lib/session'
@@ -123,6 +124,8 @@ export function EmailEnrollment() {
           </Field>
           <Button type="submit" fullWidth loading={pending}>{pending ? 'Requesting…' : 'Continue with email'}</Button>
         </form>
+        {(session.status === 'anonymous' || session.status === 'idle' || session.status === 'loading') &&
+          !session.error && !session.logoutError && <GoogleHandoff pending={session.status !== 'anonymous' || pending} />}
       </>}
       <p className="entry-switch">Already have an account? <Link to="/signin">Sign in</Link></p>
     </EnrollmentPanel>

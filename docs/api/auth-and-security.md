@@ -19,9 +19,11 @@ Use same-origin requests with cookie credentials (`credentials: "same-origin"`) 
 
 ## 3. Google OAuth2 / OIDC Login
 
-- **Entry Route**: Navigate browser to `/oauth2/authorization/google` when signed out (active sessions attempting OAuth entry are blocked to prevent silent account switching).
-- **Default Redirect**: `/home.html` on success.
-- **Note**: Live Google OIDC callback behavior and legacy unbound Google-account recovery remain unverified against external Google services pending deployment setup.
+- `GET /api/auth/google-availability` returns a non-cacheable `{ "enabled": boolean }` based on the configured Google OIDC client. Deployments supply the `google` client ID and secret under Spring Boot's `spring.security.oauth2.client.registration.google` properties, with `openid,email,profile` scopes. A deployment-provided `oauth` profile can supply those properties. Register the same-origin HTTPS callback `/login/oauth2/code/google` with Google.
+- In enforcing mode, Google accepts only the exact GET entry `/oauth2/authorization/google` and callback `/login/oauth2/code/google`. An authenticated session must explicitly sign out before either step. Compatibility sign-in retains its `/home.html` destination.
+- In enforcement, Spring validates the Google ID token. An exact issuer and subject identify the account. A verified Gmail address or a verified Workspace address with a hosted-domain claim can establish the canonical mailbox. An older bound account can establish its existing mailbox under the same conditions when the claim matches the stored canonical address. For existing verified accounts, later email and name claims leave canonical email and profile data unchanged.
+- New third-party Google mailboxes require a separate mailbox ceremony. Ordinary local email verification creates a local account. An email collision leaves the existing account and credentials intact. Explicit Google linking requires separate approval.
+- Successful enforcement sign-in returns to `/welcome/signin`. The React session provider and real profile state determine onboarding or a safe workspace destination. Provider failures return a fixed outcome value for user feedback. Production Google client configuration and external provider qualification remain release gates.
 
 ## 4. Current User & Status Semantics
 

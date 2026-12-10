@@ -502,6 +502,16 @@ export function createApiClient(
       }
     },
     verifyWorkspaceSession: (signal?: AbortSignal) => read<CurrentUser>('/api/me', signal),
+    googleAvailability: async (signal: AbortSignal) => {
+      const response = await request('/api/auth/google-availability',
+        { cache: 'no-store', redirect: 'error', signal }, undefined, true)
+      if (response.status !== 200 ||
+          response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') return false
+      const payload: unknown = await response.json()
+      return Boolean(payload && typeof payload === 'object' && !Array.isArray(payload) &&
+        Object.keys(payload).length === 1 && Object.hasOwn(payload, 'enabled') &&
+        (payload as { enabled: unknown }).enabled === true)
+    },
     login: (body: Login) => changeSession('/api/auth/login', body),
     signup: (body: Signup) => changeSession('/api/auth/signup', body),
     startEnrollment: (email: string) => enrollmentRequest('/api/auth/signup', { email }, 202),

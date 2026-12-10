@@ -105,6 +105,11 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
       return
     }
 
+    if (path === '/api/auth/google-availability') {
+      await route.fulfill({ json: { enabled: true } })
+      return
+    }
+
     if (path === '/api/auth/forgot' || path === '/api/auth/reset') {
       forgotCalled = true
       await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ message: 'Disabled' }) })

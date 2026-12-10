@@ -11,6 +11,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter;
+import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.authorization.AuthenticatedAuthorizationManager;
@@ -41,6 +42,8 @@ public class SecurityConfig {
         boolean recoveryEnabled = environment.getProperty("app.recovery.enabled", Boolean.class, false);
         boolean docsEnabled = environment.getProperty("app.docs.enabled", Boolean.class, false);
         boolean enforcing = IdentityRollout.ENFORCING.equals(environment.getProperty(IdentityRollout.MODE));
+        var registrationRepository = registrations.getIfAvailable();
+        boolean googleAvailable = GoogleOidcFlow.isAvailable(registrationRepository);
         AuthorizationManager<RequestAuthorizationContext> live = (authentication, request) -> {
             try {
                 accounts.getObject().requireUser(authentication.get());
@@ -55,6 +58,9 @@ public class SecurityConfig {
         AuthorizationManager<RequestAuthorizationContext> workspace = enforcing ? live : AuthenticatedAuthorizationManager.authenticated();
         http.authorizeHttpRequests(auth -> {
             if (enforcing) {
+                if (googleAvailable) {
+                    auth.requestMatchers(HttpMethod.GET, GoogleOidcFlow.START, GoogleOidcFlow.CALLBACK).permitAll();
+                }
                 auth.requestMatchers("/oauth2/authorization/**", "/login/oauth2/code/**").denyAll();
                 auth.requestMatchers(HttpMethod.POST, "/api/auth/verification/resend", "/api/auth/verification/confirm",
                         "/api/auth/migration/prove", "/api/auth/migration/complete").permitAll();
@@ -76,7 +82,7 @@ public class SecurityConfig {
 
                 // APIs require login
                 .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login").permitAll()
-                .requestMatchers(HttpMethod.GET, "/api/csrf", "/api/auth/recovery-availability").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/csrf", "/api/auth/recovery-availability", GoogleOidcFlow.AVAILABILITY).permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/auth/forgot", "/api/auth/reset")
                 .access((authentication, request) -> new AuthorizationDecision(recoveryEnabled));
 
@@ -126,22 +132,41 @@ public class SecurityConfig {
         var proofRoutes = new OrRequestMatcher(paths.matcher("/reset.html"), paths.matcher("/welcome/verify-email"),
                 paths.matcher("/welcome/migrate-account"), paths.matcher("/api/auth/verification/**"),
                 paths.matcher("/api/auth/migration/**"));
-        http.headers(headers -> headers.addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(proofRoutes,
+        var privateAuthRoutes = new OrRequestMatcher(proofRoutes, paths.matcher(GoogleOidcFlow.START),
+                paths.matcher(GoogleOidcFlow.CALLBACK));
+        http.headers(headers -> headers.addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(privateAuthRoutes,
                 new StaticHeadersWriter("Referrer-Policy", "no-referrer"))));
 
         // Force CSRF cookie generation (optional)
         http.addFilterAfter(new CsrfCookieFilter(), CsrfFilter.class);
         if (enforcing || recoveryEnabled) http.addFilterAfter(new IdentityBodyLimit(enforcing), CsrfFilter.class);
 
-        // ✅ Always redirect to home after Google login
-        if (!enforcing && registrations.getIfAvailable() != null) {
-            http.addFilterBefore(new OidcSignedOutFilter(), OAuth2AuthorizationRequestRedirectFilter.class);
-            http.oauth2Login(oauth -> oauth
-                    .userInfoEndpoint(userInfo -> userInfo
-                            .oidcUserService(googleUsers.getObject())
-                            .userService(new CustomOAuth2UserService()))
-                    .defaultSuccessUrl("/home.html", true)
-            );
+        if (enforcing || registrationRepository != null) {
+            http.addFilterBefore(new OidcSignedOutFilter(enforcing, googleAvailable),
+                    OAuth2AuthorizationRequestRedirectFilter.class);
+        }
+        if (enforcing ? googleAvailable : registrationRepository != null) {
+            http.oauth2Login(oauth -> {
+                oauth.userInfoEndpoint(userInfo -> userInfo.oidcUserService(googleUsers.getObject())
+                        .userService(new CustomOAuth2UserService()));
+                if (enforcing) {
+                    oauth.redirectionEndpoint(endpoint -> endpoint.baseUri(GoogleOidcFlow.CALLBACK));
+                    oauth.successHandler((request, response, authentication) ->
+                            GoogleOidcFlow.redirect(request, response, "success"));
+                    oauth.failureHandler((request, response, failure) -> {
+                        String outcome = failure instanceof OAuth2AuthenticationException providerFailure
+                                ? switch (providerFailure.getError().getErrorCode()) {
+                                    case "access_denied" -> "cancelled";
+                                    case "google_mailbox_required" -> "mailbox";
+                                    case "google_account_collision" -> "existing";
+                                    default -> "failed";
+                                } : "failed";
+                        GoogleOidcFlow.redirect(request, response, outcome);
+                    });
+                } else {
+                    oauth.defaultSuccessUrl("/home.html", true);
+                }
+            });
         }
 
         http.logout(logout -> logout

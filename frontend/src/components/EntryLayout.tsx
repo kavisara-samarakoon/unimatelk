@@ -1,7 +1,9 @@
-import { useState, type ComponentProps, type ReactNode } from 'react'
+import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { useTheme } from '../lib/theme'
+import { api } from '../lib/api'
 import googleMark from '../assets/google/google-g.png'
+import googleDarkMark from '../assets/google/google-g-dark.png'
 import { ThemeToggle } from './ThemeToggle'
 import { BrandWordmark } from './ui'
 import '../styles/entry.css'
@@ -107,12 +109,27 @@ export function PasswordInput({ label, id, ...props }: Omit<ComponentProps<'inpu
   )
 }
 
-export function GoogleHandoff({ pending }: { pending: boolean }) {
+export function GoogleHandoff({ next, pending: waitingForSession = false }: { next?: string; pending?: boolean }) {
+  const theme = useTheme()
+  const [available, setAvailable] = useState<boolean | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void api.googleAvailability(controller.signal).then(
+      enabled => { if (!controller.signal.aborted) setAvailable(enabled) },
+      () => { if (!controller.signal.aborted) setAvailable(false) },
+    )
+    return () => controller.abort()
+  }, [])
+
+  if (available === false) return null
+  const pending = waitingForSession || available === null
+  const href = '/oauth2/authorization/google' + (next ? `?next=${encodeURIComponent(next)}` : '')
   return (
     <div className={pending ? 'entry-provider entry-provider--pending' : 'entry-provider'} inert={pending}>
       <div className="entry-divider"><span>or</span></div>
-      <a className="btn btn--full entry-google" href="/oauth2/authorization/google">
-        <img src={googleMark} alt="" width={20} height={20} />
+      <a className="btn btn--full entry-google" href={pending ? undefined : href}>
+        <img src={theme === 'dark' ? googleDarkMark : googleMark} alt="" width={20} height={20} />
         Continue with Google
       </a>
     </div>

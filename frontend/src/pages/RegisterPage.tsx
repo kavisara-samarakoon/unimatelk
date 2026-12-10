@@ -206,9 +206,9 @@ function CompatibilityRegistration() {
           </Button>
         </form>
 
-        {(session.status === 'anonymous' || session.status === 'idle' || session.status === 'loading') && (
-          <GoogleHandoff pending={session.status !== 'anonymous'} />
-        )}
+        {(session.status === 'anonymous' || session.status === 'idle' || session.status === 'loading') &&
+          !session.error && !session.logoutError && !conflictSession &&
+          <GoogleHandoff pending={session.status !== 'anonymous' || submitting} />}
 
         <p className="entry-switch">
           Already have an account?{' '}
