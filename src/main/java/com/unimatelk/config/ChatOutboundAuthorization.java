@@ -1,5 +1,6 @@
 package com.unimatelk.config;
 
+import com.unimatelk.security.AccountRevocation;
 import com.unimatelk.service.ChatService;
 import com.unimatelk.service.CurrentUserService;
 import jakarta.annotation.PreDestroy;
@@ -13,6 +14,10 @@ import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompDecoder;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.Authentication;
+import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.TextMessage;
@@ -26,23 +31,62 @@ import org.springframework.web.socket.handler.WebSocketSessionDecorator;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.SocketChannel;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /** Authorize each recipient at transport handling time, including messages already queued for delivery. */
 @Component
 public class ChatOutboundAuthorization implements ExecutorChannelInterceptor, WebSocketHandlerDecoratorFactory {
     private static final Pattern ROOM = Pattern.compile("/topic/rooms/([1-9][0-9]{0,18})");
+    private static final int CLOSE_BATCH = 8;
+    private static final long CLOSE_RETRY_MS = 50;
     // One reference per open transport, shared across its subscriptions. Never cache permissions.
     private final ConcurrentMap<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
     private final StompDecoder decoder = new StompDecoder();
     private final CurrentUserService current;
     private final ChatService chat;
+    private final Semaphore capacity = new Semaphore(512);
+    // One retained obligation per admitted transport, even while a close attempt is running.
+    private final LinkedHashSet<WebSocketSession> pendingClose = new LinkedHashSet<>();
+    private final ScheduledThreadPoolExecutor cleanup = new ScheduledThreadPoolExecutor(1,
+            Thread.ofPlatform().daemon().name("chat-revocation").factory());
+    private ScheduledFuture<?> closeSweep;
+    private boolean enforcing;
+    private ChatBrokerAdmission admission;
 
     public ChatOutboundAuthorization(CurrentUserService current, ChatService chat) {
         this.current = current;
         this.chat = chat;
+        cleanup.setRemoveOnCancelPolicy(true);
+    }
+
+    @Value("${app.identity.mode:compatibility}")
+    void identityMode(String mode) { enforcing = "enforcing".equals(mode); }
+
+    @Autowired(required = false)
+    void admission(ChatBrokerAdmission admission) { this.admission = admission; }
+
+    @TransactionalEventListener
+    void revokeAfterCommit(AccountRevocation event) {
+        sessions.values().forEach(session -> {
+            try {
+                if (!(session.getPrincipal() instanceof Authentication auth)) return;
+                var evidence = current.evidence(auth);
+                if (evidence.accountId() == event.accountId() && evidence.version() < event.version()) {
+                    overloaded(session);
+                }
+            } catch (RuntimeException ignored) {
+                // Failure to read a transport's evidence cannot authorize a write.
+            }
+        });
     }
 
     @Override
@@ -61,14 +105,88 @@ public class ChatOutboundAuthorization implements ExecutorChannelInterceptor, We
             var session = sessionId == null ? null : sessions.get(sessionId);
             if (session == null || !session.isOpen()) return null;
             if (!ChatHttpSessionBinding.active(session.getAttributes(), session.getPrincipal())) return null;
-            // Broker MESSAGE headers may contain the sender's principal, never trust them as the recipient.
-            var user = current.requireExistingActiveSessionUser(session.getPrincipal());
-            if (!chat.canAccessRoom(roomId, user.getId())) return null;
-            return sessions.get(sessionId) == session && session.isOpen()
+            if (!eligible(roomId, session)) return null;
+            return sessions.get(sessionId) == session && !retired(session) && session.isOpen()
                     && ChatHttpSessionBinding.active(session.getAttributes(), session.getPrincipal()) ? message : null;
         } catch (RuntimeException denied) {
             // Silent drop: throwing from this channel can cause the broker to log the private payload.
             return null;
+        }
+    }
+
+    private boolean eligible(long roomId, WebSocketSession session) {
+        if (!admit(session)) return false;
+        try {
+            var user = current.requireExistingActiveSessionUser(session.getPrincipal());
+            return chat.canAccessRoom(roomId, user.getId());
+        } finally {
+            if (admission != null) admission.release();
+        }
+    }
+
+    private boolean admit(WebSocketSession session) {
+        if (retired(session)) return false;
+        if (admission == null) return true;
+        if (!admission.subscriptions.open(session.getId())) return false;
+        if (admission.acquire()) return true;
+        overloaded(session);
+        return false;
+    }
+
+    void overloaded(String id) {
+        var session = id == null ? null : sessions.get(id);
+        if (session != null) overloaded(session);
+    }
+
+    private void overloaded(WebSocketSession session) {
+        synchronized (pendingClose) {
+            if (cleanup.isShutdown() || sessions.get(session.getId()) != session) return;
+            pendingClose.add(session);
+            if (admission != null) admission.subscriptions.retire(session);
+            if (closeSweep == null || closeSweep.isDone()) {
+                closeSweep = cleanup.scheduleWithFixedDelay(this::retryClosures, 0, CLOSE_RETRY_MS, TimeUnit.MILLISECONDS);
+            }
+        }
+    }
+
+    private boolean retired(WebSocketSession session) {
+        synchronized (pendingClose) { return pendingClose.contains(session); }
+    }
+
+    private void retryClosures() {
+        List<WebSocketSession> batch;
+        synchronized (pendingClose) {
+            batch = pendingClose.stream().limit(CLOSE_BATCH).toList();
+            // Rotate before attempting a close so a failing socket cannot starve others.
+            pendingClose.removeAll(batch);
+            pendingClose.addAll(batch);
+        }
+        for (var session : batch) {
+            if (sessions.get(session.getId()) != session) continue;
+            var nativeSocket = GuardedChatTransports.nativeSocket(session);
+            try {
+                if (session.isOpen()) session.close(CloseStatus.POLICY_VIOLATION);
+            } catch (IOException | RuntimeException failed) {
+                // Leave the obligation in the rotation if the transport is still live.
+            } finally {
+                if (nativeSocket != null) {
+                    // Tomcat can report WebSocket onClose before the physical connection ends.
+                    try {
+                        nativeSocket.close();
+                    } catch (IOException failed) {
+                        // The next sweep can retry if the socket stayed open.
+                    }
+                    if (!nativeSocket.isOpen()) endSession(session);
+                } else if (!enforcing && !session.isOpen()) {
+                    endSession(session);
+                }
+            }
+        }
+        synchronized (pendingClose) {
+            if (pendingClose.isEmpty() && closeSweep != null) {
+                closeSweep.cancel(false);
+                closeSweep = null;
+            }
         }
     }
 
@@ -79,31 +197,44 @@ public class ChatOutboundAuthorization implements ExecutorChannelInterceptor, We
             public void afterConnectionEstablished(WebSocketSession session) throws Exception {
                 var binding = ChatHttpSessionBinding.from(session.getAttributes());
                 if (binding == null || !binding.active(session.getPrincipal())) {
-                    closeRevoked(session);
+                    closeUntracked(session);
                     throw new IllegalStateException("Chat connection denied");
                 }
+                if (enforcing && (cleanup.isShutdown() || !capacity.tryAcquire())) {
+                    throw new IllegalStateException("Chat capacity reached");
+                }
                 if (sessions.putIfAbsent(session.getId(), session) != null) {
+                    if (enforcing) capacity.release();
                     throw new IllegalStateException("Chat connection denied");
                 }
                 try {
-                    if (!binding.register(session, () -> closeRevoked(session)) || !binding.active(session.getPrincipal())) {
+                    if (!binding.register(session, () -> onServletSessionEnd(session), enforcing)
+                            || !binding.active(session.getPrincipal())) {
                         throw new IllegalStateException("Chat connection denied");
+                    }
+                    synchronized (pendingClose) {
+                        if (sessions.get(session.getId()) != session || pendingClose.contains(session)) {
+                            throw new IllegalStateException("Chat connection denied");
+                        }
+                        if (admission != null) admission.subscriptions.open(session);
                     }
                     // This gate is inside Spring's transport write buffer, checking again at the final write.
                     var guarded = new WebSocketSessionDecorator(session) {
                         @Override public void sendMessage(WebSocketMessage<?> message) throws IOException {
-                            if (!attached()) return;
+                            if (!attached() || !admit(session)) return;
                             try {
                                 var user = current.requireExistingActiveSessionUser(getPrincipal());
                                 if (!mayWrite(message, user.getId())) return;
                             } catch (RuntimeException denied) {
                                 return;
+                            } finally {
+                                if (admission != null) admission.release();
                             }
                             if (attached()) super.sendMessage(message);
                         }
 
                         private boolean attached() {
-                            return sessions.get(session.getId()) == session && session.isOpen()
+                            return sessions.get(session.getId()) == session && !retired(session) && session.isOpen()
                                     && binding.active(getPrincipal());
                         }
                     };
@@ -113,24 +244,23 @@ public class ChatOutboundAuthorization implements ExecutorChannelInterceptor, We
                         throw new IllegalStateException("Chat connection denied");
                     }
                 } catch (Exception | Error failed) {
-                    sessions.remove(session.getId(), session);
-                    binding.unregister(session);
-                    closeRevoked(session);
+                    onServletSessionEnd(session);
                     throw failed;
                 }
             }
 
             @Override
             public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
-                sessions.remove(session.getId(), session);
-                unregister(session);
+                SocketChannel socket = GuardedChatTransports.nativeSocket(session);
+                if (socket != null && socket.isOpen()) overloaded(session);
+                else endSession(session);
                 super.afterConnectionClosed(session, status);
             }
 
             @Override
             public void handleTransportError(WebSocketSession session, Throwable exception) throws Exception {
-                sessions.remove(session.getId(), session);
-                unregister(session);
+                if (enforcing) overloaded(session);
+                else endSession(session);
                 super.handleTransportError(session, exception);
             }
         };
@@ -156,8 +286,15 @@ public class ChatOutboundAuthorization implements ExecutorChannelInterceptor, We
         return true;
     }
 
-    private void closeRevoked(WebSocketSession session) {
-        sessions.remove(session.getId(), session);
+    private void onServletSessionEnd(WebSocketSession session) {
+        if (enforcing) overloaded(session);
+        else {
+            endSession(session);
+            closeUntracked(session);
+        }
+    }
+
+    private static void closeUntracked(WebSocketSession session) {
         try {
             session.close(CloseStatus.POLICY_VIOLATION);
         } catch (IOException | RuntimeException failed) {
@@ -171,9 +308,20 @@ public class ChatOutboundAuthorization implements ExecutorChannelInterceptor, We
         if (binding != null) binding.unregister(session);
     }
 
+    private void endSession(WebSocketSession session) {
+        synchronized (pendingClose) {
+            if (admission != null) admission.subscriptions.retire(session);
+            pendingClose.remove(session);
+            if (sessions.remove(session.getId(), session) && enforcing) capacity.release();
+        }
+        unregister(session);
+    }
+
     @PreDestroy
     void clearSessions() {
-        sessions.values().forEach(this::unregister);
-        sessions.clear();
+        synchronized (pendingClose) {
+            cleanup.shutdownNow();
+        }
+        sessions.values().forEach(this::endSession);
     }
 }

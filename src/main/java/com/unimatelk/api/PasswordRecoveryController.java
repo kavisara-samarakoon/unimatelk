@@ -3,10 +3,6 @@ package com.unimatelk.api;
 import com.unimatelk.recovery.PasswordRecovery;
 import com.unimatelk.security.LocalAccountPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.validation.Valid;
-import jakarta.validation.constraints.Email;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Size;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -26,7 +22,7 @@ public class PasswordRecoveryController {
         this.recovery = recovery;
     }
 
-    public record ForgotRequest(@NotBlank @Email @Size(max = 255) String email, Boolean modern) {
+    public record ForgotRequest(String email, Boolean modern) {
         @Override public String toString() { return "Password recovery request"; }
     }
 
@@ -41,7 +37,7 @@ public class PasswordRecoveryController {
 
     @PostMapping("/forgot")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    public Map<String, Object> forgot(@Valid @RequestBody ForgotRequest body, HttpServletRequest request) {
+    public Map<String, Object> forgot(@RequestBody ForgotRequest body, HttpServletRequest request) {
         requireRecovery().request(body.email(), request.getRemoteAddr(), Boolean.TRUE.equals(body.modern()));
         return Map.of("message", CONFIRMATION);
     }

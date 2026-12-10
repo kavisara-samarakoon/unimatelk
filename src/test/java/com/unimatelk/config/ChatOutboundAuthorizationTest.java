@@ -20,9 +20,14 @@ import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketHandler;
 import org.springframework.web.socket.WebSocketSession;
 
+import java.io.IOException;
 import java.security.Principal;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -210,6 +215,45 @@ class ChatOutboundAuthorizationTest {
         assertNull(authorize(message("recipient", "/topic/rooms/1")));
         guard.clearSessions();
         assertEquals(0, tracked());
+    }
+
+    @Test
+    void failedCloseRemainsPendingAndTransportCompletionReleasesOnePermit() throws Exception {
+        var enforcing = new ChatOutboundAuthorization(new CurrentUserService(users), chat);
+        enforcing.identityMode("enforcing");
+        var handler = enforcing.decorate(mock(WebSocketHandler.class));
+        var next = session("retry-close", session.getPrincipal());
+        handler.afterConnectionEstablished(next);
+        var permits = (Semaphore) ReflectionTestUtils.getField(enforcing, "capacity");
+        var attempts = new AtomicInteger();
+        var firstFailed = new CountDownLatch(1);
+        var allowCompletion = new CountDownLatch(1);
+        var completed = new CountDownLatch(1);
+        doAnswer(call -> {
+            if (attempts.incrementAndGet() == 1) {
+                firstFailed.countDown();
+                throw new IOException("Synthetic temporary close failure");
+            }
+            assertTrue(allowCompletion.await(2, TimeUnit.SECONDS));
+            handler.afterConnectionClosed(next, CloseStatus.POLICY_VIOLATION);
+            completed.countDown();
+            return null;
+        }).when(next).close(CloseStatus.POLICY_VIOLATION);
+        try {
+            handler.handleTransportError(next, new IOException("Synthetic transport failure"));
+            assertTrue(firstFailed.await(2, TimeUnit.SECONDS));
+            assertEquals(511, permits.availablePermits());
+            assertNull(enforcing.beforeHandle(message(next.getId(), "/topic/rooms/1"), null, null));
+            for (int i = 0; i < 32; i++) enforcing.overloaded(next.getId());
+            allowCompletion.countDown();
+            assertTrue(completed.await(2, TimeUnit.SECONDS));
+            handler.afterConnectionClosed(next, CloseStatus.NORMAL);
+            assertEquals(512, permits.availablePermits());
+            assertEquals(2, attempts.get());
+        } finally {
+            allowCompletion.countDown();
+            enforcing.clearSessions();
+        }
     }
 
     @Test

@@ -11,13 +11,19 @@ public final class LocalAccountPrincipal extends DefaultOAuth2User {
     private static final long serialVersionUID = 1L;
 
     private final Long accountId;
-    // Prior serialized principals and migrated accounts both start at version zero.
+    private final int format;
     private final long credentialVersion;
 
     public LocalAccountPrincipal(Collection<? extends GrantedAuthority> authorities,
                                  Map<String, Object> attributes, Long accountId, long credentialVersion) {
+        this(authorities, attributes, accountId, credentialVersion, true);
+    }
+
+    public LocalAccountPrincipal(Collection<? extends GrantedAuthority> authorities, Map<String, Object> attributes,
+                                 Long accountId, long credentialVersion, boolean enforcing) {
         super(authorities, attributes, "email");
         this.accountId = accountId;
+        this.format = enforcing ? 1 : 0;
         this.credentialVersion = credentialVersion;
     }
 
@@ -28,4 +34,7 @@ public final class LocalAccountPrincipal extends DefaultOAuth2User {
     public Long accountId() {
         return accountId;
     }
+
+    public boolean hasCurrentFormat() { return format == 1; }
+    public long credentialVersion() { return credentialVersion; }
 }

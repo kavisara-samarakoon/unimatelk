@@ -9,7 +9,7 @@ import jakarta.mail.internet.MimeMessage;
 import java.net.URI;
 import java.util.Properties;
 
-final class SmtpRecoveryMailer implements RecoveryMailer {
+public final class SmtpRecoveryMailer implements RecoveryMailer {
     private final Session session;
     private final InternetAddress sender;
     private final String username;
@@ -31,7 +31,7 @@ final class SmtpRecoveryMailer implements RecoveryMailer {
         session = Session.getInstance(smtpProperties(host, port, !username.isEmpty()));
     }
 
-    static Properties smtpProperties(String host, int port, boolean authenticate) {
+    public static Properties smtpProperties(String host, int port, boolean authenticate) {
         var properties = new Properties();
         properties.setProperty("mail.transport.protocol", "smtp");
         properties.setProperty("mail.smtp.host", host);

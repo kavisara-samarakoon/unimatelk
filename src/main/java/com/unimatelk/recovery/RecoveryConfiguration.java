@@ -3,6 +3,7 @@ package com.unimatelk.recovery;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.service.AdminAuthorization;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
@@ -29,8 +30,10 @@ public class RecoveryConfiguration {
     }
 
     @Bean
-    RecoveryTokens recoveryTokens(AppUserRepository users, AdminAuthorization admin, Environment env) {
-        return new RecoveryTokens(users, admin, clock, Duration.ofMinutes(setting(env, "ttl-minutes", 20, 30)));
+    RecoveryTokens recoveryTokens(AppUserRepository users, AdminAuthorization admin, Environment env,
+                                   ObjectProvider<RecoveryCutover> cutoff) {
+        return new RecoveryTokens(users, admin, clock, Duration.ofMinutes(setting(env, "ttl-minutes", 20, 30)),
+                cutoff.getIfAvailable());
     }
 
     @Bean(destroyMethod = "shutdownNow")
@@ -43,16 +46,17 @@ public class RecoveryConfiguration {
 
     @Bean
     PasswordRecovery passwordRecovery(RecoveryTokens tokens, RecoveryMailer mailer,
-                                      ThreadPoolExecutor recoveryExecutor, Environment env) {
+                                      ThreadPoolExecutor recoveryExecutor, Environment env,
+                                      ObjectProvider<RecoveryCutover> cutoff) {
         long window = Duration.ofSeconds(setting(env, "rate-window-seconds", 900, 3600)).toMillis();
         return new PasswordRecovery(clock, tokens, mailer, trustedOrigin(env.getProperty("app.recovery.base-url", "")),
                 recoveryExecutor, new RecoveryLimits(clock, window, setting(env, "request-global", 120, 10000),
                     setting(env, "request-source", 12, 10000), setting(env, "request-email", 3, 10000)),
                 new RecoveryLimits(clock, window, setting(env, "reset-global", 120, 10000),
-                    setting(env, "reset-source", 15, 10000), 1));
+                    setting(env, "reset-source", 15, 10000), 1), cutoff.getIfAvailable());
     }
 
-    static URI trustedOrigin(String configured) {
+    public static URI trustedOrigin(String configured) {
         try {
             var origin = URI.create(configured);
             if ("https".equalsIgnoreCase(origin.getScheme()) && origin.getHost() != null
@@ -62,7 +66,7 @@ public class RecoveryConfiguration {
         } catch (IllegalArgumentException invalid) {
             // Do not include the supplied value in a configuration error.
         }
-        throw new IllegalArgumentException("Password recovery requires a trusted HTTPS application origin.");
+        throw new IllegalArgumentException("Identity email requires a trusted HTTPS application origin.");
     }
 
     private static int setting(Environment env, String name, int fallback, int max) {

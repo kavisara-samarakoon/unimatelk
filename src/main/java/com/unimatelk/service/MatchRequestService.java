@@ -36,9 +36,8 @@ public class MatchRequestService {
         if (toUserId == null || toUserId <= 0) throw new IllegalArgumentException("User id is required");
         if (from.getId().equals(toUserId)) throw new IllegalArgumentException("You cannot match with yourself");
 
-        long version = from.getCredentialVersion();
         var pair = pairs.lock(from.getId(), toUserId);
-        requireActiveActor(pair.first(), version);
+        requireActiveActor(pair.first(), from);
         requireAvailable(pair);
         var rows = requests.lockBetween(from.getId(), toUserId);
         if (purpose == ConnectionPurpose.ROOMMATE) requireRoommateEligibility(from.getId(), toUserId);
@@ -94,9 +93,8 @@ public class MatchRequestService {
         Long owner = "CANCELLED".equals(status) ? owners.getFromId() : owners.getToId();
         if (!owner.equals(me.getId())) throw new AccessDeniedException("Not your request");
 
-        long version = me.getCredentialVersion();
         var pair = pairs.lock(owners.getFromId(), owners.getToId());
-        requireActiveActor("CANCELLED".equals(status) ? pair.first() : pair.second(), version);
+        requireActiveActor("CANCELLED".equals(status) ? pair.first() : pair.second(), me);
         if ("ACCEPTED".equals(status)) requireAvailable(pair);
         var rows = requests.lockBetween(owners.getFromId(), owners.getToId());
         var row = rows.stream().filter(candidate -> candidate.getId().equals(id)).findFirst()
@@ -142,8 +140,8 @@ public class MatchRequestService {
         return "ACTIVE".equals(other.getStatus()) && !isBlocked(me, other);
     }
 
-    private void requireActiveActor(UserPairLocks.Account actor, long version) {
-        if (!actor.authorized(version)) {
+    private void requireActiveActor(UserPairLocks.Account actor, AppUser requester) {
+        if (!actor.authorized(requester)) {
             throw new AccessDeniedException("Account is not available");
         }
     }

@@ -1,9 +1,11 @@
 package com.unimatelk.domain;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.unimatelk.security.AccountEvidence;
 import jakarta.persistence.*;
 
 import java.time.Instant;
+import java.util.Objects;
 
 @Entity
 @Table(name = "users",
@@ -17,8 +19,28 @@ public class AppUser {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true, length = 255)
+    @Column(nullable = false, unique = true, length = 320)
     private String email;
+
+    @JsonIgnore
+    @Column(name = "sign_in_email", insertable = false, updatable = false, length = 320)
+    private String signInEmail;
+
+    @JsonIgnore
+    @Column(name = "verified_email", length = 320)
+    private String verifiedEmail;
+
+    @JsonIgnore
+    @Column(name = "email_verified_at")
+    private Instant emailVerifiedAt;
+
+    @JsonIgnore
+    @Column(name = "email_verification_method", length = 20)
+    private String emailVerificationMethod;
+
+    @JsonIgnore
+    @Column(name = "identity_hold", insertable = false, updatable = false)
+    private boolean identityHold;
 
     @Column(nullable = false, length = 255)
     private String name;
@@ -76,16 +98,43 @@ public class AppUser {
     @Column(name = "account_row_version", nullable = false)
     private Long accountRowVersion;
 
+    @Transient
+    @JsonIgnore
+    private AccountEvidence authenticationEvidence;
+
     public long getCredentialVersion() { return credentialVersion; }
     public Instant getCredentialsChangedAt() { return credentialsChangedAt; }
 
+    public String getSignInEmail() { return signInEmail; }
+
+    @JsonIgnore
+    public boolean isIdentityHeld() { return identityHold; }
+
+    @JsonIgnore
+    public boolean isEmailVerified() {
+        return emailVerifiedAt != null && verifiedEmail != null && verifiedEmail.equals(signInEmail);
+    }
+
+    public void verifyMailbox(String normalizedEmail, Instant verifiedAt) {
+        this.verifiedEmail = normalizedEmail;
+        this.emailVerifiedAt = verifiedAt;
+        this.emailVerificationMethod = "MAILBOX";
+    }
+
     public void replacePassword(String passwordHash, Instant changedAt) {
         this.passwordHash = passwordHash;
-        this.credentialVersion = Math.incrementExact(this.credentialVersion);
         this.credentialsChangedAt = changedAt;
+        revokeCredentials();
+    }
+
+    public void revokeCredentials() {
+        this.credentialVersion = Math.incrementExact(this.credentialVersion);
         this.resetTokenDigest = null;
         this.resetTokenExpiresAt = null;
     }
+
+    public AccountEvidence authenticationEvidence() { return authenticationEvidence; }
+    public void attachAuthenticationEvidence(AccountEvidence evidence) { authenticationEvidence = evidence; }
 
     public AppUser() {}
 
@@ -105,8 +154,18 @@ public class AppUser {
     public String getRole() { return role; }
     public void setRole(String role) { this.role = role; }
 
+    public void changeRole(String role) {
+        if (!Objects.equals(this.role, role)) revokeCredentials();
+        this.role = role;
+    }
+
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+
+    public void changeStatus(String status) {
+        if (!Objects.equals(this.status, status)) revokeCredentials();
+        this.status = status;
+    }
 
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }

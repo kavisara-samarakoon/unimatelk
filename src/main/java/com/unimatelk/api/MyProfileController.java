@@ -173,7 +173,7 @@ public class MyProfileController {
     @GetMapping
     @Transactional
     public ProfileDtos.MyProfile getMyProfile(Authentication auth) {
-        AppUser me = currentUserService.requireUser(auth);
+        AppUser me = currentUserService.requireWriter(auth);
         Long userId = me.getId();
 
         ensureProfileRow(userId);
@@ -278,7 +278,7 @@ public class MyProfileController {
     @Transactional
     public ProfileDtos.MyProfile updateMyProfile(Authentication auth,
                                                  @Valid @RequestBody ProfileDtos.UpsertProfileRequest req) {
-        AppUser me = currentUserService.requireUser(auth);
+        AppUser me = currentUserService.requireWriter(auth);
         ProfileContactValues.validateSocialLinks(req);
         Long userId = me.getId();
 

@@ -1,18 +1,20 @@
 package com.unimatelk.api;
 
 import com.unimatelk.domain.AppUser;
+import com.unimatelk.identity.EmailVerification;
+import com.unimatelk.identity.IdentityAttempts;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.LocalAccountPrincipal;
 import com.unimatelk.security.LocalPasswordPolicy;
+import com.unimatelk.security.SignInEmail;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import jakarta.validation.Valid;
-import jakarta.validation.constraints.Email;
-import jakarta.validation.constraints.NotBlank;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationTrustResolver;
 import org.springframework.security.authentication.AuthenticationTrustResolverImpl;
 import org.springframework.security.core.GrantedAuthority;
@@ -38,6 +40,8 @@ public class LocalAuthController {
     private static final String DUPLICATE_SIGNUP = "This email is already registered. Please Sign In (Google or Reset Password).";
 
     private final AppUserRepository userRepo;
+    private EmailVerification verification;
+    private IdentityAttempts attempts;
     private final PasswordEncoder encoder = new BCryptPasswordEncoder();
     private final AuthenticationTrustResolver trustResolver = new AuthenticationTrustResolverImpl();
     private final HttpSessionSecurityContextRepository securityContexts = new HttpSessionSecurityContextRepository();
@@ -49,27 +53,29 @@ public class LocalAuthController {
         this.userRepo = userRepo;
     }
 
+    @Autowired(required = false)
+    void configureEnrollment(EmailVerification verification, IdentityAttempts attempts) {
+        this.verification = verification;
+        this.attempts = attempts;
+    }
+
     // -------- DTOs --------
     public record SignupReq(
-            @NotBlank String name,
-            @NotBlank @Email String email,
-            @NotBlank String password
+            String name,
+            String email,
+            String password
     ) {
         @Override public String toString() { return "Local signup request"; }
     }
 
     public record LoginReq(
-            @NotBlank @Email String email,
-            @NotBlank String password
+            String email,
+            String password
     ) {
         @Override public String toString() { return "Local login request"; }
     }
 
     // -------- Helpers --------
-    private static String normEmail(String email) {
-        return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
-    }
-
     private void requireSignedOut(SecurityContext context) {
         if (trustResolver.isAuthenticated(context.getAuthentication())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Sign out before signing in or creating another account.");
@@ -108,7 +114,7 @@ public class LocalAuthController {
             attrs.put("name", u.getName());
             attrs.put("picture", u.getPictureUrl());
 
-            LocalAccountPrincipal principal = new LocalAccountPrincipal(auths, attrs, u.getId(), authenticatedVersion);
+            LocalAccountPrincipal principal = new LocalAccountPrincipal(auths, attrs, u.getId(), authenticatedVersion, attempts != null);
             OAuth2AuthenticationToken authentication = new OAuth2AuthenticationToken(principal, auths, "local");
 
             csrfAuthentication.onAuthentication(authentication, request, response);
@@ -125,7 +131,8 @@ public class LocalAuthController {
             if (cause instanceof ConstraintViolationException violation) {
                 String key = violation.getConstraintName();
                 return violation.getErrorCode() == 1062 && "23000".equals(violation.getSQLState())
-                        && ("users.uk_users_email".equals(key) || "uk_users_email".equals(key));
+                        && Set.of("users.uk_users_email", "uk_users_email", "users.uk_users_sign_in_email",
+                                "uk_users_sign_in_email").contains(key == null ? "" : key);
             }
         }
         return false;
@@ -134,11 +141,18 @@ public class LocalAuthController {
     // -------- Endpoints --------
 
     @PostMapping("/signup")
-    public Map<String, Object> signup(@Valid @RequestBody SignupReq req,
+    public ResponseEntity<Map<String, Object>> signup(@RequestBody SignupReq req,
                                       HttpServletRequest request, HttpServletResponse response) {
         requireSignedOut(SecurityContextHolder.getContext());
+        if (verification != null) {
+            verification.startEnrollment(req.email(), request.getRemoteAddr());
+            return ResponseEntity.accepted().body(Map.of("ok", true));
+        }
         LocalPasswordPolicy.requireNewPassword(req.password());
-        String email = normEmail(req.email());
+        String email = SignInEmail.normalize(req.email());
+        if (email == null || req.name() == null || req.name().isBlank() || req.name().strip().length() > 200) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid email or name");
+        }
 
         if (userRepo.findByEmail(email).isPresent()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, DUPLICATE_SIGNUP);
@@ -159,27 +173,37 @@ public class LocalAuthController {
         // ✅ auto-login after signup
         saveUserAndAuthenticate(request, response, u, u.getCredentialVersion());
 
-        return Map.of("ok", true);
+        return ResponseEntity.ok(Map.of("ok", true));
     }
 
     @PostMapping("/login")
-    public Map<String, Object> login(@Valid @RequestBody LoginReq req,
+    public Map<String, Object> login(@RequestBody LoginReq req,
                                      HttpServletRequest request, HttpServletResponse response) {
         requireSignedOut(SecurityContextHolder.getContext());
-        String email = normEmail(req.email());
+        String email = SignInEmail.normalize(req.email());
 
-        AppUser u = userRepo.findByEmail(email)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password"));
-
-        if (!"LOCAL".equals(u.getAuthProvider()) || u.getPasswordHash() == null || u.getPasswordHash().isBlank()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
-                    "This account uses Google login. Use Google or Reset Password to set a password.");
+        AppUser u;
+        if (attempts != null) {
+            attempts.admitLogin(request.getRemoteAddr(), email);
+            u = email == null ? null : userRepo.findBySignInEmail(email).orElse(null);
+            String hash = u != null && "LOCAL".equals(u.getAuthProvider()) && !u.isIdentityHeld() ? u.getPasswordHash() : null;
+            if (!attempts.loginMatches(req.password(), hash)) throw invalidCredentials();
+            if (!u.isEmailVerified()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Email verification required");
+        } else {
+            if (email == null || req.password() == null || req.password().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Email and password are required");
+            }
+            u = userRepo.findByEmail(email).orElseThrow(LocalAuthController::invalidCredentials);
+            if (!"LOCAL".equals(u.getAuthProvider()) || u.getPasswordHash() == null || u.getPasswordHash().isBlank()) {
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+                        "This account uses Google login. Use Google or Reset Password to set a password.");
+            }
+            if (!LocalPasswordPolicy.fitsBcrypt(req.password()) || !encoder.matches(req.password(), u.getPasswordHash())) {
+                throw invalidCredentials();
+            }
         }
 
         long verifiedVersion = u.getCredentialVersion();
-        if (!LocalPasswordPolicy.fitsBcrypt(req.password()) || !encoder.matches(req.password(), u.getPasswordHash())) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password");
-        }
 
         if ("BANNED".equalsIgnoreCase(u.getStatus())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Your account is banned.");
@@ -196,5 +220,9 @@ public class LocalAuthController {
         saveUserAndAuthenticate(request, response, u, verifiedVersion);
 
         return Map.of("ok", true);
+    }
+
+    private static ResponseStatusException invalidCredentials() {
+        return new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password");
     }
 }

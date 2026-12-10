@@ -1,5 +1,7 @@
 package com.unimatelk.recovery;
 
+import com.unimatelk.security.SignInEmail;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -9,9 +11,9 @@ import java.net.URI;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.Locale;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 
 public class PasswordRecovery {
     private static final Logger LOG = LoggerFactory.getLogger(PasswordRecovery.class);
@@ -22,9 +24,16 @@ public class PasswordRecovery {
     private final Executor executor;
     private final RecoveryLimits requestLimits;
     private final RecoveryLimits resetLimits;
+    private final RecoveryCutover cutover;
+    private final Semaphore resetWorkers = new Semaphore(2);
 
     PasswordRecovery(Clock clock, RecoveryTokens tokens, RecoveryMailer mailer, URI origin,
                      Executor executor, RecoveryLimits requestLimits, RecoveryLimits resetLimits) {
+        this(clock, tokens, mailer, origin, executor, requestLimits, resetLimits, null);
+    }
+
+    PasswordRecovery(Clock clock, RecoveryTokens tokens, RecoveryMailer mailer, URI origin, Executor executor,
+                     RecoveryLimits requestLimits, RecoveryLimits resetLimits, RecoveryCutover cutover) {
         this.clock = clock;
         this.tokens = tokens;
         this.mailer = mailer;
@@ -32,22 +41,27 @@ public class PasswordRecovery {
         this.executor = executor;
         this.requestLimits = requestLimits;
         this.resetLimits = resetLimits;
+        this.cutover = cutover;
     }
 
     public void request(String email, String remoteAddress, boolean modern) {
         var requestedAt = clock.instant().truncatedTo(ChronoUnit.MILLIS);
-        String normalized = email.strip().toLowerCase(Locale.ROOT);
-        if (!requestLimits.admit(remoteAddress, RecoveryTokens.digest(normalized))) return;
+        String normalized = SignInEmail.normalize(email);
+        if (normalized == null || !requestLimits.admit(remoteAddress, RecoveryTokens.digest(normalized))) return;
         try {
-            executor.execute(() -> deliver(normalized, requestedAt, modern));
+            Boolean generation = cutover == null ? null : cutover.active();
+            executor.execute(() -> deliver(normalized, requestedAt, modern, generation));
         } catch (RejectedExecutionException full) {
             // The bounded queue sheds work without disclosing anything about the account.
+        } catch (RuntimeException unavailable) {
+            LOG.warn("Password recovery admission unavailable");
         }
     }
 
-    private void deliver(String email, Instant requestedAt, boolean modern) {
+    private void deliver(String email, Instant requestedAt, boolean modern, Boolean generation) {
         try {
-            var delivery = tokens.issue(email, requestedAt);
+            var delivery = generation == null ? tokens.issue(email, requestedAt)
+                    : tokens.issue(email, requestedAt, generation);
             if (delivery.isPresent()) {
                 var message = delivery.get();
                 String path = modern ? "/welcome/reset-password" : "/reset.html";
@@ -60,7 +74,7 @@ public class PasswordRecovery {
     }
 
     public long reset(String token, String password, String remoteAddress) {
-        if (!resetLimits.admit(remoteAddress, null)) {
+        if (!resetLimits.admit(remoteAddress, null) || !resetWorkers.tryAcquire()) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Try again later.");
         }
         try {
@@ -70,6 +84,8 @@ public class PasswordRecovery {
         } catch (RuntimeException failure) {
             // Do not propagate persistence diagnostics from writes containing credentials.
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Password reset is temporarily unavailable.");
+        } finally {
+            resetWorkers.release();
         }
     }
 }

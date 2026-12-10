@@ -3,8 +3,11 @@ package com.unimatelk.recovery;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.LocalPasswordPolicy;
+import com.unimatelk.security.AccountRevocation;
 import com.unimatelk.service.AdminAuthorization;
 import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -25,26 +28,47 @@ import java.util.regex.Pattern;
 public class RecoveryTokens {
     // A 32-byte unpadded Base64URL encoding has exactly 43 characters; the final two bits are zero.
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]");
-    private static final Pattern BCRYPT = Pattern.compile("\\$2[aby]\\$(0[4-9]|[12][0-9]|3[01])\\$[./A-Za-z0-9]{53}");
+    private static final Pattern BCRYPT = Pattern.compile("\\$2[aby]\\$(0[4-9]|1[0-2])\\$[./A-Za-z0-9]{53}");
     private final AppUserRepository users;
     private final AdminAuthorization admin;
     private final Clock clock;
     private final Duration ttl;
+    private final RecoveryCutover cutover;
+    @Autowired private ApplicationEventPublisher events;
     private final SecureRandom random = new SecureRandom();
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
 
     RecoveryTokens(AppUserRepository users, AdminAuthorization admin, Clock clock, Duration ttl) {
+        this(users, admin, clock, ttl, null);
+    }
+
+    RecoveryTokens(AppUserRepository users, AdminAuthorization admin, Clock clock, Duration ttl, RecoveryCutover cutover) {
         this.users = users;
         this.admin = admin;
         this.clock = clock;
         this.ttl = ttl;
+        this.cutover = cutover;
     }
 
     @Transactional
     public Optional<Delivery> issue(String email, Instant requestedAt) {
-        var account = users.lockForRecoveryByEmail(email).orElse(null);
+        return issueInternal(email, requestedAt, null);
+    }
+
+    @Transactional
+    public Optional<Delivery> issue(String email, Instant requestedAt, boolean generation) {
+        return issueInternal(email, requestedAt, generation);
+    }
+
+    private Optional<Delivery> issueInternal(String email, Instant requestedAt, Boolean generation) {
+        Instant cutoff = cutover == null ? null : cutover.lock();
+        if (generation != null && generation != (cutoff != null)) return Optional.empty();
+        if (cutoff != null && !requestedAt.isAfter(cutoff)) return Optional.empty();
+        var account = (cutoff == null ? users.lockForRecoveryByEmail(email)
+                : users.findRecoveryIdBySignInEmail(email).flatMap(users::lockById))
+                .orElse(null);
         var expiry = requestedAt.plus(ttl);
-        if (!eligible(account) || !expiry.isAfter(clock.instant())
+        if (!eligible(account, cutoff) || cutoff != null && !email.equals(account.getSignInEmail()) || !expiry.isAfter(clock.instant())
                 || (account.getCredentialsChangedAt() != null && !requestedAt.isAfter(account.getCredentialsChangedAt()))
                 || (account.getResetTokenExpiresAt() != null && !expiry.isAfter(account.getResetTokenExpiresAt()))) {
             return Optional.empty();
@@ -55,7 +79,7 @@ public class RecoveryTokens {
         account.setResetTokenDigest(digest(token));
         account.setResetTokenExpiresAt(expiry);
         users.flush();
-        return Optional.of(new Delivery(account.getEmail(), token));
+        return Optional.of(new Delivery(cutoff == null ? account.getEmail() : account.getSignInEmail(), token));
     }
 
     @Transactional
@@ -63,23 +87,27 @@ public class RecoveryTokens {
         if (token == null || !TOKEN.matcher(token).matches()) throw invalidToken();
         LocalPasswordPolicy.requireNewPassword(password);
         String digest = digest(token);
-        var account = users.lockForResetByDigest(digest).orElse(null);
+        Instant cutoff = cutover == null ? null : cutover.lock();
+        var account = (cutover == null ? users.lockForResetByDigest(digest)
+                : users.findRecoveryIdByDigest(digest).flatMap(users::lockById)).orElse(null);
         var now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
-        if (!eligible(account) || !digest.equals(account.getResetTokenDigest())
+        if (!eligible(account, cutoff) || !digest.equals(account.getResetTokenDigest())
                 || account.getResetTokenExpiresAt() == null || !account.getResetTokenExpiresAt().isAfter(now)) {
             throw invalidToken();
         }
         String passwordHash = encoder.encode(password);
         account.replacePassword(passwordHash, clock.instant().truncatedTo(ChronoUnit.MILLIS));
         users.flush();
+        if (events != null) events.publishEvent(AccountRevocation.of(account));
         return account.getId();
     }
 
-    private boolean eligible(AppUser account) {
+    private boolean eligible(AppUser account, Instant cutoff) {
         return account != null && "LOCAL".equals(account.getAuthProvider())
                 && "ACTIVE".equals(account.getStatus()) && "STUDENT".equals(account.getRole())
                 && !admin.isApprovedAccountId(account.getId()) && account.getPasswordHash() != null
-                && BCRYPT.matcher(account.getPasswordHash()).matches();
+                && BCRYPT.matcher(account.getPasswordHash()).matches()
+                && (cutoff == null || !account.isIdentityHeld() && account.isEmailVerified());
     }
 
     static String digest(String value) {

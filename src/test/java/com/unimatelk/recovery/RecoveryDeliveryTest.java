@@ -46,6 +46,18 @@ class RecoveryDeliveryTest {
     }
 
     @Test
+    void queuedDeliveryCarriesTheGenerationObservedOnAdmission() {
+        var cutover = mock(RecoveryCutover.class);
+        when(cutover.active()).thenReturn(false, true);
+        var recovery = new PasswordRecovery(clock, tokens, mailer, origin, queued::add, limits(), limits(), cutover);
+        recovery.request(EMAIL, "192.0.2.1", true);
+        verifyNoInteractions(tokens, mailer);
+        queued.remove().run();
+        verify(tokens).issue(EMAIL, NOW, false);
+        verify(cutover, times(1)).active();
+    }
+
+    @Test
     void modernLinkUsesOnlyTheConfiguredOrigin() throws Exception {
         String token = "synthetic-secret-sentinel";
         when(tokens.issue(EMAIL, NOW)).thenReturn(Optional.of(new RecoveryTokens.Delivery(EMAIL, token)));

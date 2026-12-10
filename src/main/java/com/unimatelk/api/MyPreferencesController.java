@@ -72,7 +72,7 @@ public class MyPreferencesController {
     @GetMapping
     @Transactional
     public PrefsDto get(Authentication auth) {
-        AppUser me = current.requireUser(auth);
+        AppUser me = current.requireWriter(auth);
 
         ensureRow(me.getId());
 
@@ -100,7 +100,7 @@ public class MyPreferencesController {
     @PutMapping
     @Transactional
     public PrefsDto save(Authentication auth, @Valid @RequestBody PrefsReq req) {
-        AppUser me = current.requireUser(auth);
+        AppUser me = current.requireWriter(auth);
 
         ensureRow(me.getId());
 

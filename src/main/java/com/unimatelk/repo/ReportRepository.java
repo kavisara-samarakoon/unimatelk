@@ -13,6 +13,9 @@ import java.util.Optional;
 
 public interface ReportRepository extends JpaRepository<Report, Long> {
 
+    @Query("select r.reported.id from Report r where r.id = :id")
+    Optional<Long> findReportedAccountId(@Param("id") long id);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from Report r where r.id = :id")
     Optional<Report> findByIdForUpdate(@Param("id") Long id);

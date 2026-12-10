@@ -152,7 +152,14 @@ public class AdminReportController {
             throw new ResponseStatusException(BAD_REQUEST, "Resolution note must be at most " + MAX_NOTE_LENGTH + " characters");
         }
 
-        // Acquire the report lock before any account or case mutation in this transaction.
+        // Resolve immutable IDs first, then acquire account locks before the report and case locks.
+        long target = admin.getId();
+        var evidence = admin.authenticationEvidence();
+        if (evidence != null && evidence.enforcing()) {
+            target = reportRepo.findReportedAccountId(id)
+                    .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Report not found"));
+            adminService.lockResolutionAccounts(authorization, auth, target);
+        }
         Report report = reportRepo.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Report not found"));
         if (report.getStatus() == ReportStatus.RESOLVED) {
@@ -160,6 +167,9 @@ public class AdminReportController {
         }
 
         AppUser reported = report.getReported();
+        if (evidence != null && evidence.enforcing() && (reported == null || !reported.getId().equals(target))) {
+            throw new ResponseStatusException(CONFLICT, "Report has changed");
+        }
         if (reported != null && admin.getId().equals(reported.getId()) && !"NO_ACTION".equals(canonicalAction)) {
             throw new ResponseStatusException(BAD_REQUEST, "Cannot restrict your own administrator account");
         }

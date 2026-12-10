@@ -2,6 +2,7 @@ package com.unimatelk.service;
 
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
+import com.unimatelk.security.AccountEvidence;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -12,13 +13,21 @@ public class UserPairLocks {
         this.users = users;
     }
 
-    public record Account(AppUser user, String status, long credentialVersion) {
+    public record Account(AppUser user, String status, long credentialVersion, AppUserRepository.AccountState state) {
+        public Account(AppUser user, String status, long credentialVersion) {
+            this(user, status, credentialVersion, null);
+        }
         boolean active() {
             return "ACTIVE".equals(status);
         }
 
-        boolean authorized(long version) {
-            return active() && version == credentialVersion;
+        boolean authorized(AppUser actor) {
+            var evidence = actor.authenticationEvidence();
+            if (evidence == null) return active() && actor.getCredentialVersion() == credentialVersion;
+            if (!evidence.enforcing()) return active() && evidence.version() == credentialVersion;
+            if (!Long.valueOf(evidence.accountId()).equals(user.getId()) || state == null) throw AccountEvidence.unauthorized();
+            evidence.checkLocked(state);
+            return true;
         }
     }
 
@@ -40,6 +49,6 @@ public class UserPairLocks {
         // A managed entity can still contain an earlier REPEATABLE READ snapshot when the lock is acquired.
         var state = users.lockAccountState(id).orElseThrow(() -> new IllegalArgumentException("User not found"));
         AppUser user = users.findById(id).orElseThrow(() -> new IllegalArgumentException("User not found"));
-        return new Account(user, state.getStatus(), state.getCredentialVersion());
+        return new Account(user, state.getStatus(), state.getCredentialVersion(), state);
     }
 }

@@ -59,8 +59,20 @@ final class ChatHttpSessionBinding implements HttpSessionBindingListener {
         }
     }
 
+    boolean owns(HttpSession candidate, Principal principal) {
+        try {
+            return candidate.getAttribute(ATTRIBUTE) == this && active(principal);
+        } catch (IllegalStateException invalidated) {
+            return false;
+        }
+    }
+
     synchronized boolean register(WebSocketSession session, Runnable close) {
-        if (revoked) return false;
+        return register(session, close, false);
+    }
+
+    synchronized boolean register(WebSocketSession session, Runnable close, boolean bounded) {
+        if (revoked || bounded && connections.size() >= 12) return false;
         connections.put(session, close);
         return true;
     }

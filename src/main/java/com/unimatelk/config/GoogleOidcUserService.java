@@ -3,6 +3,7 @@ package com.unimatelk.config;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.GoogleAccountPrincipal;
+import com.unimatelk.security.SignInEmail;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserRequest;
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserService;
@@ -12,14 +13,11 @@ import org.springframework.stereotype.Service;
 
 import java.net.URL;
 import java.time.Instant;
-import java.util.Locale;
 import java.util.regex.Pattern;
 
 @Service
 public class GoogleOidcUserService implements OAuth2UserService<OidcUserRequest, OidcUser> {
     private static final Pattern SUBJECT = Pattern.compile("[!-~]{1,255}");
-    private static final Pattern EMAIL = Pattern.compile("[^\\s@\\p{Cntrl}]+@[^\\s@\\p{Cntrl}]+",
-            Pattern.UNICODE_CHARACTER_CLASS);
     private final AppUserRepository users;
 
     public GoogleOidcUserService(AppUserRepository users) {
@@ -36,7 +34,7 @@ public class GoogleOidcUserService implements OAuth2UserService<OidcUserRequest,
                 || !GoogleAccountPrincipal.ISSUER.equals(issuer instanceof URL url ? url.toExternalForm() : issuer)
                 || !(claims.get("sub") instanceof String subject) || !SUBJECT.matcher(subject).matches()
                 || !Boolean.TRUE.equals(claims.get("email_verified"))
-                || !(claims.get("email") instanceof String email) || email.length() > 255 || !EMAIL.matcher(email).matches()) {
+                || !(claims.get("email") instanceof String email) || SignInEmail.normalize(email) == null) {
             throw denied();
         }
 
@@ -48,12 +46,12 @@ public class GoogleOidcUserService implements OAuth2UserService<OidcUserRequest,
                 || !subject.equals(account.getGoogleSubject())) {
             throw denied();
         }
-        return new GoogleAccountPrincipal(account.getId(), token);
+        return new GoogleAccountPrincipal(account.getId(), token, account.getCredentialVersion(), false);
     }
 
     private AppUser onboard(String subject, String email, Object nameClaim) {
-        String normalizedEmail = email.toLowerCase(Locale.ROOT);
-        if (normalizedEmail.length() > 255 || users.existsByEmailIgnoreCase(normalizedEmail)) {
+        String normalizedEmail = SignInEmail.normalize(email);
+        if (users.existsByEmailIgnoreCase(normalizedEmail) || users.findBySignInEmail(normalizedEmail).isPresent()) {
             throw denied();
         }
 

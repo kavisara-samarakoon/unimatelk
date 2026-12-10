@@ -2,6 +2,7 @@ package com.unimatelk.config;
 
 import com.unimatelk.service.ChatService;
 import com.unimatelk.service.CurrentUserService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.MessageHandler;
@@ -22,14 +23,23 @@ public class ChatChannelInterceptor implements ExecutorChannelInterceptor {
 
     private final ChatService chatService;
     private final CurrentUserService current;
+    private ChatBrokerAdmission admission;
+    private ChatOutboundAuthorization outbound;
 
     public ChatChannelInterceptor(ChatService chatService, CurrentUserService current) {
         this.chatService = chatService;
         this.current = current;
     }
 
+    @Autowired(required = false)
+    void admission(ChatBrokerAdmission admission, ChatOutboundAuthorization outbound) {
+        this.admission = admission;
+        this.outbound = outbound;
+    }
+
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
+        boolean admitted = false;
         try {
             // STOMP wrapping rewrites native destinations and can hide duplicate headers.
             var accessor = SimpMessageHeaderAccessor.wrap(message);
@@ -37,6 +47,13 @@ public class ChatChannelInterceptor implements ExecutorChannelInterceptor {
             if (command == null) {
                 if (accessor.getMessageType() == SimpMessageType.HEARTBEAT) return message;
                 throw denied();
+            }
+            if (admission != null && protectedCommand(command)) {
+                requireSession(accessor);
+                if (!admission.subscriptions.open(accessor.getSessionId())) throw denied();
+                if (command == StompCommand.SUBSCRIBE) admission.subscriptions.reserve(message, accessor);
+                admitted = admission.acquire();
+                if (!admitted) throw denied();
             }
             switch (command) {
                 case CONNECT, STOMP -> {
@@ -66,19 +83,30 @@ public class ChatChannelInterceptor implements ExecutorChannelInterceptor {
             }
             return message;
         } catch (RuntimeException rejected) {
+            if (admission != null) admission.subscriptions.cancel(message);
             // Missing/malformed headers, overflow and lookup failures all fail closed with one public error.
             throw denied();
+        } finally {
+            if (admitted) admission.release();
         }
     }
 
     @Override
+    public void afterSendCompletion(Message<?> message, MessageChannel channel, boolean sent, Exception failure) {
+        if (admission != null && (!sent || failure != null)) admission.subscriptions.cancel(message);
+    }
+
+    @Override
     public Message<?> beforeHandle(Message<?> message, MessageChannel channel, MessageHandler handler) {
+        var command = StompHeaderAccessor.getCommand(message.getHeaders());
+        if (!protectedCommand(command)) return message;
+        boolean acquired = admission == null || admission.acquire();
+        boolean handled = false;
         try {
-            StompCommand command = StompHeaderAccessor.getCommand(message.getHeaders());
-            if (command == StompCommand.CONNECT || command == StompCommand.STOMP
-                    || command == StompCommand.SEND || command == StompCommand.SUBSCRIBE) {
+            if (acquired) {
                 var accessor = SimpMessageHeaderAccessor.wrap(message);
                 requireSession(accessor);
+                if (admission != null && !admission.subscriptions.open(accessor.getSessionId())) return null;
                 var user = current.requireExistingActiveSessionUser(accessor.getUser());
                 if (command == StompCommand.SEND || command == StompCommand.SUBSCRIBE) {
                     var route = (command == StompCommand.SEND ? TEXT_SEND : ROOM_SUBSCRIPTION)
@@ -88,11 +116,34 @@ public class ChatChannelInterceptor implements ExecutorChannelInterceptor {
                     }
                 }
                 requireSession(accessor);
+                handled = true;
+                return message;
             }
-            return message;
+            return null;
         } catch (RuntimeException revoked) {
             return null; // Do not handle protected operations queued before session or account revocation.
+        } finally {
+            if (admission != null && !handled) {
+                if (acquired) admission.release();
+                admission.subscriptions.cancel(message);
+                outbound.overloaded(SimpMessageHeaderAccessor.getSessionId(message.getHeaders()));
+            }
         }
+    }
+
+    @Override
+    public void afterMessageHandled(Message<?> message, MessageChannel channel, MessageHandler handler, Exception failure) {
+        if (admission == null || !protectedCommand(StompHeaderAccessor.getCommand(message.getHeaders()))) return;
+        admission.release();
+        if (failure != null) {
+            admission.subscriptions.cancel(message);
+            outbound.overloaded(SimpMessageHeaderAccessor.getSessionId(message.getHeaders()));
+        }
+    }
+
+    private static boolean protectedCommand(StompCommand command) {
+        return command == StompCommand.CONNECT || command == StompCommand.STOMP
+                || command == StompCommand.SEND || command == StompCommand.SUBSCRIBE;
     }
 
     private static void requireSession(SimpMessageHeaderAccessor accessor) {

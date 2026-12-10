@@ -1,5 +1,8 @@
 package com.unimatelk.config;
 
+import com.unimatelk.identity.IdentityRollout;
+import com.unimatelk.service.CurrentUserService;
+
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.env.Environment;
 import org.springframework.context.annotation.Bean;
@@ -9,6 +12,10 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequestRedirectFilter;
 import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.authorization.AuthenticatedAuthorizationManager;
+import org.springframework.security.authentication.InsufficientAuthenticationException;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
@@ -18,6 +25,8 @@ import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.util.matcher.RequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.web.server.ResponseStatusException;
 
 @Configuration
 public class SecurityConfig {
@@ -25,11 +34,33 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, ObjectProvider<ClientRegistrationRepository> registrations,
                                                     ObjectProvider<GoogleOidcUserService> googleUsers,
+                                                    ObjectProvider<CurrentUserService> accounts,
+                                                    ObjectProvider<ChatBrokerAdmission> chatAdmission,
                                                     Environment environment) throws Exception {
 
         boolean recoveryEnabled = environment.getProperty("app.recovery.enabled", Boolean.class, false);
         boolean docsEnabled = environment.getProperty("app.docs.enabled", Boolean.class, false);
-        http.authorizeHttpRequests(auth -> auth
+        boolean enforcing = IdentityRollout.ENFORCING.equals(environment.getProperty(IdentityRollout.MODE));
+        AuthorizationManager<RequestAuthorizationContext> live = (authentication, request) -> {
+            try {
+                accounts.getObject().requireUser(authentication.get());
+                return new AuthorizationDecision(true);
+            } catch (ResponseStatusException denied) {
+                if (denied.getStatusCode().value() == 401) {
+                    throw new InsufficientAuthenticationException("Invalid account identity");
+                }
+                return new AuthorizationDecision(false);
+            }
+        };
+        AuthorizationManager<RequestAuthorizationContext> workspace = enforcing ? live : AuthenticatedAuthorizationManager.authenticated();
+        http.authorizeHttpRequests(auth -> {
+            if (enforcing) {
+                auth.requestMatchers("/oauth2/authorization/**", "/login/oauth2/code/**").denyAll();
+                auth.requestMatchers(HttpMethod.POST, "/api/auth/verification/resend", "/api/auth/verification/confirm",
+                        "/api/auth/migration/prove", "/api/auth/migration/complete").permitAll();
+                auth.requestMatchers(HttpMethod.GET, "/api/auth/session").permitAll();
+            }
+            auth
                 // Public pages + assets
                 .requestMatchers(
                         "/", "/index.html",
@@ -47,18 +78,25 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/csrf", "/api/auth/recovery-availability").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/auth/forgot", "/api/auth/reset")
-                .access((authentication, request) -> new AuthorizationDecision(recoveryEnabled))
-                .requestMatchers("/api/**").authenticated()
+                .access((authentication, request) -> new AuthorizationDecision(recoveryEnabled));
 
-                // Only controller-backed media routes may read uploaded files.
+            if (enforcing) auth.requestMatchers("/ws", "/ws/**").access((authentication, request) -> {
+                var admission = chatAdmission.getObject();
+                if (!admission.acquire()) return new AuthorizationDecision(false);
+                try {
+                    return workspace.authorize(authentication, request);
+                } finally {
+                    admission.release();
+                }
+            });
+            auth.requestMatchers("/api/**").access(workspace)
                 .requestMatchers(HttpMethod.GET, "/uploads/chat/{roomId}/{filename}",
-                        "/uploads/profiles/{userId}/{filename}", "/uploads/{filename}").authenticated()
+                        "/uploads/profiles/{userId}/{filename}", "/uploads/{filename}").access(workspace)
                 .requestMatchers(HttpMethod.HEAD, "/uploads/chat/{roomId}/{filename}",
-                        "/uploads/profiles/{userId}/{filename}", "/uploads/{filename}").authenticated()
+                        "/uploads/profiles/{userId}/{filename}", "/uploads/{filename}").access(workspace)
                 .requestMatchers("/uploads", "/uploads/**").denyAll()
-
-                .anyRequest().permitAll()
-        );
+                .anyRequest().permitAll();
+        });
 
         // APIs, protected media, and non-health actuator routes return 401 instead of a login redirect.
         RequestMatcher apiMatcher = request -> {
@@ -66,7 +104,7 @@ public class SecurityConfig {
             String path = uri == null ? "" : uri.substring(request.getContextPath().length());
             return path.startsWith("/api/") || path.equals("/uploads") || path.startsWith("/uploads/")
                     || (path.startsWith("/actuator/") && !path.equals("/actuator/health"))
-                    || path.equals("/actuator")
+                    || path.equals("/actuator") || path.equals("/ws") || path.startsWith("/ws/")
                     || (!docsEnabled && (path.equals("/swagger-ui.html") || path.startsWith("/swagger-ui/")
                         || path.startsWith("/v3/api-docs")));
         };
@@ -84,15 +122,19 @@ public class SecurityConfig {
                 .ignoringRequestMatchers("/ws/**")
         );
 
-        var resetPage = PathPatternRequestMatcher.withDefaults().matcher("/reset.html");
-        http.headers(headers -> headers.addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(resetPage,
+        var paths = PathPatternRequestMatcher.withDefaults();
+        var proofRoutes = new OrRequestMatcher(paths.matcher("/reset.html"), paths.matcher("/welcome/verify-email"),
+                paths.matcher("/welcome/migrate-account"), paths.matcher("/api/auth/verification/**"),
+                paths.matcher("/api/auth/migration/**"));
+        http.headers(headers -> headers.addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(proofRoutes,
                 new StaticHeadersWriter("Referrer-Policy", "no-referrer"))));
 
         // Force CSRF cookie generation (optional)
         http.addFilterAfter(new CsrfCookieFilter(), CsrfFilter.class);
+        if (enforcing || recoveryEnabled) http.addFilterAfter(new IdentityBodyLimit(enforcing), CsrfFilter.class);
 
         // ✅ Always redirect to home after Google login
-        if (registrations.getIfAvailable() != null) {
+        if (!enforcing && registrations.getIfAvailable() != null) {
             http.addFilterBefore(new OidcSignedOutFilter(), OAuth2AuthorizationRequestRedirectFilter.class);
             http.oauth2Login(oauth -> oauth
                     .userInfoEndpoint(userInfo -> userInfo

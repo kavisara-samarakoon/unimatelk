@@ -2,58 +2,45 @@ package com.unimatelk.service;
 
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
-import com.unimatelk.security.GoogleAccountPrincipal;
-import com.unimatelk.security.LocalAccountPrincipal;
-import org.springframework.http.HttpStatus;
+import com.unimatelk.security.AccountEvidence;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.security.Principal;
 
 @Service
 public class CurrentUserService {
     private final AppUserRepository users;
+    private boolean enforcing;
 
     public CurrentUserService(AppUserRepository users) {
         this.users = users;
     }
 
+    @Value("${app.identity.mode:compatibility}")
+    void identityMode(String mode) { enforcing = "enforcing".equals(mode); }
+
+    public AccountEvidence evidence(Authentication authentication) {
+        return AccountEvidence.from(authentication, enforcing);
+    }
+
     /** Resolve an existing account without touching its profile, status or activity. */
     public AppUser requireUser(Authentication authentication) {
-        if (!(authentication instanceof OAuth2AuthenticationToken token) || !token.isAuthenticated()) {
-            throw unauthorized();
-        }
-
-        AppUser user;
-        if ("local".equals(token.getAuthorizedClientRegistrationId())
-                && token.getPrincipal() instanceof LocalAccountPrincipal local
-                && local.accountId() != null && local.accountId() > 0
-                && local.getAttributes().get("email") instanceof String email && !email.isBlank()) {
-            user = users.findById(local.accountId())
-                    .filter(account -> local.accountId().equals(account.getId())
-                            && email.equals(account.getEmail()) && "LOCAL".equals(account.getAuthProvider())
-                            && local.matchesCredentialVersion(account.getCredentialVersion()))
-                    .orElseThrow(CurrentUserService::unauthorized);
-        } else if (GoogleAccountPrincipal.REGISTRATION_ID.equals(token.getAuthorizedClientRegistrationId())
-                && token.getPrincipal() instanceof GoogleAccountPrincipal google && google.accountId() > 0) {
-            user = users.findById(google.accountId())
-                    .filter(account -> Long.valueOf(google.accountId()).equals(account.getId())
-                            && "GOOGLE".equals(account.getAuthProvider())
-                            && GoogleAccountPrincipal.ISSUER.equals(account.getGoogleIssuer())
-                            && account.getGoogleSubject() != null
-                            && account.getGoogleSubject().equals(google.getSubject()))
-                    .orElseThrow(CurrentUserService::unauthorized);
-        } else {
-            throw unauthorized();
-        }
-
-        if (!"ACTIVE".equals(user.getStatus())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is not active");
-        }
+        var evidence = evidence(authentication);
+        var user = users.findById(evidence.accountId()).orElseThrow(AccountEvidence::unauthorized);
+        evidence.check(user);
+        user.attachAuthenticationEvidence(evidence);
         return user;
+    }
+
+    /** Use inside the same transaction as a protected single-account mutation. */
+    public AppUser requireWriter(Authentication authentication) {
+        if (!enforcing) return requireUser(authentication);
+        var evidence = evidence(authentication);
+        evidence.checkLocked(users.lockAccountState(evidence.accountId()).orElseThrow(AccountEvidence::unauthorized));
+        return requireUser(authentication);
     }
 
     public AppUser requireExistingActiveSessionUser(Principal principal) {
@@ -63,9 +50,5 @@ public class CurrentUserService {
             // Keep account and repository details out of STOMP errors.
         }
         throw new AccessDeniedException("Chat operation denied");
-    }
-
-    private static ResponseStatusException unauthorized() {
-        return new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid account identity");
     }
 }

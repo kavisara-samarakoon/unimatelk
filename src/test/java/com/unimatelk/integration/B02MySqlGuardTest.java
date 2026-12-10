@@ -37,6 +37,8 @@ class B02MySqlGuardTest {
         assertRejected(with(valid, "UNIMATELK_TEST_DB_URL", "jdbc:mysql://db.example.invalid:13307/unimatelk_disposable_test"));
         assertRejected(with(valid, "UNIMATELK_TEST_DB_URL", "jdbc:mysql://127.0.0.1:13307/unimatelk"));
         assertRejected(with(valid, "UNIMATELK_TEST_DB_URL", "jdbc:mysql://127.0.0.1:13307/prod_schema"));
+        assertRejected(with(valid, "UNIMATELK_TEST_DB_URL", "jdbc:mysql://127.0.0.1:13307/unimatelk_disposable_test?allowLoadLocalInfile=true"));
+        assertRejected(with(valid, "UNIMATELK_TEST_DB_URL", "jdbc:mysql://user@127.0.0.1:13307/unimatelk_disposable_test"));
         assertRejected(with(valid, "UNIMATELK_TEST_DB_USERNAME", "root"));
         assertRejected(with(valid, "UNIMATELK_TEST_DB_USERNAME", "unimatelk_app"));
         assertRejected(without(valid, "UNIMATELK_TEST_DB_PASSWORD"));

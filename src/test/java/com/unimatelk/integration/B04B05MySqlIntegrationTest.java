@@ -202,8 +202,8 @@ class B04B05MySqlIntegrationTest {
         assertEquals(1, count("moderation_cases where reported_user_id = ? and status = 'OPEN'", bobId));
 
         // 4. Temp-blocked Bob cannot access protected operations; student & unapproved ADMIN cannot access /api/admin/**
-        mvc.perform(get("/api/me").session(bob)).andExpect(status().isForbidden());
-        mvc.perform(get(imgUrl).session(bob)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/me").session(bob)).andExpect(status().isUnauthorized());
+        mvc.perform(get(imgUrl).session(bob)).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/admin/reports").session(alice)).andExpect(status().isForbidden());
         // 5. Authenticate explicitly approved synthetic LOCAL ADMIN (9001L), review/ban, then restore ACTIVE
         MockHttpSession adminSession = approvedAdmin(mvc, APPROVED_ADMIN_ID);
@@ -212,11 +212,13 @@ class B04B05MySqlIntegrationTest {
         mvc.perform(patch("/api/admin/users/{id}/role", userId(carolEmail)).session(adminSession).with(csrf())
                         .contentType(APPLICATION_JSON).content("{\"role\":\"ADMIN\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.eligibleForAdminAccess").value(false));
-        mvc.perform(get("/api/admin/users").session(carol)).andExpect(status().isForbidden());
-        mvc.perform(patch("/api/admin/users/{id}/status", bobId).session(carol).with(csrf())
+        mvc.perform(get("/api/admin/users").session(carol)).andExpect(status().isUnauthorized());
+        var freshCarol = login(mvc, carolEmail);
+        mvc.perform(get("/api/admin/users").session(freshCarol)).andExpect(status().isForbidden());
+        mvc.perform(patch("/api/admin/users/{id}/status", bobId).session(freshCarol).with(csrf())
                         .contentType(APPLICATION_JSON).content("{\"status\":\"ACTIVE\"}"))
                 .andExpect(status().isForbidden());
-        mvc.perform(get("/api/me").session(bob)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/me").session(bob)).andExpect(status().isUnauthorized());
 
         MvcResult listReports = mvc.perform(get("/api/admin/reports?status=OPEN").session(adminSession))
                 .andExpect(status().isOk())
@@ -230,15 +232,17 @@ class B04B05MySqlIntegrationTest {
 
         assertEquals("BANNED", users.findById(bobId).orElseThrow().getStatus());
         assertEquals(1, count("moderation_cases where reported_user_id = ? and status = 'RESOLVED' and action = 'BAN'", bobId));
-        mvc.perform(get("/api/me").session(bob)).andExpect(status().isForbidden());
-        mvc.perform(get("/api/chat/rooms/" + roomId + "/messages").session(bob)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/me").session(bob)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/chat/rooms/" + roomId + "/messages").session(bob)).andExpect(status().isUnauthorized());
 
         // Restore Bob to ACTIVE
         mvc.perform(patch("/api/admin/users/" + bobId + "/status").session(adminSession).with(csrf())
                         .contentType(APPLICATION_JSON).content("{\"status\":\"ACTIVE\"}"))
                 .andExpect(status().isOk());
-        mvc.perform(get("/api/me").session(bob)).andExpect(status().isOk());
-        mvc.perform(get(imgUrl).session(bob)).andExpect(status().isOk());
+        mvc.perform(get("/api/me").session(bob)).andExpect(status().isUnauthorized());
+        var freshBob = login(mvc, bobEmail);
+        mvc.perform(get("/api/me").session(freshBob)).andExpect(status().isOk());
+        mvc.perform(get(imgUrl).session(freshBob)).andExpect(status().isOk());
 
         // 6. Verify production endpoint exposure restrictions
         mvc.perform(get("/actuator/health")).andExpect(status().isOk())
@@ -369,6 +373,10 @@ class B04B05MySqlIntegrationTest {
                 VALUES (?, ?, 'Approved Admin', 'ADMIN', 'ACTIVE', 'LOCAL', ?, ?, ?)
                 """, id, email, hash, now, now);
         createdUserIds.add(id);
+        return login(mvc, email);
+    }
+
+    private MockHttpSession login(MockMvc mvc, String email) throws Exception {
         var result = mvc.perform(post("/api/auth/login").with(csrf()).contentType(APPLICATION_JSON)
                         .content("{\"email\":\"%s\",\"password\":\"%s\"}".formatted(email, PASSWORD)))
                 .andExpect(status().isOk()).andReturn();

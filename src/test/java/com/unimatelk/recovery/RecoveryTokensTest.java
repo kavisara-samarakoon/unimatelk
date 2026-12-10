@@ -124,6 +124,16 @@ class RecoveryTokensTest {
     }
 
     @Test
+    void queuedWorkFromBeforeCutoverIsRejectedEvenIfItsClockWasAhead() {
+        var cutover = mock(RecoveryCutover.class);
+        var guarded = new RecoveryTokens(users, admin, clock, Duration.ofMinutes(20), cutover);
+        when(cutover.lock()).thenReturn(clock.instant().minusSeconds(5));
+        assertTrue(guarded.issue(EMAIL, clock.instant(), false).isEmpty());
+        verify(users, never()).lockForRecoveryByEmail(EMAIL);
+        verify(users, never()).findRecoveryIdBySignInEmail(EMAIL);
+    }
+
+    @Test
     void staleVersionIsDeniedWhileFreshAndUnrelatedSessionsRemainUsable() {
         when(users.findById(41L)).thenReturn(Optional.of(account));
         var other = account(43L);

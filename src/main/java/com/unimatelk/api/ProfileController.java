@@ -28,14 +28,15 @@ public class ProfileController {
     }
 
     @GetMapping("/api/profile/me")
+    @Transactional
     public Profile me(Authentication auth) {
-        return profileService.getOrCreate(current.requireUser(auth));
+        return profileService.getOrCreate(current.requireWriter(auth));
     }
 
     @PutMapping("/api/profile/me")
     @Transactional
     public Profile updateMe(Authentication auth, @Valid @RequestBody ProfileDtos.UpsertProfileRequest incoming) {
-        AppUser user = current.requireUser(auth);
+        AppUser user = current.requireWriter(auth);
         ProfileContactValues.validateSocialLinks(incoming);
         Profile p = profileService.getOrCreate(user);
 

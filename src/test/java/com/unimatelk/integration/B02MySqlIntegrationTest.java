@@ -65,7 +65,7 @@ import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppC
 @SpringBootTest
 @ContextConfiguration(initializers = B02MySqlIntegrationTest.DisposableDatabaseGuard.class)
 @EnabledIfEnvironmentVariable(named = "UNIMATELK_DISPOSABLE_MYSQL_TEST", matches = "true")
-class B02MySqlIntegrationTest {
+public class B02MySqlIntegrationTest {
     private static final String PASSWORD = "Synthetic-b02-password-1";
     private static Path tempUploadsDir;
 
@@ -86,7 +86,7 @@ class B02MySqlIntegrationTest {
     private MockMvc mvc;
     private final List<String> createdEmails = new ArrayList<>();
 
-    static class DisposableDatabaseGuard implements ApplicationContextInitializer<ConfigurableApplicationContext> {
+    public static class DisposableDatabaseGuard implements ApplicationContextInitializer<ConfigurableApplicationContext> {
         @Override
         public void initialize(ConfigurableApplicationContext applicationContext) {
             Map<String, Object> properties = new HashMap<>(validateDisposableConfig(System.getenv()));
@@ -120,7 +120,8 @@ class B02MySqlIntegrationTest {
             throw new IllegalStateException("Refusing to initialize context without synthetic UNIMATELK_TEST_DB_PASSWORD");
         }
         URI jdbcUri = URI.create(url.replaceFirst("^jdbc:", ""));
-        if (!"mysql".equalsIgnoreCase(jdbcUri.getScheme())) {
+        if (!"mysql".equalsIgnoreCase(jdbcUri.getScheme()) || jdbcUri.getUserInfo() != null
+                || jdbcUri.getRawQuery() != null || jdbcUri.getFragment() != null) {
             throw new IllegalStateException("Expected mysql JDBC URI in UNIMATELK_TEST_DB_URL");
         }
         String host = jdbcUri.getHost();
@@ -133,7 +134,8 @@ class B02MySqlIntegrationTest {
         }
         String rawPath = jdbcUri.getPath();
         String schema = rawPath == null ? "" : rawPath.replaceFirst("^/", "");
-        if (schema.isBlank() || "unimatelk".equalsIgnoreCase(schema)
+        if (!schema.matches("[a-zA-Z0-9_]+") || !schema.equals(jdbcUri.getRawPath().substring(1))
+                || "unimatelk".equalsIgnoreCase(schema)
                 || !schema.toLowerCase(Locale.ROOT).contains("disposable")) {
             throw new IllegalStateException("Refusing non-disposable schema: '" + schema + "'");
         }
@@ -161,7 +163,7 @@ class B02MySqlIntegrationTest {
     }
 
     @AfterAll
-    static void cleanupUploadsDir() throws IOException {
+    public static void cleanupUploadsDir() throws IOException {
         if (tempUploadsDir != null && Files.exists(tempUploadsDir)) {
             try (var walk = Files.walk(tempUploadsDir)) {
                 walk.sorted(Comparator.reverseOrder()).forEach(path -> {

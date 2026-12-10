@@ -130,7 +130,7 @@ public class ChatService {
 
     private UserPairLocks.Pair lockActivePair(AppUser actor, long peerId) {
         var pair = pairs.lock(actor.getId(), peerId);
-        if (!pair.first().authorized(actor.getCredentialVersion()) || !pair.second().active()) {
+        if (!pair.first().authorized(actor) || !pair.second().active()) {
             throw new AccessDeniedException("Chat participant is not available");
         }
         return pair;

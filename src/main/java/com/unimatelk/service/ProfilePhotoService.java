@@ -4,6 +4,7 @@ import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.Profile;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.repo.ProfileRepository;
+import com.unimatelk.security.AccountEvidence;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -80,9 +81,13 @@ public class ProfilePhotoService {
 
     // Take the user lock first and load both rows in this transaction, after resolving the session.
     private AppUser lockOwner(AppUser requester) {
+        var evidence = requester.authenticationEvidence();
+        if (evidence != null && evidence.enforcing()) {
+            evidence.checkLocked(users.lockAccountState(evidence.accountId()).orElseThrow(AccountEvidence::unauthorized));
+        }
         AppUser owner = users.lockById(requester.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
-        if (owner.getCredentialVersion() != requester.getCredentialVersion()
+        if (owner.getCredentialVersion() != (evidence == null ? requester.getCredentialVersion() : evidence.version())
                 || !Objects.equals(owner.getEmail(), requester.getEmail())
                 || !Objects.equals(owner.getAuthProvider(), requester.getAuthProvider())) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);

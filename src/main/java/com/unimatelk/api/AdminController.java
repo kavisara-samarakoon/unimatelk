@@ -3,6 +3,9 @@ package com.unimatelk.api;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.service.AdminAuthorization;
+import com.unimatelk.security.AccountRevocation;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,6 +21,7 @@ public class AdminController {
 
     private final AppUserRepository userRepo;
     private final AdminAuthorization authorization;
+    @Autowired private ApplicationEventPublisher events;
 
     public AdminController(AppUserRepository userRepo, AdminAuthorization authorization) {
         this.userRepo = userRepo;
@@ -73,11 +77,11 @@ public class AdminController {
         if (admin.getId().equals(id) && !"ADMIN".equals(role)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot remove your own administrator role");
         }
-        AppUser u = userRepo.lockById(id)
-                .or(() -> userRepo.findById(id))
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
-        u.setRole(role);
+        AppUser u = authorization.requireWriteTarget(auth, id, userRepo);
+        long previous = u.getCredentialVersion();
+        u.changeRole(role);
         userRepo.save(u);
+        if (u.getCredentialVersion() != previous) events.publishEvent(AccountRevocation.of(u));
 
         return Map.of("ok", true, "eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));
     }
@@ -96,11 +100,11 @@ public class AdminController {
         if (admin.getId().equals(id) && !"ACTIVE".equals(status)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot restrict your own administrator account");
         }
-        AppUser u = userRepo.lockById(id)
-                .or(() -> userRepo.findById(id))
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
-        u.setStatus(status);
+        AppUser u = authorization.requireWriteTarget(auth, id, userRepo);
+        long previous = u.getCredentialVersion();
+        u.changeStatus(status);
         userRepo.save(u);
+        if (u.getCredentialVersion() != previous) events.publishEvent(AccountRevocation.of(u));
 
         return Map.of("ok", true, "eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));
     }

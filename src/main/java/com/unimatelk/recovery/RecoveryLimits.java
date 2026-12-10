@@ -5,7 +5,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /** Fixed windows with a global ceiling on both work and retained keys. */
-final class RecoveryLimits {
+public final class RecoveryLimits {
     private final Clock clock;
     private final long windowMillis;
     private final int globalLimit;
@@ -16,7 +16,7 @@ final class RecoveryLimits {
     private long window = Long.MIN_VALUE;
     private int accepted;
 
-    RecoveryLimits(Clock clock, long windowMillis, int globalLimit, int sourceLimit, int emailLimit) {
+    public RecoveryLimits(Clock clock, long windowMillis, int globalLimit, int sourceLimit, int emailLimit) {
         this.clock = clock;
         this.windowMillis = windowMillis;
         this.globalLimit = globalLimit;
@@ -24,7 +24,7 @@ final class RecoveryLimits {
         this.emailLimit = emailLimit;
     }
 
-    synchronized boolean admit(String source, String emailKey) {
+    public synchronized boolean admit(String source, String emailKey) {
         long now = Math.floorDiv(clock.millis(), windowMillis);
         if (now > window) {
             window = now;

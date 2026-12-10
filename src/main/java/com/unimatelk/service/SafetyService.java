@@ -3,6 +3,9 @@ package com.unimatelk.service;
 import com.unimatelk.config.AppProps;
 import com.unimatelk.domain.*;
 import com.unimatelk.repo.*;
+import com.unimatelk.security.AccountRevocation;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +25,7 @@ public class SafetyService {
     private final ModerationCaseRepository caseRepo;
     private final AppProps props;
     private final UserPairLocks pairs;
+    @Autowired private ApplicationEventPublisher events;
 
     public SafetyService(AppUserRepository userRepo, BlockRepository blockRepo, ReportRepository reportRepo, ModerationCaseRepository caseRepo, AppProps props, UserPairLocks pairs) {
         this.userRepo = userRepo;
@@ -58,9 +62,8 @@ public class SafetyService {
     }
 
     private UserPairLocks.Pair lockActors(AppUser actor, Long targetUserId) {
-        long version = actor.getCredentialVersion();
         var pair = pairs.lock(actor.getId(), targetUserId);
-        if (!pair.first().authorized(version)) {
+        if (!pair.first().authorized(actor)) {
             throw new AccessDeniedException("Account is not available");
         }
         return pair;
@@ -112,9 +115,11 @@ public class SafetyService {
         Instant since = Instant.now().minus(days, ChronoUnit.DAYS);
         long count = reportRepo.countReportsSince(reported, since);
 
-        if (count >= threshold && "ACTIVE".equals(reported.getStatus())) {
-            reported.setStatus("TEMP_BLOCKED");
+        if (count >= threshold && pair.second().active()) {
+            long previous = reported.getCredentialVersion();
+            reported.changeStatus("TEMP_BLOCKED");
             userRepo.save(reported);
+            if (reported.getCredentialVersion() != previous) events.publishEvent(AccountRevocation.of(reported));
 
             boolean hasOpen = caseRepo.findFirstByReportedUserAndStatusOrderByCreatedAtDesc(reported, "OPEN").isPresent();
             if (!hasOpen) {
