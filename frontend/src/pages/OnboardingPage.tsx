@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useSegmentIndicator } from '../motion/fluidComponents'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { EntryLayout } from '../components/EntryLayout'
 import { Button, Field, SkeletonCard, StatusBanner } from '../components/ui'
@@ -12,6 +13,12 @@ import {
 import { LogoutFeedback, useSession } from '../lib/session'
 
 const QUICK_SCALES = SCALE_FIELDS.slice(0, 2) // Sleep schedule & cleanliness
+
+function ScaleOptions({ label, children }: { label: string; children: ReactNode }) {
+  const group = useRef<HTMLDivElement>(null)
+  useSegmentIndicator(group, 'button[aria-pressed="true"]')
+  return <div ref={group} className="scale-options" role="group" aria-label={label}>{children}</div>
+}
 
 export function OnboardingPage() {
   const session = useSession()
@@ -271,7 +278,7 @@ function OnboardingForm() {
                   return (
                     <div key={item.key} className="scale-group">
                       <span className="field-label">{item.label}</span>
-                      <div className="scale-options" role="group" aria-label={item.label}>
+                      <ScaleOptions label={item.label}>
                         <button
                           type="button"
                           className="scale-pill"
@@ -294,7 +301,7 @@ function OnboardingForm() {
                             </button>
                           )
                         })}
-                      </div>
+                      </ScaleOptions>
                     </div>
                   )
                 })}
@@ -305,7 +312,7 @@ function OnboardingForm() {
                     return (
                       <div key={item.key} className="scale-group">
                         <span className="field-label">{item.label}</span>
-                        <div className="scale-options" role="group" aria-label={item.label}>
+                        <ScaleOptions label={item.label}>
                           <button
                             type="button"
                             className="scale-pill"
@@ -330,7 +337,7 @@ function OnboardingForm() {
                           >
                             {item.falseLabel}
                           </button>
-                        </div>
+                        </ScaleOptions>
                       </div>
                     )
                   })}

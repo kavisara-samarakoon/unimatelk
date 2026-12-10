@@ -26,6 +26,9 @@
   --ease-out: cubic-bezier(.23, 1, .32, 1);
   --ease-entrance: cubic-bezier(.16, 1, .3, 1);
   --press-duration: 120ms;
+  --hover-duration: 220ms;
+  --gradient-duration: 320ms;
+  --ease-hover: cubic-bezier(.2, .75, .25, 1);
   --interaction-duration: 200ms;
   --surface-duration: 260ms;
 }
@@ -45,6 +48,79 @@
 }
 
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 5px; }
+
+/* Sea Wave uses the existing heading boxes as a single clipping surface. */
+:root {
+  --coast-sea-wave: linear-gradient(90deg, #344c5d 0px, #925b48 120px, #3f6f91 240px, #2e796d 360px, #344c5d 480px);
+}
+
+:root[data-theme="dark"] {
+  --coast-sea-wave: linear-gradient(90deg, #fff1e5 0px, #e5b8a6 120px, #b5d7e2 240px, #a3d8ce 360px, #fff1e5 480px);
+}
+
+@keyframes coast-sea-wave {
+  from { background-position: 0px 0; }
+  to { background-position: 480px 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @media not (forced-colors: active) {
+    @supports (-webkit-text-fill-color: transparent) and ((background-clip: text) or (-webkit-background-clip: text)) {
+      :where(:root:not([data-interface-motion="off"])) :is(#coast-title, .gallery-hero h1, .circle-hero h1, #guardian-title,
+        #signin-title, #register-title, #recovery-title),
+      :root[data-theme="light"]:where(:not([data-interface-motion="off"])) :where(.flow-shell--home:has(.flow-library-extension[data-ready])) .flow-welcome h1,
+      :root[data-theme="dark"]:where(:not([data-interface-motion="off"])) :is(.flow-welcome h1, .message-rail-title h1, #skybridge-heading, #living-title) {
+        background-image: var(--coast-sea-wave);
+        background-size: 480px 100%;
+        background-repeat: repeat-x;
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+        animation: coast-sea-wave 4s linear infinite;
+      }
+
+      @media (max-width: 60rem) {
+        :root[data-theme="dark"] #living-title {
+          background-image: none;
+          -webkit-text-fill-color: currentColor;
+          animation: none;
+        }
+      }
+
+      @media (width > 60rem) {
+        :root:not([data-theme="dark"]) #recovery-title {
+          background-image: none;
+          -webkit-text-fill-color: currentColor;
+          animation: none;
+        }
+      }
+
+      /* The Safety artwork needs its original heading ink in tighter crops. */
+      @media (width <= 60rem), (height < 54rem) {
+        :root:not([data-theme="dark"]) #guardian-title {
+          background-image: none;
+          -webkit-text-fill-color: currentColor;
+          animation: none;
+        }
+      }
+
+      @media (width < 22.5rem), (width <= 34rem) and (height < 40rem) {
+        :root[data-theme="dark"] #guardian-title {
+          background-image: none;
+          -webkit-text-fill-color: currentColor;
+          animation: none;
+        }
+      }
+    }
+  }
+}
+
+@media (forced-colors: active) {
+  :is(#coast-title, .flow-welcome h1, .gallery-hero h1, .circle-hero h1, #guardian-title,
+    .message-rail-title h1, #signin-title, #register-title, #recovery-title, #skybridge-heading, #living-title) {
+    -webkit-text-fill-color: CanvasText;
+  }
+}
 
 /* Coastal Aurora V2 materials are opt-in for the public homepage. */
 .coast {

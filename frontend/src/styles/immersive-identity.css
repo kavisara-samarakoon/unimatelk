@@ -306,17 +306,22 @@
 .immersive-profile .identity-primary {
   min-inline-size: min(100%, 11.5rem);
   min-block-size: 46px;
-  background: linear-gradient(154deg, #f8c9b6, var(--flow-peach) 78%);
-  color: #142d49;
+  background-image: var(--app-button-primary);
+  color: var(--app-button-dark-ink);
   border-color: #f8c9b6;
   box-shadow: 0 .23rem .8rem rgb(2 18 26 / 22%);
   font-weight: 730;
 }
 
+.immersive-profile .identity-actions .identity-primary:not([href$="/profile"]) {
+  background-image: var(--app-button-social);
+  color: var(--app-button-light-ink);
+}
+
 .immersive-profile .identity-actions .btn--secondary { border-color: var(--identity-line); }
 .immersive-profile .identity-actions .btn--danger {
-  color: #ffe3df;
-  background: #6b3137;
+  color: var(--app-button-light-ink);
+  background-image: var(--app-button-destructive);
   border-color: #f5b1ab;
 }
 
@@ -432,9 +437,6 @@
 .immersive-profile .identity-return:focus-visible { outline-color: var(--identity-context-ink); }
 
 @media (hover: hover) and (pointer: fine) {
-  .identity-return:hover { text-decoration: underline; }
-  .immersive-profile .identity-primary:hover:not(:disabled) { background: #f8c9b6; }
-  .immersive-profile .identity-actions .btn--danger:hover:not(:disabled) { background: #803b42; }
   :is(.identity-social-links a, .identity-contact-action):hover { background: var(--identity-reading-solid); }
 }
 

@@ -1,0 +1,13 @@
+:root[data-sunrise-commit],
+:root[data-sunrise-commit] *,
+:root[data-sunrise-commit] *::before,
+:root[data-sunrise-commit] *::after {
+  transition: none !important;
+}
+
+picture[data-sunrise-artwork] {
+  background-image: var(--sunrise-old-image, none);
+  background-position: var(--sunrise-old-position, center);
+  background-size: cover;
+  background-repeat: no-repeat;
+}

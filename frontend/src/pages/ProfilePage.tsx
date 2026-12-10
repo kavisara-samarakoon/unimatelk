@@ -1,3 +1,6 @@
+import { useCoastalScroll } from '../motion/useCoastalScroll'
+import { useLoadingDissolve } from '../motion/livingInterface'
+import { useSegmentIndicator } from '../motion/fluidComponents'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FocusEvent, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { AppShell } from '../components/AppShell'
@@ -205,8 +208,14 @@ export function ProfilePage() {
   const [section, setSection] = useState<Section>('personal')
   const [focusTarget, setFocusTarget] = useState('')
   const [loadError, setLoadError] = useState('')
+  const [savedHere, setSavedHere] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const editor = useRef<HTMLDivElement>(null)
+  const sectionNav = useRef<HTMLElement>(null)
+  const resolvedEditor = useRef<HTMLFormElement>(null)
+  useLoadingDissolve(resolvedEditor, !profile && !loadError, Boolean(profile))
+  useCoastalScroll(sectionNav, Boolean(profile))
+  useSegmentIndicator(sectionNav, 'button[aria-pressed="true"]')
   const currentSection = sections[section]
 
   useEffect(() => {
@@ -353,6 +362,7 @@ export function ProfilePage() {
     }
     const snapshot = store.begin()
     if (!snapshot) return
+    setSavedHere(false)
     try {
       const updated = await api.updateMyProfile({
         name: name.trim(),
@@ -372,6 +382,7 @@ export function ProfilePage() {
       if (!updated || updated.userId !== userId) {
         store.failed(snapshot, 'uncertain', 'The save could not be confirmed. Your edits are still here.')
       } else if (store.saved(snapshot, updated)) {
+        setSavedHere(true)
         void session.refresh().catch(() => undefined)
       }
     } catch (reason) {
@@ -413,9 +424,9 @@ export function ProfilePage() {
                 {dirty && <p className="skybridge-preview-hint">Preview shows the saved profile.</p>}
               </div>
             </div>
-            <nav className="skybridge-sections" aria-label="Profile editing sections">
+            <nav className="skybridge-sections" ref={sectionNav} data-coastal-scroll-group aria-label="Profile editing sections">
               {entries.map(([key, item], index) => (
-                <button key={key} type="button" aria-pressed={section === key} onClick={() => selectSection(key)}>
+                <button key={key} type="button" data-coastal-scroll aria-pressed={section === key} onClick={() => selectSection(key)}>
                   <span aria-hidden="true">0{index + 1}</span>{key === 'academic' ? 'Academic & photographs' : item.title}<FlowIcon name="arrow" />
                 </button>
               ))}
@@ -427,7 +438,7 @@ export function ProfilePage() {
             <p>{loadError}</p>
             <Button type="button" kind="secondary" onClick={() => { setLoadError(''); setAttempt(value => value + 1) }}>Retry profile</Button>
           </StatusBanner> : <div role="status" aria-label="Loading profile"><SkeletonCard /></div>) : (
-          <form onSubmit={event => void handleSubmit(event)} noValidate>
+          <form ref={resolvedEditor} onSubmit={event => void handleSubmit(event)} noValidate>
             <p className="skybridge-eyebrow">Your profile</p>
             <h2 id="skybridge-section-title" tabIndex={-1}>{currentSection.title}</h2>
             <p className="skybridge-copy">{currentSection.description}</p>
@@ -648,7 +659,7 @@ export function ProfilePage() {
               <p role="status">{pending ? 'Saving profile…'
                 : outcome === 'saved' ? (dirty ? 'Profile saved. Newer edits remain unsaved.' : 'Profile saved.')
                 : dirty ? 'Unsaved changes' : 'No unsaved changes'}</p>
-              <Button type="submit" size="sm" loading={Boolean(pending)}>Save profile</Button>
+              <Button type="submit" size="sm" loading={Boolean(pending)} successSweep={savedHere && outcome === 'saved'}>Save profile</Button>
             </div>
           </form>
           )}

@@ -72,7 +72,7 @@
 .message-empty .message-rail-title { margin-bottom: 1.5rem; }
 .message-empty h2 { font-size: 1.12rem; font-weight: 680; }
 .message-empty > p { margin: .3rem 0 1rem; color: var(--message-copy); }
-.message-empty a.btn--primary { background: var(--message-peach); color: #14202f; }
+.message-empty a.btn--primary { background-image: var(--app-button-primary); color: var(--app-button-dark-ink); }
 .open-conversation .banner {
   background-color: var(--message-glass-fallback);
   box-shadow: inset 0 1px var(--message-glint);
@@ -284,6 +284,10 @@
   font-size: 1rem;
 }
 .open-conversation .chat-composer-row > :is(button, label) { min-height: 44px; }
+.open-conversation .chat-composer-row > button.btn--primary {
+  background-image: var(--app-button-social);
+  color: var(--app-button-light-ink);
+}
 .message-submission-pending {
   align-self: flex-start;
   padding: .3rem .5rem;

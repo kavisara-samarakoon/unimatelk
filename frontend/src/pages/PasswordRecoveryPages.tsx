@@ -1,3 +1,4 @@
+import { FluidDetails } from '../components/FluidDetails'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { EntryLayout, PasswordInput } from '../components/EntryLayout'
@@ -54,14 +55,14 @@ export function RecoveryEntry() {
   const [opened, setOpened] = useState(false)
   const recovery = useRecoveryAvailability(opened)
   return (
-    <details className="entry-recovery" onToggle={event => {
+    <FluidDetails className="entry-recovery" onToggle={event => {
       if (event.currentTarget.open) setOpened(true)
     }}>
       <summary>Forgot password?</summary>
-      {opened && (recovery.availability === 'enabled'
+      <div>{recovery.availability === 'enabled'
         ? <p className="entry-switch"><Link to="/forgot-password">Request a password reset</Link></p>
-        : <AvailabilityMessage {...recovery} />)}
-    </details>
+        : <AvailabilityMessage {...recovery} />}</div>
+    </FluidDetails>
   )
 }
 
@@ -197,7 +198,7 @@ export function ResetPasswordPage() {
 
   return (
     <RecoveryPanel title="Reset your password">
-      {completed ? <StatusBanner kind="success"><p>Password changed. Sign in with your new password.</p></StatusBanner>
+      {completed ? <StatusBanner kind="success" confirmed><p>Password changed. Sign in with your new password.</p></StatusBanner>
         : !token ? (
           <>
             <StatusBanner kind="danger"><p>{invalidLink}</p></StatusBanner>

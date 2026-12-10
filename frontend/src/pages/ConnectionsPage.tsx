@@ -1,6 +1,9 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { usePortraitCascade } from '../motion/fluidComponents'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { AppShell } from '../components/AppShell'
+import { CoastalCheck } from '../components/CoastalSuccess'
+import { LivingNumbers } from '../components/LivingNumbers'
 import { FlowIcon } from '../components/FlowIcon'
 import { api, ApiError, type ChatRoomCard, type ConnectionPurpose, type FriendDto, type MatchRequestDto, type PublicProfile } from '../lib/api'
 import { safeAvatarUrl } from '../lib/media'
@@ -13,7 +16,12 @@ const views = {
   sent: { tab: 'Sent', heading: 'Sent requests', path: '/requests?view=sent', empty: 'No pending requests.', detail: 'Your sent requests will appear here while awaiting a response.' },
 } as const
 
+const rimPath = 'M0 80C138 26 205 42 320 57S507 26 625 35 810 54 950 25 1102 4 1220 28 1370 41 1440 23'
+const rimMask = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 100" preserveAspectRatio="none"><path d="${rimPath}V100H0Z"/></svg>`
+const surfaceStyle = { '--circle-rim-mask': `url("data:image/svg+xml,${encodeURIComponent(rimMask)}")` } as CSSProperties
+
 type View = keyof typeof views
+const formatConnectionCount = (count: number) => String(count)
 type Snapshot =
   | { view: 'friends'; friends: FriendDto[]; rooms: ChatRoomCard[] }
   | { view: 'incoming' | 'sent'; requests: MatchRequestDto[] }
@@ -32,7 +40,7 @@ type Feedback = {
   peer?: { id: number; name: string; roomId?: number }
 }
 
-function Terrace() {
+function Terrace({ photo }: { photo: RefObject<HTMLImageElement | null> }) {
   const theme = useTheme()
   const prefix = `${import.meta.env.BASE_URL}coastal-terrace/sky-terrace-${theme}`
   const sources = (format: string) => [768, 1280, 1448].map(width => `${prefix}-${width}.${format} ${width}w`).join(', ')
@@ -41,16 +49,16 @@ function Terrace() {
     <picture>
       <source type="image/avif" srcSet={sources('avif')} sizes={sizes} />
       <source type="image/webp" srcSet={sources('webp')} sizes={sizes} />
-      <img alt="" width={1448} height={1086} fetchPriority="high" decoding="async" />
+      <img ref={photo} alt="" width={1448} height={1086} fetchPriority="high" decoding="async" />
     </picture>
   </div>
 }
 
-function CirclePortrait({ name, src }: { name: string; src?: string | null }) {
+function CirclePortrait({ id, name, src }: { id?: number; name: string; src?: string | null }) {
   const [failed, setFailed] = useState(false)
   const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part.charAt(0).toUpperCase()).join('') || '?'
   return <>
-    <span className="circle-portrait" aria-hidden="true">
+    <span className="circle-portrait" data-portrait-source={id} aria-hidden="true">
       {src && !failed && <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />}
     </span>
     {(!src || failed) && <span className="circle-initials" aria-hidden="true">{initials}</span>}
@@ -94,9 +102,9 @@ function CircleCard({ id, name, picture, context, details, busy, children }: {
   const degree = profile?.degree
   const year = profile?.yearOfStudy ? `Year ${profile.yearOfStudy}` : null
   const description = [profile?.campus, context].filter(Boolean).join('. ')
-  return <article className="circle-card" ref={element} aria-labelledby={nameId} aria-describedby={descriptionId} aria-busy={busy}>
-    <CirclePortrait key={src} name={name} src={src} />
-    <Link to={`/people/${id}`} className="circle-profile-link" aria-labelledby={nameId} aria-describedby={descriptionId}>
+  return <article className="circle-card" ref={element} data-portrait-card={id} aria-labelledby={nameId} aria-describedby={descriptionId} aria-busy={busy}>
+    <CirclePortrait key={src} id={profile === undefined ? undefined : id} name={name} src={src} />
+    <Link to={`/people/${id}`} className="circle-profile-link" data-portrait-link={id} aria-labelledby={nameId} aria-describedby={descriptionId}>
       <span aria-hidden="true"><FlowIcon name="arrow" /></span>
     </Link>
     <div className="circle-card-copy">
@@ -144,6 +152,9 @@ function RequestCard({ request, view, busy, checking, onAction }: {
 }
 
 export function ConnectionsPage() {
+  const theme = useTheme()
+  const photo = useRef<HTMLImageElement>(null)
+  const glass = useRef<HTMLCanvasElement>(null)
   const { pathname } = useLocation()
   const [params] = useSearchParams()
   const view = pathname === '/friends' ? 'friends' : params.get('view') === 'sent' ? 'sent' : 'incoming'
@@ -158,7 +169,71 @@ export function ConnectionsPage() {
   const inFlight = useRef(new Set<number>())
   const reader = useRef<AbortController | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const results = useRef<HTMLElement>(null)
+  usePortraitCascade(results)
   const lifetime = useRef<AbortController | null>(null)
+
+  useLayoutEffect(() => {
+    const image = photo.current
+    const raster = glass.current
+    const artwork = image?.closest('.circle-art')
+    const pane = raster?.parentElement
+    if (theme !== 'light' || !image || !raster || !artwork || !pane) return
+    const context = raster.getContext('2d')
+    if (!context) return
+
+    const draw = () => {
+      const art = artwork.getBoundingClientRect()
+      const clip = pane.getBoundingClientRect()
+      if (!clip.width || !clip.height || !image.naturalWidth || !image.currentSrc.includes('/sky-terrace-light-')) return
+      const bleed = 24
+      const fade = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) * 1.75
+      const width = clip.width + 2 * bleed
+      const height = Math.max(1, Math.min(clip.bottom, art.bottom) - clip.top + 2 * bleed)
+      const density = Math.min(devicePixelRatio, 1.5)
+      raster.width = Math.ceil(width * density)
+      raster.height = Math.ceil(height * density)
+      raster.style.height = `${height}px`
+      context.scale(raster.width / width, raster.height / height)
+
+      // Repaint the decoded terrace crop. Its position and lower fade match the original artwork.
+      const scale = Math.max(art.width / image.naturalWidth, art.height / image.naturalHeight)
+      const photoWidth = image.naturalWidth * scale
+      const photoHeight = image.naturalHeight * scale
+      const [x = 1, y = .52] = getComputedStyle(image).objectPosition.split(' ').map(value => Number.parseFloat(value) / 100)
+      const left = art.left - clip.left + bleed
+      const top = art.top - clip.top + bleed
+      context.save()
+      context.beginPath()
+      context.rect(left, top, art.width, art.height)
+      context.clip()
+      context.drawImage(image, left + (art.width - photoWidth) * x, top + (art.height - photoHeight) * y, photoWidth, photoHeight)
+      context.restore()
+
+      const artworkEnd = top + art.height
+      const fadeOut = context.createLinearGradient(0, artworkEnd - fade, 0, artworkEnd)
+      fadeOut.addColorStop(0, 'rgb(0 0 0 / 0%)')
+      fadeOut.addColorStop(1, '#000')
+      context.globalCompositeOperation = 'destination-out'
+      context.fillStyle = fadeOut
+      context.fillRect(0, artworkEnd - fade, width, fade)
+      context.globalCompositeOperation = 'destination-over'
+      context.fillStyle = getComputedStyle(artwork).getPropertyValue('--circle-ground')
+      context.fillRect(0, 0, width, height)
+      raster.dataset.ready = ''
+    }
+
+    const resize = new ResizeObserver(draw)
+    resize.observe(artwork)
+    resize.observe(pane)
+    image.addEventListener('load', draw)
+    draw()
+    return () => {
+      resize.disconnect()
+      image.removeEventListener('load', draw)
+      raster.removeAttribute('data-ready')
+    }
+  }, [theme])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -263,17 +338,18 @@ export function ConnectionsPage() {
 
   return <AppShell title={title.heading} hidePageHeading>
     <div className="social-circle">
-      <Terrace />
+      <Terrace photo={photo} />
       <header className="circle-hero circle-width">
         <div><p>Connections</p><h1>Better<br />together<span>.</span></h1>
           <div>Meaningful connections for your university journey.</div>
         </div>
       </header>
-      <div className="circle-surface">
+      <div className="circle-surface" style={surfaceStyle}>
+        {theme === 'light' && <div className="circle-glass-paint" aria-hidden="true"><canvas ref={glass} /></div>}
         <svg className="circle-rim" viewBox="0 0 1440 100" preserveAspectRatio="none" aria-hidden="true">
           <defs><linearGradient id="circle-edge"><stop stopColor="var(--circle-rim-end)" /><stop offset=".43" stopColor="var(--circle-rim)" /><stop offset="1" stopColor="var(--circle-rim-end)" /></linearGradient></defs>
-          <path d="M0 80C138 26 205 42 320 57S507 26 625 35 810 54 950 25 1102 4 1220 28 1370 41 1440 23V100H0Z" fill="var(--circle-wave)" />
-          <path d="M0 80C138 26 205 42 320 57S507 26 625 35 810 54 950 25 1102 4 1220 28 1370 41 1440 23" fill="none" stroke="url(#circle-edge)" vectorEffect="non-scaling-stroke" strokeWidth="1.5" />
+          <path d={rimPath + 'V100H0Z'} fill="var(--circle-wave)" />
+          <path d={rimPath} fill="none" stroke="url(#circle-edge)" vectorEffect="non-scaling-stroke" strokeWidth="1.5" />
         </svg>
         <div className="circle-width">
           <div className="circle-toolbar">
@@ -283,12 +359,14 @@ export function ConnectionsPage() {
             </nav>
             <Link className="circle-discover" to="/discover">Discover roommates <FlowIcon name="arrow" /></Link>
           </div>
-          <section className="circle-results" aria-labelledby="circle-heading">
+          <section className="circle-results" ref={results} aria-labelledby="circle-heading">
             <h2 ref={heading} tabIndex={-1} id="circle-heading">{title.heading}
-              {count !== undefined && !failed && <span className="circle-count"> · {count}</span>}
+              {count !== undefined && !failed && <span className="circle-count"> · <LivingNumbers key={view} count={count} format={formatConnectionCount} /></span>}
             </h2>
-            <div role="status" className={notice && !notice.error ? 'circle-feedback' : 'app-sr-only'}>
+            <div role="status" className={notice?.peer ? 'circle-feedback circle-feedback--confirmed'
+              : notice && !notice.error ? 'circle-feedback' : 'app-sr-only'}>
               {notice && !notice.error ? <>
+                {notice.peer && <CoastalCheck key={notice.peer.id} />}
                 <p>{notice.message}</p>
                 {notice.peer && <div className="circle-shortcuts">
                   <Link to={notice.peer.roomId ? `/messages/${notice.peer.roomId}` : '/messages'}>Message {notice.peer.name}</Link>

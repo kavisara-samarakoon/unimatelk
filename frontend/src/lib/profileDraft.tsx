@@ -173,8 +173,13 @@ export function ProfileDraftProvider({ children }: { children: ReactNode }) {
   return <DraftContext.Provider value={account.store}>{children}</DraftContext.Provider>
 }
 
-export function useProfileDraft() {
+export function useProfileDraftStore() {
   const store = useContext(DraftContext)
   if (!store) throw new Error('Missing profile draft provider')
+  return store
+}
+
+export function useProfileDraft() {
+  const store = useProfileDraftStore()
   return { store, state: useSyncExternalStore(store.subscribe, store.get) }
 }

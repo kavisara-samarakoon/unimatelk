@@ -5,6 +5,11 @@ import '@fontsource-variable/inter/wght.css'
 import '../styles/tokens.css'
 import '../styles/landing.css'
 import '../styles/app.css'
+import '../styles/fluid-components.css'
+import '../styles/living-interface.css'
+import '../styles/premium-motion.css'
+import '../styles/motion-accessibility.css'
+import { AuroraOrb } from '../components/AuroraOrb'
 import { MessageComposerProvider } from '../lib/messageComposer'
 import { RequireAuth, SessionProvider } from '../lib/session'
 import { AdminPage } from '../pages/AdminPage'
@@ -45,6 +50,7 @@ function NotFoundPage() {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter basename={import.meta.env.BASE_URL}>
+      <AuroraOrb />
       <SessionProvider>
         <ProfileDraftProvider>
           <MessageComposerProvider>

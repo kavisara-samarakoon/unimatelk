@@ -1,3 +1,4 @@
+import { CoastalCheck, CoastalSweep } from './CoastalSuccess'
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 
 export function BrandMark() {
@@ -24,6 +25,7 @@ export function Button({
   size = 'md',
   fullWidth = false,
   loading = false,
+  successSweep = false,
   children,
   className = '',
   disabled,
@@ -33,6 +35,7 @@ export function Button({
   size?: 'md' | 'sm'
   fullWidth?: boolean
   loading?: boolean
+  successSweep?: boolean
 }) {
   const classes = [
     'btn',
@@ -52,22 +55,26 @@ export function Button({
       aria-busy={loading || undefined}
     >
       {children}
+      {successSweep && !loading && <CoastalSweep />}
     </button>
   )
 }
 
 export function StatusBanner({
   kind = 'info',
+  confirmed = false,
   title,
   children,
 }: {
   kind?: 'info' | 'success' | 'warning' | 'danger'
+  confirmed?: boolean
   title?: string
   children: ReactNode
 }) {
   const role = kind === 'danger' || kind === 'warning' ? 'alert' : 'status'
   return (
     <div className={`banner banner--${kind}`} role={role}>
+      {kind === 'success' && confirmed && <CoastalCheck />}
       {title && <strong>{title}</strong>}
       <div>{children}</div>
     </div>

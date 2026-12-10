@@ -1,3 +1,6 @@
+import { useCoastalScroll } from '../motion/useCoastalScroll'
+import { useLoadingDissolve } from '../motion/livingInterface'
+import { useSegmentIndicator } from '../motion/fluidComponents'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { FlowIcon } from '../components/FlowIcon'
@@ -42,6 +45,8 @@ function PreferenceChoices<T extends number | boolean>({
   disabled: boolean
   onChange: (value: T | null) => void
 }) {
+  const group = useRef<HTMLDivElement>(null)
+  useSegmentIndicator(group, 'input:checked + span')
   const labelId = `living-${name}-label`
   const hintId = `living-${name}-hint`
   const choices = canUnset ? [{ label: 'Not set', value: null }, ...options] : options
@@ -49,7 +54,7 @@ function PreferenceChoices<T extends number | boolean>({
   return (
     <div className={hint ? 'living-binary' : 'living-row'}>
       <p className="living-label" id={labelId}>{label}</p>
-      <div className="living-choices" role="radiogroup" aria-labelledby={labelId}
+      <div ref={group} className="living-choices" role="radiogroup" aria-labelledby={labelId}
         aria-describedby={hint ? hintId : undefined}>
         {choices.map(({ label: choiceLabel, value }) => (
           <label className="living-choice" key={String(value)}>
@@ -59,7 +64,7 @@ function PreferenceChoices<T extends number | boolean>({
           </label>
         ))}
       </div>
-      {hint && <p className="living-hint" id={hintId}>{hint}</p>}
+      {hint && <p className="living-hint" data-coastal-scroll id={hintId}>{hint}</p>}
     </div>
   )
 }
@@ -80,6 +85,11 @@ export function PreferencesPage() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const workspaceHeading = useRef<HTMLHeadingElement>(null)
+  const resolvedScales = useRef<HTMLDivElement>(null)
+  const resolvedBinaries = useRef<HTMLDivElement>(null)
+  useLoadingDissolve(resolvedScales, !editor && !loadError, Boolean(editor))
+  useCoastalScroll(resolvedBinaries, Boolean(editor))
+  useLoadingDissolve(resolvedBinaries, !editor && !loadError, Boolean(editor))
   const saveRequest = useRef<AbortController | null>(null)
   const [saving, setSaving] = useState(false)
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
@@ -199,8 +209,8 @@ export function PreferencesPage() {
           ) : (
             <>
               {errorBanner && <StatusBanner kind="danger"><p>{errorBanner}</p></StatusBanner>}
-              {successBanner && <StatusBanner kind="success"><p>{successBanner}</p></StatusBanner>}
-              <div className="living-scales">
+              {successBanner && <StatusBanner kind="success" confirmed><p>{successBanner}</p></StatusBanner>}
+              <div className="living-scales" ref={resolvedScales}>
                 {scaleChoices.map((item) => (
                   <PreferenceChoices key={item.key} name={item.key} label={item.label}
                     selected={editor.draft[item.key]} canUnset={editor.saved[item.key] === null}
@@ -208,7 +218,7 @@ export function PreferencesPage() {
                     onChange={(value) => editPreference(item.key, value)} />
                 ))}
               </div>
-              <div className="living-binaries">
+              <div className="living-binaries" ref={resolvedBinaries} data-coastal-scroll-group>
                 {binaryChoices.map((item) => (
                   <PreferenceChoices key={item.key} name={item.key} label={item.label} hint={item.hint}
                     selected={editor.draft[item.key]} canUnset={editor.saved[item.key] === null}
@@ -228,7 +238,7 @@ export function PreferencesPage() {
                   </svg>
                   Reset changes
                 </Button>
-                <Button type="submit" loading={saving}>
+                <Button type="submit" loading={saving} successSweep={Boolean(successBanner)}>
                   {saving ? 'Saving preferences…' : 'Save preferences'}
                 </Button>
               </div>

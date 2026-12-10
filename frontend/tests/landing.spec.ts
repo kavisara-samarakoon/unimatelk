@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
+import { createServer, request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { deferred } from './deferred.ts'
 
 const sizes = [[320, 568], [375, 667], [390, 844], [393, 852], [667, 375], [768, 1024], [1024, 768],
@@ -8,6 +10,7 @@ const sizes = [[320, 568], [375, 667], [390, 844], [393, 852], [667, 375], [768,
 for (const [width, height] of sizes) {
   test(`layout fits at ${width} × ${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.goto('/welcome/')
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
@@ -288,19 +291,35 @@ for (const [width, height] of [[1024, 768], [1280, 650], [1366, 600], [1440, 750
   }
 }
 
-test('200% browser zoom retains reachable content and native scrolling', async ({ page }) => {
-  await page.setViewportSize({ width: 1366, height: 600 })
-  const cdp = await page.context().newCDPSession(page)
-  await cdp.send('Emulation.setDeviceMetricsOverride', {
-    width: 683, height: 300, deviceScaleFactor: 2, mobile: false,
-  })
+async function expectCompactLandingReachability(page: Page) {
   await page.goto('/welcome/')
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
   const footer = page.getByRole('contentinfo').getByRole('button', { name: 'About' })
+  await page.mouse.move(10, 150)
+  await page.mouse.wheel(0, 250)
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
   await footer.scrollIntoViewIfNeeded()
   await expect(footer).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(683)
-  await cdp.detach()
+}
+
+test('narrow viewport preserves reachability and native scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 683, height: 300 })
+  await expectCompactLandingReachability(page)
+})
+
+test('Chromium 200% zoom emulation preserves reachability and native scrolling', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'CDP zoom emulation is Chromium-only')
+  await page.setViewportSize({ width: 1366, height: 600 })
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: 683, height: 300, deviceScaleFactor: 2, mobile: false,
+    })
+    await expectCompactLandingReachability(page)
+  } finally {
+    await cdp.detach()
+  }
 })
 
 function campusRequests(page: Page) {
@@ -312,25 +331,71 @@ function campusRequests(page: Page) {
   return files
 }
 
-async function expectCampusArtwork(campus: Locator, asset: string, requests: string[], browserName: string) {
+async function expectCampusArtwork(campus: Locator, asset: string, format = 'avif') {
   await expect.poll(() => campus.evaluate((image: HTMLImageElement) => new URL(image.currentSrc, document.baseURI).pathname))
-    .toBe(`/welcome/coastal-aurora/${asset}.avif`)
+    .toBe(`/welcome/coastal-aurora/${asset}.${format}`)
   await expect(campus).toBeVisible()
   const decoded = await campus.evaluate(async (image: HTMLImageElement) => {
     await image.decode()
     const { width, height } = image.getBoundingClientRect()
     return { naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight, width, height }
   })
-  expect(decoded.naturalWidth).toBeGreaterThan(0)
-  expect(decoded.naturalHeight).toBeGreaterThan(0)
-  expect(decoded.width).toBeGreaterThan(0)
-  expect(decoded.height).toBeGreaterThan(0)
-  expect(requests.filter(file => file === `${asset}.avif`)).toHaveLength(1)
-  // WebKit can request the matching WebP before the picture source selection settles.
-  const fallback = requests.filter(file => file !== `${asset}.avif`)
-  if (browserName === 'webkit' && fallback.length) expect(fallback).toEqual([`${asset}.webp`])
-  else expect(fallback).toEqual([])
+  for (const dimension of Object.values(decoded)) expect(dimension).toBeGreaterThan(0)
   return { width: decoded.width, height: decoded.height }
+}
+
+type ArtworkOrigin = { url: string; bodies: string[] }
+
+const artworkTest = test.extend<{ artworkOrigin: ArtworkOrigin }>({
+  artworkOrigin: async ({ baseURL }, use) => {
+    if (!baseURL) throw new Error('An application preview is required')
+    const upstream = new URL(baseURL)
+    const request = upstream.protocol === 'https:' ? httpsRequest : httpRequest
+    const bodies: string[] = []
+    // Leave browser caching enabled. Count body bytes on the origin connection because
+    // browser request events and WebKit Resource Timing can repeat a cached resource.
+    const server = createServer((incoming, outgoing) => {
+      const route = new URL(incoming.url ?? '/', 'http://127.0.0.1')
+      const url = new URL(upstream)
+      url.pathname = route.pathname
+      url.search = route.search
+      const name = url.pathname.match(/\/coastal-aurora\/([^/]+)$/)?.[1]
+      const proxy = request(url, {
+        method: incoming.method,
+        headers: { ...incoming.headers, host: upstream.host },
+      }, response => {
+        if (name && incoming.method === 'GET') {
+          let bytes = 0
+          response.on('data', (chunk: Buffer) => { bytes += chunk.length })
+          response.on('end', () => { if (bytes) bodies.push(name) })
+        }
+        outgoing.writeHead(response.statusCode ?? 502, response.headers)
+        response.pipe(outgoing)
+      })
+      proxy.on('error', () => {
+        if (!outgoing.headersSent) outgoing.writeHead(502)
+        outgoing.end()
+      })
+      incoming.pipe(proxy)
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Missing artwork test origin')
+      await use({ url: `http://127.0.0.1:${address.port}`, bodies })
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>(resolve => server.close(() => resolve()))
+    }
+  },
+})
+
+async function expectCampusTransfers(origin: ArtworkOrigin, requests: string[], required: string[], optional: string[]) {
+  for (const name of required) await expect.poll(() => origin.bodies).toContain(name)
+  const allowed = [...required, ...optional]
+  expect(requests.filter(name => !allowed.includes(name))).toEqual([])
+  expect(origin.bodies.filter(name => !allowed.includes(name))).toEqual([])
+  for (const name of new Set(origin.bodies)) expect(origin.bodies.filter(body => body === name), name).toHaveLength(1)
 }
 
 for (const { width, height, theme, variant } of [
@@ -338,38 +403,96 @@ for (const { width, height, theme, variant } of [
   { width: 1280, height: 650, theme: 'dark', variant: 1280 },
   { width: 1440, height: 900, theme: 'light', variant: 1672 },
 ] as const) {
-  test(`decodes the selected campus artwork at ${width} × ${height} in ${theme}`, async ({ page, browserName }) => {
-    await page.setViewportSize({ width, height })
-    await page.addInitScript(value => localStorage.setItem('unimatelk-theme', value), theme)
-    await page.emulateMedia({ colorScheme: theme })
-    const requests = campusRequests(page)
-    await page.goto('/welcome/')
-    const campus = page.locator('.coast-art img')
-    const before = await expectCampusArtwork(campus, `campus-${theme}-${variant}`, requests, browserName)
-    requests.length = 0
-    const other = theme === 'light' ? 'dark' : 'light'
-    await page.getByRole('button', { name: `Switch to ${other} theme` }).click()
-    await expect(page.locator('html')).toHaveAttribute('data-theme', other)
-    const after = await expectCampusArtwork(campus, `campus-${other}-${variant}`, requests, browserName)
-    expect(after).toEqual(before)
-  })
+  for (const enabled of [true, false]) {
+    artworkTest(`decodes and reuses campus artwork at ${width} × ${height} in ${theme}, motion ${enabled ? 'on' : 'off'}`, async ({ page, browserName, artworkOrigin }) => {
+      await page.setViewportSize({ width, height })
+      await page.addInitScript(({ theme, enabled }) => {
+        localStorage.setItem('unimatelk-theme', theme)
+        localStorage.setItem('unimatelk-interface-animations', enabled ? 'on' : 'off')
+      }, { theme, enabled })
+      const requests = campusRequests(page)
+      await page.goto(artworkOrigin.url + '/welcome/')
+      const campus = page.locator('.coast-art img')
+      const other = theme === 'light' ? 'dark' : 'light'
+      const startAsset = `campus-${theme}-${variant}`
+      const otherAsset = `campus-${other}-${variant}`
+      const optional = browserName === 'webkit' ? [`${startAsset}.webp`] : []
+      const before = await expectCampusArtwork(campus, startAsset)
+      if (enabled) await expect.poll(() => requests).toContain(`${otherAsset}.avif`)
+      else {
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        expect(requests.filter(name => name.startsWith(`campus-${other}-`))).toEqual([])
+      }
+      await expectCampusTransfers(artworkOrigin, requests,
+        enabled ? [`${startAsset}.avif`, `${otherAsset}.avif`] : [`${startAsset}.avif`], optional)
+      await page.getByRole('button', { name: `Switch to ${other} theme` }).click()
+      expect(await expectCampusArtwork(campus, otherAsset)).toEqual(before)
+      await page.getByRole('button', { name: `Switch to ${theme} theme` }).click()
+      expect(await expectCampusArtwork(campus, startAsset)).toEqual(before)
+      await expectCampusTransfers(artworkOrigin, requests, [`${startAsset}.avif`, `${otherAsset}.avif`],
+        browserName === 'webkit' ? [...optional, `${otherAsset}.webp`] : [])
+    })
+  }
 }
 
-test.describe('high-density mobile artwork', () => {
-  test.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 })
+artworkTest.describe('high-density mobile artwork', () => {
+  artworkTest.use({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3 })
 
-  test('a portrait phone decodes the mid-sized illustration and its WebP fallback', async ({ page, browserName }) => {
+  artworkTest('a portrait phone decodes the mid-sized AVIF illustration and forced WebP fallback', async ({ page, browserName, artworkOrigin }) => {
     const requests = campusRequests(page)
-    await page.emulateMedia({ colorScheme: 'dark' })
-    await page.goto('/welcome/')
+    await page.goto(artworkOrigin.url + '/welcome/')
     const campus = page.locator('.coast-art img')
-    await expectCampusArtwork(campus, 'campus-dark-1280', requests, browserName)
+    const before = await expectCampusArtwork(campus, 'campus-dark-1280')
+    await expect.poll(() => requests).toContain('campus-light-1280.avif')
+    await expectCampusTransfers(artworkOrigin, requests, ['campus-dark-1280.avif', 'campus-light-1280.avif'],
+      browserName === 'webkit' ? ['campus-dark-1280.webp'] : [])
     await page.locator('.coast-art source[type="image/avif"]').evaluate(source => source.setAttribute('type', 'image/unsupported'))
-    await expect.poll(() => campus.evaluate((image: HTMLImageElement) => image.currentSrc)).toMatch(/\/campus-dark-1280\.webp$/)
-    await campus.evaluate((image: HTMLImageElement) => image.decode())
-    await expect(campus).toBeVisible()
+    expect(await expectCampusArtwork(campus, 'campus-dark-1280', 'webp')).toEqual(before)
+    await expectCampusTransfers(artworkOrigin, requests, ['campus-dark-1280.avif', 'campus-light-1280.avif', 'campus-dark-1280.webp'], [])
   })
 })
+
+for (const width of [390, 1440]) {
+  for (const name of ['Discover roommates', 'Explore safety controls']) {
+    test(`Coastal Scroll preserves the ${name} pointer target at ${width}px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 })
+      await page.goto('/welcome/')
+      const link = page.locator('.coast-details').getByRole('link', { name })
+      await link.evaluate(element => window.scrollTo({
+        top: scrollY + element.getBoundingClientRect().top - innerHeight / 2,
+        behavior: 'instant',
+      }))
+      const point = await link.evaluate(async element => {
+        const article = element.closest('article')!
+        const deadline = performance.now() + 3000
+        let entrance: Animation | undefined
+        while (!entrance && performance.now() < deadline) {
+          entrance = article.getAnimations().find(animation => animation.effect?.getTiming().duration === 900)
+          if (!entrance) await new Promise(resolve => requestAnimationFrame(resolve))
+        }
+        if (!entrance) throw new Error('Coastal Scroll did not start')
+        entrance.pause()
+        entrance.currentTime = Number(entrance.effect?.getTiming().delay)
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        const { left, top, width, height } = element.getBoundingClientRect()
+        const x = left + width / 2
+        const y = top + height / 2
+        return { x, y: y + 21.99, height,
+          upper: document.elementFromPoint(x, y - 21.99)?.closest('a') === element,
+          lower: document.elementFromPoint(x, y + 21.99)?.closest('a') === element }
+      })
+      expect(point.height).toBeCloseTo(43.12, 1)
+      expect(point.upper && point.lower).toBe(true)
+      const destination = await link.getAttribute('href')
+      await page.mouse.click(point.x, point.y)
+      await expect.poll(() => {
+        const url = new URL(page.url())
+        const next = url.searchParams.get('next')
+        return next ? '/welcome' + next : url.pathname
+      }).toBe(destination)
+    })
+  }
+}
 
 test('footer information dialogs preserve the route, scroll and keyboard focus', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 568 })
@@ -461,3 +584,50 @@ test('public brand remains available to guests and protected pages still require
     await expect(page).toHaveURL(/\/welcome\/$/)
   }
 })
+
+for (const authenticated of [true, false]) {
+  test(`public Home waits for the existing session result (${authenticated ? 'student' : 'guest'})`, async ({ page }) => {
+    const release = deferred<void>()
+    let sessionReads = 0
+    await page.route('**/api/**', async route => {
+      const { pathname } = new URL(route.request().url())
+      if (pathname === '/api/me') {
+        sessionReads++
+        await release.promise
+        return authenticated
+          ? route.fulfill({ json: { id: 42, userId: 42, name: 'Preview Student', role: 'STUDENT', status: 'ACTIVE' } })
+          : route.fulfill({ status: 401 })
+      }
+      return route.fulfill({ json: pathname === '/api/matches/feed' ? { items: [] } : [] })
+    })
+
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await page.goto('/welcome/')
+      const home = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Home', exact: true })
+      const nav = page.getByRole('navigation', { name: 'Main navigation' })
+      await expect(nav.locator('[aria-current], .flow-nav-indicator')).toHaveCount(0)
+      await home.click()
+      await expect(page).toHaveURL(/\/welcome\/$/)
+      await expect(page.locator('.flow-welcome')).toHaveCount(0)
+      release.resolve()
+      if (authenticated) {
+        await expect(page).toHaveURL(/\/welcome\/dashboard$/)
+        await page.getByRole('link', { name: 'UniMateLK home', exact: true }).click()
+        await expect(page).toHaveURL(/\/welcome\/$/)
+        await expect(nav.locator('[aria-current], .flow-nav-indicator')).toHaveCount(0)
+        await home.focus()
+        await home.press('Enter')
+        await expect(page).toHaveURL(/\/welcome\/dashboard$/)
+      } else {
+        await expect(home).toHaveAttribute('href', '/welcome/')
+        await expect(home).toHaveAttribute('aria-current', 'page')
+        await expect(nav.locator('.flow-nav-indicator')).toBeVisible()
+        await expect(page).toHaveURL(/\/welcome\/$/)
+      }
+      expect(sessionReads).toBe(1)
+    } finally {
+      release.resolve()
+    }
+  })
+}

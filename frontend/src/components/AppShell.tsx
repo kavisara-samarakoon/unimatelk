@@ -1,7 +1,10 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { AuroraReflection } from './PremiumMotion'
+import { InterfaceMotionSwitch } from './InterfaceMotionSwitch'
 import { Link, NavLink, useLocation } from 'react-router'
 import { LogoutFeedback, useSession } from '../lib/session'
 import { safeAvatarUrl } from '../lib/media'
+import { playLivingMotion } from '../motion/livingInterface'
 import { ThemeToggle } from './ThemeToggle'
 import { Avatar, BrandWordmark } from './ui'
 import { FlowIcon } from './FlowIcon'
@@ -20,9 +23,6 @@ const account = [
   { to: '/safety', label: 'Privacy & safety' },
 ] as const
 
-// The shell is mounted by each route. Only the previous indicator position travels between mounts.
-let lastPrimaryIndex = -1
-
 export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = false, mobileThreadMode = false, dashboard = false, hidePageHeading = false, children }: {
   title: string
   eyebrow?: string
@@ -36,25 +36,49 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
 }) {
   const session = useSession()
   const user = session.status === 'authenticated' ? session.user : null
-  const { pathname } = useLocation()
+  const { pathname, key } = useLocation()
   const path = pathname.split('/')[1] ?? ''
   const index = path === 'dashboard' ? 0 : path === 'discover' || path === 'people' ? 1
     : path === 'friends' || path === 'requests' ? 2 : path === 'messages' ? 3
       : ['profile', 'preferences', 'safety', 'admin'].includes(path) ? 4 : -1
-  const [fromIndex] = useState(() => lastPrimaryIndex === -1 ? index : lastPrimaryIndex)
-  const [open, setOpen] = useState(false)
+  const [menuState, setMenuState] = useState({ key, open: false })
+  const stopMenuItems = useRef<() => void>(undefined)
+  const open = menuState.key === key && menuState.open
+  if (menuState.key !== key) setMenuState({ key, open: false })
+  const setOpen = useCallback((next: boolean) => {
+    // Route links release the outgoing menu in the same activation as navigation.
+    if (!next) stopMenuItems.current?.()
+    setMenuState(previous => previous.key === key && previous.open === next ? previous : { key, open: next })
+  }, [key])
   const menu = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const you = useRef<HTMLButtonElement>(null)
   const returnFocus = useRef<HTMLButtonElement | null>(null)
   const menuId = useId()
 
-  useEffect(() => { lastPrimaryIndex = index }, [index])
   useEffect(() => { document.title = `${title} — UniMateLK` }, [title])
 
   useEffect(() => {
-    if (!open) return
-    menu.current?.querySelector('a')?.focus()
+    const panel = menu.current
+    if (!open || !panel) return
+    panel.querySelector('a')?.focus()
+    const items = new Map<HTMLElement, () => void>()
+    const stop = () => {
+      for (const cancel of items.values()) cancel()
+      items.clear()
+    }
+    stopMenuItems.current = stop
+    for (const [index, item] of [...panel.querySelectorAll<HTMLElement>(':scope > :is(a, button):not(.interface-motion-switch)')].entries()) {
+      // The keyboard focus indicator must remain visible throughout the entrance.
+      if (item.matches(':focus-visible')) continue
+      const cancel = playLivingMotion(item, [{ opacity: 0, translate: '0 6px' }, { opacity: 1, translate: 'none' }],
+        350, () => { items.delete(item) }, index * 45)
+      if (cancel) items.set(item, cancel)
+    }
+    function revealItem(event: Event) {
+      const item = event.target instanceof Element ? event.target.closest<HTMLElement>('a, button') : null
+      if (item) items.get(item)?.()
+    }
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== 'Escape') return
       event.preventDefault()
@@ -70,12 +94,18 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
     document.addEventListener('keydown', onKeyDown)
     document.addEventListener('pointerdown', dismissOutside)
     document.addEventListener('focusin', dismissOutside)
+    panel.addEventListener('focusin', revealItem)
+    panel.addEventListener('pointerdown', revealItem)
     return () => {
+      stop()
+      stopMenuItems.current = undefined
       document.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('pointerdown', dismissOutside)
       document.removeEventListener('focusin', dismissOutside)
+      panel.removeEventListener('focusin', revealItem)
+      panel.removeEventListener('pointerdown', revealItem)
     }
-  }, [open])
+  }, [open, setOpen])
 
   function toggleAccount(button: HTMLButtonElement) {
     returnFocus.current = button
@@ -87,9 +117,10 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
     <div className={`app-shell flow-shell${dashboard ? ' flow-shell--home' : ''}`}>
       <a className="app-skip" href="#main-content">Skip to main content</a>
       <header className="flow-header">
+        <AuroraReflection menuOpen={open} />
         <Link to="/" className="app-brand flow-brand" aria-label="UniMateLK home"><BrandWordmark /></Link>
         <nav className="flow-nav" aria-label="Application navigation" data-account-current={index === 4}
-          style={{ '--nav-index': index, '--nav-from': fromIndex } as CSSProperties}>
+          style={{ '--nav-index': index } as CSSProperties}>
           {index >= 0 && <span className="flow-nav-indicator" aria-hidden="true" />}
           {primary.map(({ to, label, icon }, i) => (
             <Link key={to} to={to} aria-current={i === index ? 'page' : undefined} onClick={() => setOpen(false)}>
@@ -110,6 +141,7 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
           {account.map(({ to, label }) => <NavLink key={to} to={to} onClick={() => setOpen(false)}>{label}</NavLink>)}
           {user?.approvedAdmin && <NavLink to="/admin" onClick={() => setOpen(false)}>Administration</NavLink>}
           <Link to="/" onClick={() => setOpen(false)}>Landing page</Link>
+          <InterfaceMotionSwitch />
           <button type="button" onClick={() => { setOpen(false); returnFocus.current?.focus(); void session.logout() }}>Sign out</button>
         </div>
       </header>

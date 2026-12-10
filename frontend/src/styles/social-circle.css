@@ -73,11 +73,13 @@
   pointer-events: none;
 }
 .circle-hero p { color: var(--circle-accent); font-size: .99rem; font-weight: 690; text-transform: uppercase; }
-.circle-hero h1 { font-size: clamp(3rem, 4.1vw, 4.55rem); font-weight: 390; letter-spacing: -.052em; line-height: .9; margin-block: .48rem .9rem; }
+.circle-hero h1 { font-size: clamp(3rem, 4.1vw, 4.55rem); font-weight: 550; letter-spacing: -.052em; line-height: .9; margin-block: .48rem .9rem; }
 .circle-hero h1 span { color: var(--circle-accent); }
 .circle-hero h1 + div { max-width: 17rem; font-size: clamp(.99rem, 1.14vw, 1.22rem); line-height: 1.4; }
 
+.circle-glass-paint { display: none; }
 .circle-surface {
+  --circle-rim-height: clamp(2.2rem, 5vw, 3.75rem);
   position: relative;
   min-width: 0;
   padding-block-end: clamp(1.4rem, 4vw, 4rem);
@@ -85,7 +87,7 @@
     color-mix(in srgb, var(--circle-ground) 83%, var(--circle-air)) 14rem,
     var(--circle-ground) 34rem);
 }
-.circle-rim { position: absolute; inset: auto 0 100%; width: 100%; height: clamp(2.2rem, 5vw, 3.75rem); pointer-events: none; }
+.circle-rim { position: absolute; inset: auto 0 100%; width: 100%; height: var(--circle-rim-height); pointer-events: none; }
 .circle-toolbar {
   display: grid;
   grid-template-columns: 1fr minmax(19rem, 31rem) 1fr;
@@ -101,8 +103,10 @@
   height: 4px;
   background: linear-gradient(90deg, transparent 15%, var(--circle-accent) 15% 85%, transparent 85%);
   transform: translateX(calc(var(--circle-tab) * 100%));
-  transition: transform var(--motion-nav) var(--ease-out);
   pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .circle-tabs::after { transition: transform 500ms var(--ease-out); }
 }
 .circle-tabs a, .circle-discover {
   min-height: 48px;
@@ -214,10 +218,9 @@
   transition: transform var(--motion-fast) var(--ease-out);
   touch-action: manipulation;
 }
-.circle-button:active { transform: scale(.96); }
 .circle-button[aria-disabled=true] { cursor: wait; }
-.social-circle .circle-primary { background: #f3b9a4; color: #14202f; border-color: transparent; }
-.social-circle .circle-state a.circle-primary { color: #14202f; }
+.social-circle .circle-primary { background-image: var(--app-button-primary); color: var(--app-button-dark-ink); border-color: transparent; }
+.social-circle .circle-state a.circle-primary { color: var(--app-button-dark-ink); }
 .circle-card .circle-button {
   min-width: 44px;
   padding: .25rem .42rem;
@@ -227,9 +230,23 @@
   font-size: .76rem;
   pointer-events: auto;
 }
-.social-circle .circle-card .circle-primary { color: #14202f; background: #f3b9a4; border-color: transparent; }
+.social-circle .circle-card button.circle-primary {
+  color: var(--app-button-dark-ink);
+  background-image: var(--app-button-positive);
+  border-color: transparent;
+}
+.social-circle .circle-card a.circle-chat {
+  background-image: var(--app-button-social);
+  color: var(--app-button-light-ink);
+}
+.circle-card button.circle-button:not(.circle-primary) {
+  background-image: var(--app-button-neutral);
+}
+.circle-card button[aria-disabled="true"] {
+  opacity: .65;
+}
 .social-circle .circle-card :is(a, button):focus-visible { outline-color: #ffc4aa; outline-offset: -3px; }
-.circle-card .circle-primary:focus-visible { outline-color: #14202f; }
+.social-circle .circle-card .circle-primary:focus-visible { outline-color: var(--app-button-dark-ink); }
 .circle-chat svg, .circle-button svg { width: 1.15rem; }
 .circle-state { text-align: center; max-width: 30rem; margin: 0 auto; padding: clamp(.75rem, 4svh, 2rem) .25rem; }
 .circle-results > [aria-busy] > .circle-state { padding-block: clamp(.5rem, 1.4svh, .9rem); }
@@ -237,6 +254,9 @@
 .circle-state h3 { font-size: 1.33rem; font-weight: 700; }
 .circle-state p { margin: .32rem 0 .6rem; color: var(--flow-copy); }
 .circle-feedback { padding: .65rem .85rem; margin-bottom: .8rem; background: var(--circle-solid); border-inline-start: 3px solid var(--circle-accent); border-radius: .45rem; }
+.circle-feedback--confirmed { position: relative; }
+.circle-feedback--confirmed > .coastal-check { inset-block-start: 1.35em; }
+.circle-count .living-number > [aria-hidden] { display: inline-block; min-inline-size: 2ch; }
 .circle-shortcuts a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: underline; }
 .circle-skeleton { opacity: .65; }
 .social-circle :is(a, button, [tabindex="-1"]):focus-visible { outline: 2px solid var(--circle-accent); outline-offset: 3px; }
@@ -245,9 +265,8 @@
 @keyframes circle-arrive { from { opacity: .78; transform: translateY(6px); } }
 
 @media (hover: hover) and (pointer: fine) {
-  .circle-discover:hover { text-decoration: underline; }
   .circle-profile-link:hover > span { background-color: #39434d; }
-  .circle-button:hover { border-color: var(--circle-accent); }
+  .circle-button:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--circle-accent); }
 }
 
 @media (width > 60rem) {
@@ -302,11 +321,148 @@
 @media (min-width: 42.01rem) and (max-height: 44rem) {
   .circle-art { width: 87%; }
   .circle-art img { object-position: right 54%; }
-  .circle-rim { height: 1.7rem; }
+  .circle-surface { --circle-rim-height: 1.7rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .circle-hero > div { animation: none; }
   .circle-tabs::after, .circle-button { transition: none; }
-  .circle-button:active { transform: none; }
+}
+
+:root[data-theme="light"] .flow-shell:has(.social-circle) {
+  --circle-wave: rgb(251 242 237 / 43%);
+}
+
+/* Join the photograph to the existing page canvas at its edges. */
+:root[data-theme="light"] .circle-art picture {
+  mask-image: linear-gradient(to right, transparent, black 2rem),
+    linear-gradient(to top, transparent, black 4rem);
+  mask-composite: intersect;
+}
+
+:root[data-theme="light"] .circle-art::after,
+:root[data-theme="light"] .circle-hero > div::before {
+  content: none;
+}
+
+/* Continue the crest at its join and keep the lower fill below the photograph. */
+:root[data-theme="light"] .circle-surface {
+  --circle-lower-start: 23rem;
+  background: linear-gradient(var(--circle-wave), transparent 1rem),
+    linear-gradient(transparent var(--circle-lower-start),
+      color-mix(in srgb, var(--circle-ground) 69%, var(--circle-air)) calc(var(--circle-lower-start) + 2rem),
+      var(--circle-ground) calc(var(--circle-lower-start) + 11rem));
+}
+
+@media (max-width: 60rem) {
+  :root[data-theme="light"] .circle-surface { --circle-lower-start: 15rem; }
+}
+
+@media (max-width: 42rem) {
+  :root[data-theme="light"] .circle-art picture {
+    mask-image: linear-gradient(to top, transparent, black 4rem);
+  }
+  :root[data-theme="light"] .circle-surface { --circle-lower-start: 8.75rem; }
+}
+
+
+@media (forced-colors: none) {
+  :root[data-theme="light"] .flow-shell:has(.social-circle) {
+    --circle-ground: #c8b09a;
+  }
+  /* Keep the terrace crop registered to the same landmarks across themes. */
+  .circle-art {
+    width: 100%;
+    height: max(100svh, calc(var(--circle-hero-height) + 26rem));
+  }
+
+  @media (max-width: 60rem) {
+    .circle-art { height: calc(var(--circle-hero-height) + 18rem); }
+  }
+  @media (max-width: 42rem) {
+    .circle-art { height: calc(var(--circle-hero-height) + 8rem); }
+  }
+  :root[data-theme="light"] .circle-art picture {
+    mask-image: linear-gradient(to top, transparent, black 1.75rem);
+  }
+
+  :root[data-theme="light"] .circle-hero > div::before {
+    content: "";
+    inset: -1.7rem -1rem -.85rem -2rem;
+    mask: none;
+    background:
+      radial-gradient(ellipse 35% 35% at 35% 35%, rgb(255 229 188 / 61%) 37%, transparent 100%),
+      radial-gradient(ellipse 47% 51% at 47% 51%, rgb(255 229 188 / 72%) 35%, rgb(255 213 166 / 39%) 65%, transparent 100%),
+      radial-gradient(ellipse 50% 31% at 50% 69%, rgb(255 224 199 / 72%) 51%, transparent 100%);
+  }
+  :root[data-theme="light"] .circle-hero h1 + div { color: #1d3247; }
+  :root[data-theme="light"] :is(.circle-hero p, .circle-hero h1 + div, .circle-results h2, .circle-state h3, .circle-state p) {
+    text-shadow: 0 0 1px var(--flow-focus-halo), 0 1px 2px var(--flow-focus-halo);
+  }
+
+  @supports ((backdrop-filter: blur(7px)) or (-webkit-backdrop-filter: blur(7px))) and (mask-composite: intersect) {
+    :root[data-theme="light"] .circle-surface {
+      --circle-wave: transparent;
+      background: transparent;
+    }
+    :root[data-theme="light"] .circle-surface::before { content: ""; }
+    :root[data-theme="light"] .circle-surface::before,
+    :root[data-theme="light"] .circle-glass-paint {
+      position: absolute;
+      inset: calc(-1 * var(--circle-rim-height)) 0 0;
+      z-index: -1;
+      pointer-events: none;
+      mask: var(--circle-rim-mask) top / 100% var(--circle-rim-height) no-repeat,
+        linear-gradient(black, black) bottom / 100% calc(100% - var(--circle-rim-height) + 1px) no-repeat;
+    }
+    :root[data-theme="light"] .circle-surface::before {
+      -webkit-backdrop-filter: blur(7px);
+      backdrop-filter: blur(7px);
+    }
+    :root[data-theme="light"] .circle-glass-paint { display: block; overflow: clip; }
+    :root[data-theme="light"] .circle-glass-paint canvas {
+      position: absolute;
+      inset: -24px -24px auto;
+      width: calc(100% + 48px);
+      filter: blur(7px);
+      visibility: hidden;
+    }
+    :root[data-theme="light"] .circle-glass-paint canvas[data-ready] { visibility: visible; }
+    :root[data-theme="light"] .social-circle:has(.circle-art[data-aurora-clip]) .circle-glass-paint canvas { visibility: hidden; }
+  }
+
+  :root[data-theme="light"] :is(.circle-tabs, .circle-discover) {
+    position: relative;
+    isolation: isolate;
+  }
+  :root[data-theme="light"] :is(.circle-tabs, .circle-discover)::before {
+    content: "";
+    position: absolute;
+    inset: -.65rem -.85rem;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(110deg, rgb(255 224 199 / 79%), rgb(243 182 161 / 73%));
+    mask-image: linear-gradient(to right, transparent, black 9%, black 91%, transparent),
+      linear-gradient(to bottom, transparent, black 31%, black 69%, transparent);
+    mask-composite: intersect;
+  }
+  :root[data-theme="light"] .circle-toolbar { --coastal-glow-ink: #142d49; }
+  :where(:root[data-theme="light"]) .circle-tabs a:not([aria-current]),
+  :root[data-theme="light"] .social-circle a.circle-discover,
+  :root[data-theme="light"] :is(.circle-results h2, .circle-state h3) { color: #0b2540; }
+  :root[data-theme="light"] :is(.circle-count, .circle-state p) { color: #1d3247; }
+  :root[data-theme="light"] .circle-toolbar a:focus-visible { box-shadow: 0 0 0 2px var(--flow-focus-halo); }
+
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (-webkit-text-fill-color: transparent) and ((background-clip: text) or (-webkit-background-clip: text)) {
+      :root[data-theme="light"] .circle-hero h1 {
+        filter: drop-shadow(-1px 0 0 #fff7ee) drop-shadow(1px 0 0 #fff7ee)
+          drop-shadow(0 -1px 0 #fff7ee) drop-shadow(0 1px 0 #fff7ee)
+          drop-shadow(0 0 1px var(--flow-focus-halo)) drop-shadow(0 0 1px var(--flow-focus-halo));
+      }
+    }
+  }
+  @media (max-width: 42rem) {
+    :root[data-theme="light"] .circle-hero > div::before { inset: -1.25rem -.6rem -.72rem -1.45rem; }
+  }
 }

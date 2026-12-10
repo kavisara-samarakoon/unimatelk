@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 import { api, ApiError, registerSessionRequestOwner, type CurrentUser } from './api'
+import { AuroraCurrent } from '../app/AuroraCurrent'
+import { cancelSunriseBloom } from './sunriseBloom'
 
 type SessionState =
   | { status: 'idle' | 'loading'; user: null; error: null }
@@ -29,7 +31,8 @@ function restricted(error: ApiError): SessionState {
 }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const { pathname } = useLocation()
+  const location = useLocation()
+  const { pathname } = location
   const navigate = useNavigate()
   const navigateRef = useRef(navigate)
   const pathnameRef = useRef(pathname)
@@ -54,6 +57,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const changeOwner = useCallback(() => {
+    cancelSunriseBloom()
     generation.current++
     setOwnerVersion(generation.current)
     cancelRead()
@@ -223,32 +227,38 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     <SessionContext.Provider value={{
       ...state, logoutError, clearLogoutError: () => setLogoutError(null), refresh, authenticate, hasExistingSession, logout,
     }}>
-      {publicForm ? <div hidden={phase !== 'idle'}>{children}</div> : phase === 'idle' ? children : null}
-      {phase === 'pending' ? (
-        <div className="app-loading" role="status" aria-live="polite">
-          <div className="app-loading-card">
-            <p className="app-eyebrow">Session security</p>
-            <p className="app-muted">Signing out and verifying server session state…</p>
+      <AuroraCurrent
+        pathname={phase === 'idle' ? pathname : ''}
+        location={location}
+        owner={phase === 'idle' && state.status === 'authenticated' ? state.user.userId : null}
+      >
+        {publicForm ? <div hidden={phase !== 'idle'}>{children}</div> : phase === 'idle' ? children : null}
+        {phase === 'pending' ? (
+          <div className="app-loading" role="status" aria-live="polite">
+            <div className="app-loading-card">
+              <p className="app-eyebrow">Session security</p>
+              <p className="app-muted">Signing out and verifying server session state…</p>
+            </div>
           </div>
-        </div>
-      ) : phase === 'uncertain' ? (
-        <div className="auth-shell">
-          <main id="main-content" className="auth-main" tabIndex={-1}>
-            <section className="auth-card" aria-labelledby="logout-uncertain-heading">
-              <p className="app-eyebrow">Session verification</p>
-              <h1 id="logout-uncertain-heading" className="auth-title">Sign-out unconfirmed</h1>
-              <div className="banner banner--danger" role="alert"><p>{logoutError}</p></div>
-              <p className="app-muted">Workspace features stay paused until the server confirms your session state.</p>
-              <div className="btn-row">
-                <button type="button" className="btn btn--primary" onClick={() => void logout()}>Retry sign out</button>
-                <button type="button" className="btn btn--secondary" onClick={() => void checkSession('recheck')}>
-                  Recheck session
-                </button>
-              </div>
-            </section>
-          </main>
-        </div>
-      ) : null}
+        ) : phase === 'uncertain' ? (
+          <div className="auth-shell">
+            <main id="main-content" className="auth-main" tabIndex={-1}>
+              <section className="auth-card" aria-labelledby="logout-uncertain-heading">
+                <p className="app-eyebrow">Session verification</p>
+                <h1 id="logout-uncertain-heading" className="auth-title">Sign-out unconfirmed</h1>
+                <div className="banner banner--danger" role="alert"><p>{logoutError}</p></div>
+                <p className="app-muted">Workspace features stay paused until the server confirms your session state.</p>
+                <div className="btn-row">
+                  <button type="button" className="btn btn--primary" onClick={() => void logout()}>Retry sign out</button>
+                  <button type="button" className="btn btn--secondary" onClick={() => void checkSession('recheck')}>
+                    Recheck session
+                  </button>
+                </div>
+              </section>
+            </main>
+          </div>
+        ) : null}
+      </AuroraCurrent>
     </SessionContext.Provider>
   )
 }

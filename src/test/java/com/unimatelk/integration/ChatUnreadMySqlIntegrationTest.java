@@ -94,6 +94,10 @@ class ChatUnreadMySqlIntegrationTest {
                 .andExpect(jsonPath("$.items[1].id").value(ids.getFirst()));
         assertEquals(0, unread(sender.session(), room));
         assertEquals(2, unread(peer.session(), room));
+        jdbc.update("UPDATE messages SET created_at = '2026-12-10 10:15:58' WHERE room_id = ?", room);
+        assertEquals(ids.reversed(), unreadIds(peer.session(), room));
+        assertEquals(List.of(), unreadIds(sender.session(), room));
+        assertEquals(List.of(), unreadIds(outsider.session(), room));
 
         mvc.perform(post("/api/safety/block/{id}", peer.id()).with(csrf()).session(sender.session()))
                 .andExpect(status().isOk());
@@ -131,6 +135,7 @@ class ChatUnreadMySqlIntegrationTest {
 
         assertEquals(204, ack(secondAliceSession, room, "[%d,%d]".formatted(later, later)));
         assertEquals(1, unread(alice.session(), room));
+        assertEquals(List.of(earlier), unreadIds(alice.session(), room));
         assertEquals(204, ack(alice.session(), room, "[%d]".formatted(earlier)));
         assertEquals(204, ack(secondAliceSession, room, "[%d]".formatted(later)));
         assertEquals(0, unread(signIn(alice.email()), room));
@@ -170,6 +175,7 @@ class ChatUnreadMySqlIntegrationTest {
             }));
             try {
                 assertTrue(sendInserted.await(5, TimeUnit.SECONDS));
+                assertEquals(List.of(later, earlier), unreadIds(alice.session(), room));
                 var first = workers.submit(() -> {
                     operationsStarted.countDown();
                     return ack(alice.session(), room, "[%d,%d]".formatted(earlier, later));
@@ -199,7 +205,23 @@ class ChatUnreadMySqlIntegrationTest {
             }
         }
         assertEquals(2, unread(alice.session(), room));
+        assertEquals(jdbc.queryForList("""
+                SELECT id FROM messages WHERE room_id = ? AND id NOT IN (?, ?, ?) ORDER BY id DESC
+                """, Long.class, room, earlier, later, outgoing), unreadIds(alice.session(), room));
         assertEquals(0, unread(bob.session(), room));
+    }
+
+    @Test
+    void unreadIdentityWindowIsBoundedWithoutTruncatingTheCount() throws Exception {
+        Participant alice = signup(), bob = signup();
+        long room = connect(alice, bob);
+        var ids = new ArrayList<Long>();
+        for (int i = 0; i < 33; i++) ids.add(send(bob, room, "Unread " + i).getId());
+        var rooms = mvc.perform(get("/api/chat/rooms").session(alice.session()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].unreadCount").value(33))
+                .andReturn();
+        assertEquals(ids.reversed().subList(0, 32), unreadIds(rooms, room));
     }
 
     private Participant signup() throws Exception {
@@ -244,6 +266,17 @@ class ChatUnreadMySqlIntegrationTest {
     private long unread(MockHttpSession session, long room) throws Exception {
         var result = mvc.perform(get("/api/chat/rooms").session(session)).andExpect(status().isOk()).andReturn();
         return value(result, "$[?(@.roomId == %d)].unreadCount".formatted(room));
+    }
+
+    private List<Long> unreadIds(MockHttpSession session, long room) throws Exception {
+        return unreadIds(mvc.perform(get("/api/chat/rooms").session(session))
+                .andExpect(status().isOk()).andReturn(), room);
+    }
+
+    private static List<Long> unreadIds(MvcResult result, long room) throws Exception {
+        List<List<Number>> ids = JsonPath.read(result.getResponse().getContentAsString(),
+                "$[?(@.roomId == %d)].recentUnreadMessageIds".formatted(room));
+        return ids.isEmpty() ? List.of() : ids.getFirst().stream().map(Number::longValue).toList();
     }
 
     private static long value(MvcResult result, String path) throws Exception {

@@ -74,8 +74,7 @@
   transition: opacity var(--surface-duration) var(--ease-out);
 }
 .entry-art::before {
-  background: linear-gradient(90deg, rgb(247 252 251 / 88%), rgb(238 248 253 / 70%) 29%, transparent 75%),
-    linear-gradient(0deg, var(--entry-backdrop), transparent 18%);
+  background: linear-gradient(0deg, var(--entry-backdrop), transparent 4rem);
 }
 .entry-art::after {
   opacity: 0;
@@ -86,8 +85,7 @@
 :root[data-theme="dark"] .entry-art::after { opacity: 1; }
 .entry--onboarding .entry-art img { object-position: 52% 59%; }
 .entry--onboarding .entry-art::before {
-  background: linear-gradient(95deg, rgb(250 244 232 / 80%), rgb(249 242 231 / 52%) 43%, transparent 82%),
-    linear-gradient(0deg, var(--entry-backdrop), transparent 16%);
+  background: linear-gradient(0deg, var(--entry-backdrop), transparent 4rem);
 }
 .entry--onboarding .entry-art::after {
   background: linear-gradient(95deg, rgb(7 19 31 / 82%), rgb(10 25 43 / 58%) 43%, transparent 88%),
@@ -272,14 +270,13 @@
 }
 .entry-password button svg { width: 1.15rem; height: 1.15rem; }
 .entry .btn { min-height: 44px; border-radius: 99rem; font-size: .875rem; }
-.entry .btn--primary { color: var(--entry-midnight); background: var(--entry-peach); border-color: transparent; }
-.entry :is(.btn--ghost, .btn--secondary) { color: var(--entry-ink); background: var(--entry-control); border-color: var(--entry-line); }
-.entry-tools :is(.btn--ghost, .btn--secondary) { background: var(--entry-paper); }
-.entry .btn:active:not(:disabled) { transform: scale(.98); }
+.entry .btn--primary { color: var(--app-button-dark-ink); background-image: var(--app-button-primary); border-color: transparent; }
+.entry :is(.btn--ghost, .btn--secondary) { color: var(--entry-ink); background: var(--app-button-neutral) var(--entry-control); border-color: var(--entry-line); }
+.entry-tools :is(.btn--ghost, .btn--secondary) { background-color: var(--entry-paper); }
+.entry .entry-google:active:not(:disabled) { transform: scale(.98); }
 @media (hover: hover) and (pointer: fine) {
-  .entry .btn--primary:hover:not(:disabled) { background: #f8cbb9; }
   .entry :is(.btn--ghost, .btn--secondary, .entry-password button):hover:not(:disabled) {
-    background: var(--entry-paper);
+    background-color: var(--entry-paper);
     box-shadow: inset 0 0 0 1px currentColor;
   }
 }
@@ -366,12 +363,12 @@
 }
 .entry-onboarding-panel .scale-pill:nth-child(1) { border-start-start-radius: .5rem; }
 .entry-onboarding-panel .scale-pill:nth-child(3) { border-start-end-radius: .5rem; }
-.entry-onboarding-panel .scale-pill:nth-last-child(3) { border-end-start-radius: .5rem; }
-.entry-onboarding-panel .scale-pill:last-child { border-end-end-radius: .5rem; }
+.entry-onboarding-panel .scale-pill:nth-last-of-type(3) { border-end-start-radius: .5rem; }
+.entry-onboarding-panel .scale-pill:last-of-type { border-end-end-radius: .5rem; }
 .entry-score { font-variant-numeric: tabular-nums; font-weight: 650; margin-inline-end: .16em; }
 .entry-onboarding-panel .scale-pill[aria-pressed="true"] {
-  background: var(--entry-peach);
-  color: var(--entry-midnight);
+  background: var(--app-button-primary) var(--entry-peach);
+  color: var(--app-button-dark-ink);
   box-shadow: inset 0 -2px 0 var(--entry-midnight);
   font-weight: 700;
 }
@@ -389,7 +386,7 @@
 .entry-onboarding-panel .entry-step-actions .btn { border-radius: .6rem; margin: 0; }
 .entry-onboarding-panel .entry-step-actions :is(.btn--ghost, .btn--secondary) {
   border-color: transparent;
-  background: transparent;
+  background: var(--app-button-neutral);
 }
 .entry-onboarding-panel .entry-step-actions :is(.btn--ghost, .btn--secondary):hover:not(:disabled) {
   box-shadow: none;
@@ -412,11 +409,9 @@
   .entry-description, .entry-benefits { display: none; }
   .entry-art picture { height: min(100%, 43rem); mask-image: linear-gradient(#000 65%, transparent); }
   .entry-art img { object-position: 65% 48%; }
-  .entry-art::before {
-    background: linear-gradient(180deg, rgb(247 252 251 / 93%) 7rem, rgb(239 248 252 / 72%) 15rem, transparent 29rem);
-  }
+  .entry-art::before,
   .entry--onboarding .entry-art::before {
-    background: linear-gradient(180deg, rgb(250 244 232 / 91%) 7rem, rgb(248 240 230 / 66%) 15rem, transparent 29rem);
+    background: none;
   }
   .entry-tools .btn { padding-inline: .7rem; }
   .entry :is(.input, .select) { font-size: 1rem; }

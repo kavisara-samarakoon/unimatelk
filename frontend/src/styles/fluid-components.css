@@ -1,0 +1,83 @@
+/* Only the selected paint travels. All controls and their labels stay in place. */
+:is(.living-choices, .skybridge-sections, .scale-options):has(> .fluid-selection) {
+  position: relative;
+  isolation: isolate;
+}
+
+.fluid-selection {
+  position: absolute;
+  box-sizing: border-box;
+  z-index: -1;
+  pointer-events: none;
+  transform-origin: left top;
+}
+
+:is(.living-choices, .skybridge-sections, .scale-options):has(> span.fluid-selection) [data-fluid-moving] {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+:is(.skybridge-sections, .scale-options):has(> span.fluid-selection) > button {
+  position: relative;
+  background: transparent;
+  box-shadow: none;
+}
+
+:is(.skybridge-sections, .scale-options):has(> .fluid-selection) > button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.skybridge-sections:has(> .fluid-selection) > button::before {
+  background: var(--section-fill);
+  box-shadow: var(--section-shadow);
+}
+.scale-options:has(> .fluid-selection) > button::before { background: var(--setup-cell); }
+.scale-options:has(> .fluid-selection) > button:not([aria-pressed="true"]):hover::before { background: var(--entry-paper); }
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  dialog:is(.app-dialog, .coast-info, .gallery-sheet)[open] {
+    animation: soft-dialog-enter 400ms var(--ease-out);
+  }
+  dialog:is(.app-dialog, .coast-info, .gallery-sheet)[open]::backdrop {
+    animation: soft-backdrop-enter 400ms var(--ease-out);
+  }
+
+  /* Native close restores focus immediately. Only the empty decorative shell can remain for its exit. */
+  @supports (overlay: auto) and (transition-behavior: allow-discrete) {
+    dialog:is(.coast-info, .gallery-sheet) {
+      transition: opacity 300ms var(--ease-out), scale 300ms var(--ease-out),
+        display 300ms allow-discrete, overlay 300ms allow-discrete;
+    }
+    dialog:is(.coast-info, .gallery-sheet):not([open]) {
+      block-size: var(--fluid-dialog-exit-height, auto);
+      opacity: 0;
+      scale: .97;
+      pointer-events: none;
+    }
+    dialog:is(.coast-info, .gallery-sheet):not([open]) > * { visibility: hidden; }
+    dialog:is(.coast-info, .gallery-sheet)::backdrop {
+      transition: opacity 300ms var(--ease-out), display 300ms allow-discrete, overlay 300ms allow-discrete;
+    }
+    dialog:is(.coast-info, .gallery-sheet):not([open])::backdrop {
+      opacity: 0;
+      pointer-events: none;
+    }
+  }
+}
+
+@keyframes soft-dialog-enter {
+  from { opacity: 0; scale: .97; }
+  to { opacity: 1; scale: 1; }
+}
+@keyframes soft-backdrop-enter { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  :root :is(.flow-menu, .coast .coast-nav) {
+    transition: none;
+  }
+}

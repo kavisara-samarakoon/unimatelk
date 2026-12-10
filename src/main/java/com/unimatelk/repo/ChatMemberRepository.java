@@ -19,14 +19,22 @@ public interface ChatMemberRepository extends JpaRepository<ChatMember, Long> {
 
     List<ChatMember> findByRoomId(Long roomId);
 
+    interface UnreadMessage {
+        Long getMessageId();
+        long getUnreadCount();
+    }
+
     @Query(value = """
-            select count(*) from chat_members member
+            select message.id as messageId, count(*) over () as unreadCount
+            from chat_members member
             join messages message on message.room_id = member.room_id and message.sender_user_id <> member.user_id
             where member.room_id = :roomId and member.user_id = :userId
               and not exists (select 1 from chat_message_reads seen
                   where seen.member_id = member.id and seen.message_id = message.id)
+            order by message.id desc
+            limit 32
             """, nativeQuery = true)
-    long countUnread(Long roomId, Long userId);
+    List<UnreadMessage> findRecentUnread(Long roomId, Long userId);
 
     @Modifying
     @Query(value = """

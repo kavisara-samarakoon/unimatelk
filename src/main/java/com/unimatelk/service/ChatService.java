@@ -178,7 +178,10 @@ public class ChatService {
             else lastMsg = m.getContent();
         }
 
+        // The count and the bounded set of exact identities must describe the same snapshot.
+        var unread = memberRepo.findRecentUnread(room.getId(), me.getId());
         return new ChatDtos.RoomCard(room.getId(), otherId, otherName, otherPic, lastMsg, lastAt,
-                memberRepo.countUnread(room.getId(), me.getId()));
+                unread.isEmpty() ? 0 : unread.getFirst().getUnreadCount(),
+                unread.stream().map(ChatMemberRepository.UnreadMessage::getMessageId).toList());
     }
 }

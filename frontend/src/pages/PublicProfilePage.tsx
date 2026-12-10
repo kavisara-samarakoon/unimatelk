@@ -1,3 +1,4 @@
+import { useCoastalScroll } from '../motion/useCoastalScroll'
 import { useEffect, useRef, useState, type FocusEvent, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
 import { AppShell } from '../components/AppShell'
@@ -71,9 +72,9 @@ function ProfileLayout({ children }: { children: ReactNode }) {
   )
 }
 
-function ProfilePortrait({ src, name }: { src: string | null; name: string }) {
+function ProfilePortrait({ id, src, name }: { id: number; src: string | null; name: string }) {
   return (
-    <div className="identity-portrait" aria-hidden="true">
+    <div className="identity-portrait" data-portrait-profile={id} aria-hidden="true">
       <Avatar src={src} name={name} size="lg" />
     </div>
   )
@@ -186,12 +187,16 @@ function StudentProfile({ id, viewerId, onBlocked }: { id: number; viewerId: num
   const [peerAttempt, setPeerAttempt] = useState(0)
   const [explain, setExplain] = useState<ExplainMatchResponse | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [reportSuccess, setReportSuccess] = useState(false)
+  const [reportResult, setReportResult] = useState<number | null>(null)
   const [dialog, setDialog] = useState<'block' | 'report' | null>(null)
   const dialogTrigger = useRef<HTMLButtonElement>(null)
   const sending = useRef(false)
   const [sendingRequest, setSendingRequest] = useState(false)
   const profile = state.kind === 'ready' ? state.profile : null
+  const facts = useRef<HTMLDivElement>(null)
+  const compatibility = useRef<HTMLElement>(null)
+  useCoastalScroll(facts, Boolean(profile))
+  useCoastalScroll(compatibility, Boolean(profile && !self && explain))
 
   useEffect(() => {
     if (dialog === null && dialogTrigger.current) {
@@ -315,7 +320,7 @@ function StudentProfile({ id, viewerId, onBlocked }: { id: number; viewerId: num
       <div className="identity-intro">
         <ProfileCover key={cover} src={cover} />
         <div className="identity-hero">
-          <ProfilePortrait src={portrait} name={profile.name} />
+          <ProfilePortrait id={profile.userId} src={portrait} name={profile.name} />
           <div className="identity-hero-text identity-reader">
             <h1>{emphasizedName ? <>
               {name.slice(0, emphasisStart)}<span className="identity-name-accent">{name.slice(emphasisStart)}</span>
@@ -372,10 +377,12 @@ function StudentProfile({ id, viewerId, onBlocked }: { id: number; viewerId: num
       </div>
 
       {actionError && <StatusBanner kind="danger"><p>{actionError}</p></StatusBanner>}
-      {reportSuccess && <StatusBanner kind="success"><p>Report submitted for {profile.name}. Moderators will review it shortly.</p></StatusBanner>}
+      {reportResult !== null && <StatusBanner kind="success" confirmed={Number.isSafeInteger(reportResult) && reportResult > 0}>
+        <p>Report submitted for {profile.name}. Moderators will review it shortly.</p>
+      </StatusBanner>}
 
-      <div className="identity-facts">
-        <section aria-labelledby="identity-roommate">
+      <div className="identity-facts" ref={facts}>
+        <section data-coastal-scroll aria-labelledby="identity-roommate">
           <h2 className="identity-section-title" id="identity-roommate"><FlowIcon name="people" />Roommate details</h2>
           <dl>
             <Fact label="Target move-in">{profile.moveInMonth?.trim() || 'Flexible'}</Fact>
@@ -387,7 +394,7 @@ function StudentProfile({ id, viewerId, onBlocked }: { id: number; viewerId: num
       </div>
 
       {!self && explain && (
-        <section className="identity-compatibility" aria-labelledby="identity-compatibility">
+        <section className="identity-compatibility" ref={compatibility} data-coastal-scroll aria-labelledby="identity-compatibility">
           <h2 id="identity-compatibility">Compatibility breakdown</h2>
           <p className="identity-match">{matchScoreLabel(explain, 'compatible')}</p>
           <p className="identity-muted">{matchCoverageLabel(explain)}</p>
@@ -402,7 +409,7 @@ function StudentProfile({ id, viewerId, onBlocked }: { id: number; viewerId: num
           <BlockUserDialog open={dialog === 'block'} userId={id} userName={profile.name}
             onClose={() => setDialog(null)} onBlocked={onBlocked} />
           <ReportUserDialog open={dialog === 'report'} userId={id} userName={profile.name}
-            onClose={() => setDialog(null)} onReported={() => setReportSuccess(true)} />
+            onClose={() => setDialog(null)} onReported={setReportResult} />
         </>
       )}
     </>

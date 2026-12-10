@@ -198,16 +198,17 @@ async function setupFullMockStack(
   let wsConnections = 0
   let wsClosedCleanly = 0
   let activeWs: { send: (data: string | Buffer) => void; close: (opts?: { code?: number; reason?: string }) => void } | null = null
-  let activeSubId = 'sub-0'
+  const subscriptions = new Map<string, string>()
   const subscribedDestinations: string[] = []
   const unsubscribedIds: string[] = []
   const textWrites: number[] = []
   let nextTextId = 1000
 
   function broadcast(message: ChatMessageDto) {
+    const destination = '/topic/rooms/' + message.roomId
     activeWs?.send(stompFrame('MESSAGE', {
-      subscription: activeSubId,
-      destination: '/topic/rooms/' + message.roomId,
+      subscription: subscriptions.get(destination) ?? 'sub-0',
+      destination,
       'message-id': 'm-' + message.id,
       'content-type': 'application/json',
     }, JSON.stringify(message)))
@@ -216,6 +217,7 @@ async function setupFullMockStack(
   await page.routeWebSocket(/\/ws\/websocket$/, (ws) => {
     wsConnections += 1
     activeWs = ws
+    subscriptions.clear()
     if (opts.rejectNextWs) {
       ws.close({ code: 1008, reason: 'Policy Violation' })
       return
@@ -229,13 +231,16 @@ async function setupFullMockStack(
       } else if (text.startsWith('SUBSCRIBE')) {
         const destMatch = /destination:([^\n]+)/.exec(text)
         const idMatch = /id:([^\n]+)/.exec(text)
-        if (idMatch?.[1]) {
-          activeSubId = idMatch[1]
-        }
+        if (idMatch?.[1] && destMatch?.[1]) subscriptions.set(destMatch[1], idMatch[1])
         if (destMatch?.[1]) subscribedDestinations.push(destMatch[1])
       } else if (text.startsWith('UNSUBSCRIBE')) {
         const id = /id:([^\n]+)/.exec(text)?.[1]
-        if (id) unsubscribedIds.push(id)
+        if (id) {
+          unsubscribedIds.push(id)
+          for (const [destination, subscription] of subscriptions) {
+            if (subscription === id) subscriptions.delete(destination)
+          }
+        }
       } else if (text.startsWith('DISCONNECT')) {
         wsClosedCleanly += 1
         ws.close()
@@ -447,7 +452,8 @@ async function setupFullMockStack(
   return {
     expireSession: () => { authed = false },
     closeActiveWs: () => { activeWs?.close({ code: 1008, reason: 'Session expired' }) },
-    pushServerMessage: (roomId: number, content: string, id = 8888, senderUserId = 24) => {
+    pushServerMessage: (roomId: number, content: string, id = 8888, senderUserId = 24,
+      createdAt = new Date().toISOString()) => {
       const dto = {
         id,
         roomId,
@@ -456,7 +462,7 @@ async function setupFullMockStack(
         type: 'TEXT',
         content,
         attachmentUrl: null,
-        createdAt: new Date().toISOString(),
+        createdAt,
       }
       broadcast(dto)
     },
@@ -1539,3 +1545,76 @@ for (const scenario of ['confirm', 'switch rooms', 'sign out'] as const) {
     await testInfo.attach('discard-scenario', { body: scenario, contentType: 'text/plain' })
   })
 }
+
+test('live unread pulse waits for its persisted message through stale inbox reads and reconnect', async ({ page }) => {
+  const stack = await setupFullMockStack(page)
+  await page.addInitScript(() => {
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (...args: Parameters<Element['animate']>) {
+      const animation = animate.apply(this, args)
+      if (this.matches('.chat-room-unread') && animation.effect?.getTiming().duration === 600) {
+        const root = document.documentElement
+        root.dataset.testUnreadPulses = String(Number(root.dataset.testUnreadPulses ?? 0) + 1)
+      }
+      return animation
+    }
+  })
+  const active = { roomId: 501, otherUserId: 30, otherName: 'Nimali Fernando', unreadCount: 0,
+    recentUnreadMessageIds: [] }
+  const other = { roomId: 502, otherUserId: 24, otherName: 'Achini Jayawardena', unreadCount: 0,
+    recentUnreadMessageIds: [] as number[], lastAt: '2026-12-10T10:15:58Z' }
+  let inboxResponses = 0
+  const gate = deferred<void>()
+  let delayInbox = false
+  await page.route('**/api/chat/rooms', async route => {
+    const snapshot = [active, { ...other }]
+    if (delayInbox) await gate.promise
+    await route.fulfill({ json: snapshot })
+    inboxResponses++
+  })
+
+  const badge = page.locator('.chat-room-item').filter({ hasText: other.otherName }).locator('.chat-room-unread')
+  const pulses = () => page.locator('html').getAttribute('data-test-unread-pulses')
+  const at = '2026-12-10T10:15:58.460727Z'
+  try {
+    await page.goto('/welcome/messages/501')
+    await expect(page.getByText('Live', { exact: true })).toBeVisible()
+    await expect.poll(() => stack.getWsStats().subscribedDestinations).toContain('/topic/rooms/502')
+    await expect.poll(() => inboxResponses).toBeGreaterThanOrEqual(2)
+
+    delayInbox = true
+    const stale = page.waitForRequest(request => new URL(request.url()).pathname === '/api/chat/rooms')
+    stack.pushServerMessage(502, 'seen in STOMP first', 11, 24, at)
+    await stale
+    stack.pushServerMessage(502, 'duplicate', 11, 24, at)
+    delayInbox = false
+    gate.resolve()
+    await expect(badge).toHaveCount(0)
+    expect(await pulses()).toBeNull()
+
+    other.unreadCount = 1
+    other.recentUnreadMessageIds = [12]
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(badge).toHaveAttribute('title', '1 unread')
+    expect(await pulses()).toBeNull()
+
+    other.unreadCount = 3
+    other.recentUnreadMessageIds = [13, 12, 11]
+    stack.pushServerMessage(502, 'newer concurrent arrival', 13, 24, at)
+    stack.pushServerMessage(502, 'earlier duplicate arrives out of order', 11, 24, at)
+    await expect(badge).toHaveAttribute('title', '3 unread')
+    await expect.poll(pulses).toBe('1')
+
+    const subscribed = stack.getWsStats().subscribedDestinations.length
+    stack.closeActiveWs()
+    await expect.poll(() => stack.getWsStats().subscribedDestinations.length).toBeGreaterThan(subscribed)
+    await expect(page.getByText('Live', { exact: true })).toBeVisible()
+    stack.pushServerMessage(502, 'reconnected replay', 13, 24, at)
+    const count = inboxResponses
+    await expect.poll(() => inboxResponses).toBeGreaterThan(count)
+    expect(await pulses()).toBe('1')
+    await expect(badge).toHaveAttribute('title', '3 unread')
+  } finally {
+    gate.resolve()
+  }
+})

@@ -12,4 +12,8 @@
     // Apply the resolved theme even when persistence is unavailable.
   }
   document.documentElement.dataset.theme = theme
+  let motionOff = false
+  try { motionOff = localStorage.getItem('unimatelk-interface-animations') === 'off' } catch { /* Use the system setting. */ }
+  document.documentElement.dataset.interfaceMotion =
+    motionOff || !matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)').matches ? 'off' : 'on'
 }

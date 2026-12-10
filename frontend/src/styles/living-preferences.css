@@ -239,7 +239,7 @@
 
 .living-choice input:checked + span {
   color: var(--living-selected-ink);
-  background: var(--living-selected);
+  background: var(--app-button-primary) var(--living-selected);
   border-color: var(--living-selected-edge);
   font-weight: 750;
 }
@@ -289,31 +289,31 @@
 .living-preferences .btn svg { width: 1.18rem; height: 1.18rem; }
 .living-preferences .living-matches {
   padding-inline: 1.15rem;
-  background: var(--living-matches-fill);
+  background: var(--app-button-primary) var(--living-matches-fill);
   border-color: var(--living-matches-edge);
   box-shadow: inset 0 1px 0 rgb(255 248 240 / 30%), 0 2px 6px rgb(17 39 61 / 18%);
   color: #142d49;
 }
-.living-actions .btn--ghost { color: var(--flow-ink); }
+.living-actions .btn--ghost {
+  background-image: var(--app-button-neutral);
+  color: var(--flow-ink);
+}
 :root[data-theme="dark"] .living-actions .btn--ghost:not(:disabled, :hover) {
-  background: rgb(8 17 30 / 52%);
+  background-color: rgb(8 17 30 / 52%);
 }
 
 .living-workspace .living-actions .btn--primary {
   padding-inline: 1.4rem;
   border-color: var(--living-selected-edge);
-  background: var(--living-save);
-  color: var(--living-selected-ink);
+  background-image: var(--app-button-primary);
+  color: var(--app-button-dark-ink);
   transition: transform var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out);
 }
 
 @media (hover: hover) {
   .living-preferences .living-matches:hover {
-    background: color-mix(in srgb, var(--living-matches-fill) 86%, #fff7ed);
-  }
-
-  .living-workspace .living-actions .btn--primary:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--living-save) 88%, var(--living-selected-ink));
+    background-size: 120% 100%;
+    background-position: right center;
   }
 }
 .living-preferences :is(input, label, button, a) { scroll-margin-block: 5.5rem; }
@@ -345,7 +345,6 @@
 
 @media (max-width: 45rem) {
   .living-artwork img { object-position: 96.5% center; }
-  :root[data-theme="dark"] .living-artwork img { object-position: 93% center; }
   .living-row { grid-template-columns: minmax(0, 1fr); gap: .5rem; padding-block: .68rem; }
   .living-choice span { min-height: 44px; }
 }

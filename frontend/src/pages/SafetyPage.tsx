@@ -1,3 +1,5 @@
+import { useCoastalScroll } from '../motion/useCoastalScroll'
+import { FluidDetails } from '../components/FluidDetails'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { AppShell } from '../components/AppShell'
@@ -47,9 +49,11 @@ function formatDate(iso: string): string {
 }
 
 export function SafetyPage() {
+  const guidanceSection = useRef<HTMLElement>(null)
   const navigate = useNavigate()
   const [blocks, setBlocks] = useState<BlockedUserCard[] | null>(null)
   const [loading, setLoading] = useState(true)
+  useCoastalScroll(guidanceSection, !loading)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -156,7 +160,7 @@ export function SafetyPage() {
                 <Button type="button" kind="secondary" size="sm" onClick={retryLoad}>Retry</Button>
               </div>
             )}
-            {feedback && <StatusBanner kind="success"><p>{feedback}</p></StatusBanner>}
+            {feedback && <StatusBanner kind="success" confirmed><p>{feedback}</p></StatusBanner>}
             {error && <StatusBanner kind="danger"><p>{error}</p></StatusBanner>}
 
             {blocks?.length === 0 && (
@@ -194,7 +198,7 @@ export function SafetyPage() {
             <p className="guardian-block-help">You can block or report a student from their profile or conversation header.</p>
           </section>
 
-          <section className="guardian-guidance" aria-labelledby="privacy-guidance-heading">
+          <section className="guardian-guidance" ref={guidanceSection} data-coastal-scroll-group aria-labelledby="privacy-guidance-heading">
             <h2 id="privacy-guidance-heading">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7"
                 strokeLinecap="round" strokeLinejoin="round">
@@ -203,10 +207,10 @@ export function SafetyPage() {
               How your privacy is protected
             </h2>
             {guidance.map(({ title, body }) => (
-              <details key={title}>
-                <summary>{title}<FlowIcon name="chevron" /></summary>
+              <FluidDetails key={title}>
+                <summary data-coastal-scroll>{title}<FlowIcon name="chevron" /></summary>
                 <p>{body}</p>
-              </details>
+              </FluidDetails>
             ))}
           </section>
         </div>

@@ -1,3 +1,6 @@
+import { FluidDetails } from '../components/FluidDetails'
+import { playLivingMotion } from '../motion/livingInterface'
+import { UnreadActivity } from '../motion/unreadActivity'
 import {
   useCallback,
   useEffect,
@@ -8,6 +11,7 @@ import {
   type ChangeEvent,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { AppShell } from '../components/AppShell'
@@ -40,6 +44,49 @@ const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 const ACCEPTED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const COMPACT_QUERY = '(max-width: 960px)'
 const TEXT_CONFIRMATION_TIMEOUT = 10_000
+
+type Thread = {
+  roomId: number
+  messages: ChatMessageDto[]
+  loaded: boolean
+  error: string | null
+  nextPage: number
+  total: number
+  arrivals?: ReadonlySet<number>
+}
+
+function markArrival(thread: Thread | null, message: ChatMessageDto) {
+  if (!thread?.loaded || thread.error || thread.roomId !== message.roomId ||
+      !Number.isSafeInteger(message.id) || message.id <= 0 || thread.messages.some(item => item.id === message.id)) return thread
+  const newest = thread.messages.at(-1)
+  const arrivalTime = Date.parse(message.createdAt)
+  if (!Number.isFinite(arrivalTime)) return thread
+  const newestTime = newest ? Date.parse(newest.createdAt) : 0
+  if (newest && (arrivalTime < newestTime || (arrivalTime === newestTime && message.id < newest.id))) return thread
+  return { ...thread, arrivals: new Set([...(thread.arrivals ?? []), message.id]) }
+}
+
+function ChatBubble({ mine, arrives, children }: { mine: boolean; arrives: boolean; children: ReactNode }) {
+  const bubble = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const element = bubble.current
+    const row = element?.parentElement
+    if (!arrives || !element || !row) return
+    const stop = playLivingMotion(element, [
+      { opacity: 0, translate: '0 14px', scale: '.97' },
+      { opacity: 1, translate: 'none', scale: '1' },
+    ], 420, () => {
+      delete row.dataset.chatArriving
+      if (stop) element.removeEventListener('focusin', stop)
+    })
+    if (!stop) return
+    // Clip just the moving bubble so its translation cannot enlarge the conversation's scroll range.
+    row.dataset.chatArriving = ''
+    element.addEventListener('focusin', stop)
+    return stop
+  }, [arrives])
+  return <div className={mine ? 'chat-bubble chat-bubble--mine' : 'chat-bubble'} ref={bubble}>{children}</div>
+}
 
 function Seaside() {
   const theme = useTheme()
@@ -158,14 +205,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
   const [roomsLoading, setRoomsLoading] = useState(true)
   const [roomsError, setRoomsError] = useState<string | null>(null)
 
-  const [threadState, setThreadState] = useState<{
-    roomId: number
-    messages: ChatMessageDto[]
-    loaded: boolean
-    error: string | null
-    nextPage: number
-    total: number
-  } | null>(null)
+  const [threadState, setThreadState] = useState<Thread | null>(null)
   const [loadingOlder, setLoadingOlder] = useState(false)
 
   const [connState, setConnState] = useState<StompConnectionState>('idle')
@@ -253,6 +293,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
   const stickToBottomRef = useRef(true)
   const prevScrollSnapshotRef = useRef<{ row: Element; top: number } | null>(null)
   const prevConnStateRef = useRef<StompConnectionState>('idle')
+  const reconcilingArrivals = useRef<object | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const revokedRef = useRef(new Set<number>())
@@ -260,6 +301,32 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
   const mounted = useRef(false)
   const viewportRef = useRef<HTMLDivElement>(null)
   const inboxTimer = useRef<number | undefined>(undefined)
+  const unreadActivity = useRef(new UnreadActivity())
+  const badges = useRef(new Map<number, HTMLSpanElement>())
+  const confirmedPulses = useRef(new Set<number>())
+  const activePulses = useRef(new Map<number, () => void>())
+
+  useLayoutEffect(() => {
+    const running = activePulses.current
+    return () => { for (const stop of running.values()) stop() }
+  }, [])
+
+  useLayoutEffect(() => {
+    for (const [id, stop] of activePulses.current) {
+      if (id === activeRoomId || !badges.current.has(id)) stop()
+    }
+    for (const id of confirmedPulses.current) {
+      const badge = badges.current.get(id)
+      if (!badge || id === activeRoomId || activePulses.current.has(id)) continue
+      const stop = playLivingMotion(badge, [
+        { transform: 'scale(1)' },
+        { transform: 'scale(1.2)', offset: .45 },
+        { transform: 'scale(1)' },
+      ], 600, () => { activePulses.current.delete(id) })
+      if (stop) activePulses.current.set(id, stop)
+    }
+    confirmedPulses.current.clear()
+  })
 
   const refreshInbox = useCallback(() => {
     if (sessionEndedRef.current || inboxTimer.current !== undefined) return
@@ -278,6 +345,9 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
 
   const revokeRoom = useCallback((id: number) => {
     revokedRef.current.add(id)
+    unreadActivity.current.discard(id)
+    confirmedPulses.current.delete(id)
+    activePulses.current.get(id)?.()
     pendingLiveByRoomRef.current.delete(id)
     if (activeRoomIdRef.current === id) transportRef.current?.setRoom(null)
     setRevoked(previous => previous.includes(id) ? previous : [...previous, id])
@@ -297,6 +367,10 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
     if (!currentUserId) return
     const reconcile = () => {
       if (document.visibilityState === 'visible') refreshInbox()
+      else {
+        unreadActivity.current.discard()
+        confirmedPulses.current.clear()
+      }
     }
     const interval = window.setInterval(reconcile, 30_000)
     window.addEventListener('focus', reconcile)
@@ -331,8 +405,10 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
 
   useLayoutEffect(() => {
     activeRoomIdRef.current = activeRoomId
+    if (activeRoomId !== null) unreadActivity.current.discard(activeRoomId)
     stickToBottomRef.current = true
     prevScrollSnapshotRef.current = null
+    reconcilingArrivals.current = null
     if (fileInputRef.current) fileInputRef.current.value = ''
     // A broker callback can run before the new room's history effect starts.
     transportRef.current?.setRoom(null)
@@ -361,7 +437,11 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
     api.chatRooms(controller.signal).then(
       (list) => {
         if (controller.signal.aborted || sessionEndedRef.current || currentUserIdRef.current !== ownerUserId) return
-        setRooms(list.filter(room => !revokedRef.current.has(room.roomId)))
+        const permitted = list.filter(room => !revokedRef.current.has(room.roomId))
+        if (prevConnStateRef.current === 'connected') {
+          for (const id of unreadActivity.current.reconcile(permitted)) confirmedPulses.current.add(id)
+        }
+        setRooms(permitted)
         setRoomsError(null)
         setRoomsLoading(false)
         const first = list.find(room => !revokedRef.current.has(room.roomId))
@@ -386,11 +466,16 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
   useEffect(() => {
     if (!currentUserId) return
     const ownerUserId = currentUserId
+    unreadActivity.current = new UnreadActivity()
 
     const transport = createChatTransport({
       userId: ownerUserId,
       onStateChange: (nextState, detail) => {
         if (currentUserIdRef.current !== ownerUserId) return
+        if (nextState !== 'connected' || prevConnStateRef.current !== 'connected') {
+          unreadActivity.current.resetBaseline()
+          confirmedPulses.current.clear()
+        }
         const current = activeRoomIdRef.current
         if (nextState === 'session_expired' || nextState === 'forbidden') {
           sessionEndedRef.current = true
@@ -414,6 +499,8 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
           const rid = activeRoomIdRef.current
           const sequence = roomLoadSeqRef.current
           if (rid && !revokedRef.current.has(rid)) {
+            const reconciliation = {}
+            reconcilingArrivals.current = reconciliation
             void api.chatMessages(rid, 0, PAGE_SIZE).then((page) => {
               if (currentUserIdRef.current === ownerUserId && activeRoomIdRef.current === rid && roomLoadSeqRef.current === sequence && !revokedRef.current.has(rid)) {
                 setThreadState((prev) => prev && prev.roomId === rid
@@ -427,24 +514,30 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
             }).catch(error => {
               if (mounted.current && roomLoadSeqRef.current === sequence && activeRoomIdRef.current === rid
                 && error instanceof ApiError && (error.status === 403 || error.status === 404)) revokeRoom(rid)
+            }).finally(() => {
+              if (reconcilingArrivals.current === reconciliation) reconcilingArrivals.current = null
             })
           }
         }
       },
       onMessage: (incoming) => {
         if (sessionEndedRef.current || currentUserIdRef.current !== ownerUserId || revokedRef.current.has(incoming.roomId)) return
+        if (activeRoomIdRef.current !== incoming.roomId && incoming.senderUserId !== ownerUserId &&
+            prevConnStateRef.current === 'connected' && !document.hidden) unreadActivity.current.receive(incoming)
         refreshInbox()
         const pending = pendingLiveByRoomRef.current.get(incoming.roomId)
         if (pending && pending.ownerUserId === ownerUserId) {
           pending.items = mergeChatMessages(pending.items, [incoming])
         }
         if (activeRoomIdRef.current === incoming.roomId) {
+          const live = !pending && !reconcilingArrivals.current && prevConnStateRef.current === 'connected'
           setThreadState((prev) => {
             const base = prev && prev.roomId === incoming.roomId ? prev.messages : []
             const merged = mergeChatMessages(base, [incoming])
             return {
               roomId: incoming.roomId,
               messages: merged,
+              arrivals: (live ? markArrival(prev, incoming) : prev)?.arrivals,
               loaded: prev?.roomId === incoming.roomId ? prev.loaded : false,
               error: prev?.roomId === incoming.roomId ? prev.error : null,
               nextPage: prev?.roomId === incoming.roomId ? prev.nextPage : 1,
@@ -684,6 +777,13 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
     event?.preventDefault()
     if (!activeRoomId || !ready) return
     const roomId = activeRoomId
+    const opening = roomLoadSeqRef.current
+    const animateConfirmed = (message: ChatMessageDto) => {
+      if (mounted.current && activeRoomIdRef.current === roomId && roomLoadSeqRef.current === opening &&
+          !sessionEndedRef.current && !revokedRef.current.has(roomId) && message.senderUserId === currentUserId) {
+        setThreadState(thread => markArrival(thread, message))
+      }
+    }
     const current = composer.get(roomId)
     if (current.upload?.status === 'pending') return
 
@@ -697,6 +797,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
         const dto = await api.uploadChatImage(roomId, selectedFile, controller.signal)
         if (!dto || dto.roomId !== roomId) throw new Error('Image save could not be verified.')
         if (composer.get(roomId).upload === pending) {
+          if (dto.type === 'IMAGE') animateConfirmed(dto)
           composer.update(roomId, { upload: { status: 'saved', message: dto } })
           if (mounted.current) {
             setRooms(previous => previous.map(room => room.roomId === roomId
@@ -734,6 +835,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
         throw new Error('Message save could not be verified.')
       }
       if (composer.get(roomId).submission !== pending) return
+      animateConfirmed(saved)
       composer.update(roomId, { submission: undefined, confirmedText: saved })
       if (mounted.current) refreshInbox()
     } catch (error) {
@@ -882,7 +984,10 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                                 <span className="app-caption">{formatRoomTime(room.lastAt)}</span>
                               )}
                               {unreadCount > 0 && (
-                                <span className="chat-room-unread" title={`${unreadCount} unread`}>
+                                <span className="chat-room-unread" title={`${unreadCount} unread`} ref={element => {
+                                  if (element) badges.current.set(room.roomId, element)
+                                  else badges.current.delete(room.roomId)
+                                }}>
                                   <span aria-hidden="true">{unreadCount > 99 ? '99+' : unreadCount}</span>
                                   <span className="chat-room-unread-label">{unreadCount} unread {unreadCount === 1 ? 'message' : 'messages'}</span>
                                 </span>
@@ -1049,7 +1154,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                               data-incoming-message-id={mine ? undefined : msg.id}
                               className={mine ? 'chat-bubble-row chat-bubble-row--mine' : 'chat-bubble-row'}
                             >
-                              <div className={mine ? 'chat-bubble chat-bubble--mine' : 'chat-bubble'}>
+                              <ChatBubble mine={mine} arrives={Boolean(threadState?.arrivals?.has(msg.id))}>
                                 <div className="chat-bubble-meta">
                                   <span>{mine ? 'You' : msg.senderName}</span>
                                   <span>{formatMessageTime(msg.createdAt)}</span>
@@ -1061,7 +1166,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                                 ) : (
                                   <p className="chat-bubble-text">{msg.content}</p>
                                 )}
-                              </div>
+                              </ChatBubble>
                             </div>
                           )
                         })
@@ -1114,7 +1219,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                           {checkingHistory ? 'Checking history…' : 'Check history'}
                         </button>}
                         {historyNotice && <p className="message-history-notice" role="status">{historyNotice}</p>}
-                        <details key={activeRoomId}>
+                        <FluidDetails key={activeRoomId}>
                           <summary>{submission.status === 'rejected' ? 'Review rejected text' : 'Review unconfirmed text'}</summary>
                           <div className="message-submission-details">
                             <p className="message-submitted-text">{submission.content}</p>
@@ -1131,7 +1236,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                               })}>{submission.status === 'rejected' ? 'Discard rejected text' : 'Discard unconfirmed text'}</button>
                             </div>
                           </div>
-                        </details>
+                        </FluidDetails>
                       </div>}
                       {selectedFile && previewUrl && (
                         <div className="chat-preview-bar">

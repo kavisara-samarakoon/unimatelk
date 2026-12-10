@@ -1,3 +1,5 @@
+import { InterfaceMotionSwitch } from './InterfaceMotionSwitch'
+import { closeDecorativeDialog } from '../motion/fluidComponents'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Link } from 'react-router'
 import { BrandWordmark } from './ui'
@@ -89,12 +91,12 @@ function InformationDialog({ topic, onClose }: { topic: InformationTopic | null;
   }
 
   function dismissDialog() {
-    dialog.current?.close()
+    closeDecorativeDialog(dialog.current)
     onClose()
   }
 
   return (
-    <dialog ref={dialog} className="coast-info" aria-labelledby="coast-info-title"
+    <dialog ref={dialog} className="coast-info" aria-hidden={!open} aria-labelledby="coast-info-title"
       onCancel={(event) => {
         event.preventDefault()
         dismissDialog()
@@ -135,6 +137,7 @@ export function LandingFooter() {
               setTopic(label)
             }}>{label}</button>
           ))}
+          <InterfaceMotionSwitch />
         </div>
       </div>
       <div className="coast-footer-meta">

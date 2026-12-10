@@ -474,6 +474,20 @@
 }
 
 /* Buttons */
+:root {
+  --app-button-primary: linear-gradient(120deg, #ffe0c7, #f3b6a1, #e9a096);
+  --app-button-social: linear-gradient(120deg, #51687f, #3c5068, #2a3b52);
+  --app-button-positive: linear-gradient(120deg, #b6dfcd, #98cdbb, #80bba9);
+  --app-button-destructive: linear-gradient(120deg, #a15660, #8e4a53, #71373f);
+  --app-button-neutral: linear-gradient(120deg, rgb(81 104 127 / 9%), transparent);
+  --app-button-dark-ink: #14202f;
+  --app-button-light-ink: #fffaf1;
+}
+
+:root[data-theme='dark'] {
+  --app-button-neutral: linear-gradient(120deg, rgb(182 223 240 / 10%), transparent);
+}
+
 .btn-row {
   display: flex;
   align-items: center;
@@ -504,7 +518,7 @@
     opacity var(--interaction-duration) var(--ease-out);
 }
 
-.btn:active:not(:disabled) {
+.btn:active:not(:disabled, [aria-disabled="true"], [aria-busy="true"]) {
   transform: translateY(1px);
 }
 
@@ -516,22 +530,18 @@
 .btn--primary,
 .app-shell .btn--primary,
 .auth-shell .btn--primary {
-  background: var(--app-accent);
-  color: var(--app-accent-ink);
-}
-
-.btn--primary:hover:not(:disabled) {
-  background: var(--app-accent-hover);
+  background-image: var(--app-button-primary);
+  color: var(--app-button-dark-ink);
 }
 
 .btn--secondary {
-  background: var(--app-surface);
+  background: var(--app-button-neutral) var(--app-surface);
   color: var(--app-ink);
   border-color: var(--app-border-strong);
 }
 
 .btn--secondary:hover:not(:disabled) {
-  background: var(--app-surface-alt);
+  background-color: var(--app-surface-alt);
 }
 
 .btn--ghost {
@@ -541,14 +551,24 @@
 }
 
 .btn--ghost:hover:not(:disabled) {
-  background: var(--app-surface-alt);
+  background-color: var(--app-surface-alt);
   color: var(--app-ink);
+}
+
+.flow-shell:not(:has(.nexus)) .app-dialog-head .btn--ghost {
+  background-image: var(--app-button-neutral);
 }
 
 .btn--danger {
   background: var(--app-danger-soft);
   color: var(--app-danger);
   border-color: color-mix(in srgb, var(--app-danger) 30%, transparent);
+}
+
+/* Report submission retains its established warning treatment. */
+.btn--danger:not([type="submit"]) {
+  background-image: var(--app-button-destructive);
+  color: var(--app-button-light-ink);
 }
 
 .btn--sm {
@@ -1548,11 +1568,227 @@
     transition: none;
   }
 
-  .btn:active:not(:disabled) {
+  .btn:active:not(:disabled, [aria-disabled="true"], [aria-busy="true"]) {
     transform: none;
   }
 
   .skeleton {
     animation: none;
+  }
+}
+
+/* Coastal Aurora interaction feedback. Card actions and navigation keep a stable target. */
+:is(.flow-shell, .coast, .entry) {
+  --action-glow-peach: #f3b6a1;
+  --action-glow-ocean: #51687f;
+  --action-glow-seafoam: #98cdbb;
+  --action-glow-glass: var(--app-border-strong);
+}
+:root[data-theme="dark"] :is(.flow-shell, .coast, .entry) {
+  --action-glow-ocean: #b6dff0;
+}
+
+:is(.btn--primary, .identity-primary, .flow-discover, .gallery-primary, .coast .action--primary,
+  .coast-nav-primary, .coast-info-head button, .circle-primary, .living-matches) {
+  --action-glow: var(--action-glow-peach);
+}
+:is(.identity-primary:not([href$="/profile"]), .circle-chat, .gallery-tile-actions .gallery-quiet:not(.gallery-why),
+  .chat-composer-row .btn--primary) {
+  --action-glow: var(--action-glow-ocean);
+}
+.circle-card button.circle-primary { --action-glow: var(--action-glow-seafoam); }
+:is(.coast .action--secondary, .coast-signin, .btn--secondary,
+  .circle-card button.circle-button:not(.circle-primary)) {
+  --action-glow: var(--action-glow-glass);
+}
+
+:is(.coast .action, .coast-nav-primary, .coast-signin, .coast-info-head button, .flow-discover,
+  .gallery-primary, .circle-button, .identity-primary, .living-matches,
+  .gallery-tile-actions .gallery-quiet:not(.gallery-why),
+  .btn--primary, .btn--secondary):not(:where(.nexus *, .guardian *, .entry-google)) {
+  background-size: 100% 100%;
+  background-position: left center;
+  touch-action: manipulation;
+}
+
+:is(.flow-peer, .gallery-profile-link, .circle-profile-link)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px #ffc6ac, inset 0 0 12px rgb(243 182 161 / 22%);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :is(.coast .action, .coast-nav-primary, .coast-signin, .coast-info-head button, .flow-discover,
+    .gallery-primary, .circle-button, .identity-primary, .living-matches,
+    .gallery-tile-actions .gallery-quiet:not(.gallery-why),
+    .btn--primary, .btn--secondary):not(:where(.nexus *, .guardian *, .entry-google, :disabled,
+      [aria-disabled="true"], [aria-busy="true"], [aria-busy="true"] *)):hover:not(:focus-visible) {
+    box-shadow: 0 2px 9px color-mix(in srgb, var(--action-glow) 38%, transparent);
+  }
+
+  :is(.flow-peer, .gallery-profile-link, .circle-profile-link):hover::after { opacity: .8; }
+
+  :is(.skybridge-sections button, .entry-onboarding-panel .scale-pill,
+    .gallery-quiet, .skybridge-edit-photo, .app-dialog-head .btn--ghost):hover:not(:where(.nexus *, .guardian *,
+    :disabled, [aria-disabled="true"], [aria-busy="true"], [aria-busy="true"] *, :focus-visible)) {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 44%, transparent);
+  }
+
+  .living-choice:hover input:not(:disabled) + span {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 38%, transparent);
+  }
+}
+
+:is(.skybridge-sections button, .circle-tabs a, .entry-onboarding-panel .scale-pill,
+  .gallery-quiet, .skybridge-edit-photo, .app-dialog-head .btn--ghost):active:not(:where(.nexus *, .guardian *,
+  :disabled, [aria-disabled="true"], [aria-busy="true"], [aria-busy="true"] *, :focus-visible)) {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.living-choice:active input:not(:disabled) + span { border-color: currentColor; }
+:is(.flow-peer, .gallery-profile-link, .circle-profile-link):active::after { opacity: 1; }
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :is(.coast .action, .coast-nav-primary, .coast-signin, .coast-info-head button, .flow-discover,
+    .gallery-primary, .circle-button, .identity-primary, .living-matches,
+    .gallery-tile-actions .gallery-quiet:not(.gallery-why),
+    .btn--primary, .btn--secondary):not(:where(.nexus *, .guardian *, .entry-google)) {
+    transition: transform var(--hover-duration) var(--ease-hover),
+      background-size var(--gradient-duration) var(--ease-hover),
+      background-position var(--gradient-duration) var(--ease-hover),
+      background-color var(--hover-duration) var(--ease-hover),
+      color var(--hover-duration) var(--ease-hover), border-color var(--hover-duration) var(--ease-hover);
+  }
+
+  /* Keep transform interpolation on the same box through hover and release. */
+  :is(.coast .action, .coast-info-head button, .flow-discover, .gallery-primary, .identity-primary,
+    .living-matches, .btn--primary, .btn--secondary):not(:where(.nexus *, .guardian *, .entry-google, .skybridge-edit-photo,
+    .chat-composer-row *, .app-dialog-head *, .gallery-sheet *, :disabled,
+    [aria-disabled="true"], [aria-busy="true"], [aria-busy="true"] *)) {
+    transform: translateY(0) scale(1);
+  }
+
+  :is(.flow-peer, .gallery-profile-link, .circle-profile-link)::after {
+    transition: opacity var(--hover-duration) var(--ease-hover);
+  }
+  :is(.flow-theme, .entry-theme, .flow-account, .flow-you, .coast-menu-toggle,
+    .gallery-icon-button, .flow-round-action) > svg,
+  :is(.gallery-profile-link, .circle-profile-link) > span {
+    transition: transform var(--hover-duration) var(--ease-hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    :is(.coast .action, .coast-nav-primary, .coast-signin, .coast-info-head button, .flow-discover,
+      .gallery-primary, .circle-button, .identity-primary, .living-matches,
+      .gallery-tile-actions .gallery-quiet:not(.gallery-why),
+      .btn--primary, .btn--secondary):not(:where(.nexus *, .guardian *, .entry-google, :disabled,
+        [aria-disabled="true"], [aria-busy="true"], [aria-busy="true"] *)):hover {
+      background-size: 112% 100%;
+      background-position: right center;
+    }
+
+    :is(.coast .action, .coast-info-head button, .flow-discover, .gallery-primary, .identity-primary,
+      .living-matches, .btn--primary, .btn--secondary):not(:where(.nexus *, .guardian *, .entry-google, .skybridge-edit-photo,
+        .chat-composer-row *, .app-dialog-head *, .gallery-sheet *, :disabled,
+        [aria-disabled="true"], [aria-busy="true"], [aria-busy="true"] *)):hover:not(:active) {
+      transform: translateY(-2px) scale(1.025);
+    }
+
+    :is(.flow-theme, .entry-theme, .flow-account, .flow-you, .coast-menu-toggle,
+      .gallery-icon-button, .flow-round-action):hover:not(:disabled, [aria-disabled="true"]) > svg,
+    :is(.gallery-profile-link, .circle-profile-link):hover > span { transform: scale(1.07); }
+  }
+
+  :is(.coast .action, .coast-nav-primary, .coast-signin, .coast-info-head button, .flow-discover,
+    .gallery-primary, .circle-primary:not(.circle-card *), .identity-primary, .living-matches,
+    .btn--primary, .btn--secondary):not(:where(.nexus *, .guardian *, .entry-google, .skybridge-edit-photo,
+      .chat-composer-row *, .app-dialog-head *, .gallery-sheet *, :disabled,
+      [aria-disabled="true"], [aria-busy="true"], [aria-busy="true"] *)):active {
+    transform: scale(.97);
+    transition-duration: var(--press-duration);
+  }
+  :is(.flow-theme, .entry-theme, .flow-account, .flow-you, .coast-menu-toggle,
+    .gallery-icon-button, .flow-round-action):active:not(:disabled, [aria-disabled="true"]) > svg,
+  :is(.gallery-profile-link, .circle-profile-link):active > span {
+    transform: scale(.95);
+    transition-duration: var(--press-duration);
+  }
+}
+
+@media (forced-colors: active) {
+  :is(.flow-peer, .gallery-profile-link, .circle-profile-link)::after,
+  :is(.skybridge-sections button, .circle-tabs a, .entry-onboarding-panel .scale-pill,
+    .gallery-quiet, .skybridge-edit-photo, .app-dialog-head .btn--ghost):active:not(:focus-visible, :disabled) {
+    box-shadow: none;
+  }
+  :is(.flow-peer, .gallery-profile-link, .circle-profile-link)::after { border: 1px solid Highlight; }
+}
+
+/* Coastal Glow follows the ink and leaves each control's surface untouched. */
+:root {
+  --coastal-glow-ink: #233b4c;
+  --coastal-glow-near: rgb(146 91 72 / 48%);
+  --coastal-glow-mid: rgb(229 160 150 / 76%);
+  --coastal-glow-far: rgb(71 146 156 / 46%);
+}
+:root[data-theme="dark"],
+.skybridge .skybridge-preview {
+  --coastal-glow-ink: #fff1e5;
+  --coastal-glow-near: rgb(255 209 186 / 85%);
+  --coastal-glow-mid: rgb(243 182 161 / 68%);
+  --coastal-glow-far: rgb(163 216 206 / 42%);
+}
+
+@media (forced-colors: none) {
+  :is(.flow-view-all, .skybridge-preview, .identity-return, .circle-discover, .circle-shortcuts a,
+    .coast-text-link, .coast-footer-links button, .entry-switch a, .entry-form a:not(.btn),
+    .flow-suggestion-state a, .message-rail-links a, .flow-menu a:not([aria-current]),
+    .circle-tabs a, .flow-nav :is(a, .flow-you):not(.coast-nav-primary, .coast-signin)),
+  .flow-activity-list a strong {
+    text-shadow: 0 0 1px var(--nav-glow-halo, transparent), 0 1px 2px var(--nav-glow-halo, transparent),
+      0 0 4px var(--glow-near, transparent), 0 0 10px var(--glow-mid, transparent),
+      0 0 17px var(--glow-far, transparent);
+
+    @media (prefers-reduced-motion: no-preference) {
+      transition: color var(--hover-duration) var(--ease-hover),
+        text-shadow var(--hover-duration) var(--ease-hover), transform var(--hover-duration) var(--ease-hover);
+    }
+  }
+
+  :is(.flow-view-all, .identity-return, .circle-discover, .message-rail-links a,
+    .identity-social-links a, .flow-nav :is(a, .flow-you):not(.coast-nav-primary, .coast-signin)) > svg,
+  .flow-activity-list a > svg,
+  .flow-activity-list .flow-muted-tile svg {
+    filter: drop-shadow(0 0 1px var(--nav-glow-halo, transparent))
+      drop-shadow(0 1px 1px var(--nav-glow-halo, transparent))
+      drop-shadow(0 0 3px var(--glow-near, transparent)) drop-shadow(0 0 6px var(--glow-mid, transparent));
+
+    @media (prefers-reduced-motion: no-preference) {
+      transition: filter var(--hover-duration) var(--ease-hover);
+    }
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    :is(.flow-view-all, .skybridge-preview, .identity-return, .circle-discover, .circle-shortcuts a,
+      .coast-text-link, .coast-footer-links button, .entry-switch a, .entry-form a:not(.btn),
+      .flow-suggestion-state a, .message-rail-links a, .flow-menu a:not([aria-current]),
+      .circle-tabs a, .flow-nav :is(a, .flow-you):not(.coast-nav-primary, .coast-signin),
+      .identity-social-links a, .flow-activity-list a):hover {
+      --glow-near: var(--coastal-glow-near);
+      --glow-mid: var(--coastal-glow-mid);
+      --glow-far: var(--coastal-glow-far);
+    }
+
+    /* Keep the selected labels, artwork-specific link ink and activity metadata distinct. */
+    :is(.flow-view-all, .skybridge .skybridge-preview, .coast-text-link, .coast-footer-links button,
+      .message-rail-links a, .flow-nav :is(a, .flow-you):not([aria-current], [aria-expanded="true"], .coast-nav-primary, .coast-signin),
+      .circle-tabs a:not([aria-current])):hover,
+    .flow-activity-list a:hover strong {
+      color: var(--coastal-glow-ink);
+    }
   }
 }

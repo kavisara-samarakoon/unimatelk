@@ -2664,3 +2664,414 @@ test('Skybridge can save unrelated edits, replace and clear legacy social links'
   await expect(saved).toBeVisible()
   expect(writes[1]).toMatchObject({ facebookUrl: 'https://facebook.com/replacement', instagramUrl: '' })
 })
+
+async function trackThemeSnapshots(page: Page) {
+  await page.addInitScript(() => {
+    localStorage.setItem('unimatelk-theme', 'light')
+    const start = document.startViewTransition?.bind(document)
+    if (!start) return
+    document.startViewTransition = callback => {
+      document.documentElement.dataset.testSnapshotStarted = 'true'
+      return start(callback)
+    }
+  })
+}
+
+async function pauseArtworkReveal(page: Page) {
+  await page.waitForFunction(() => {
+    const picture = document.querySelector('picture[data-sunrise-artwork]')
+    const animation = picture?.querySelector('img')?.getAnimations().find(candidate => {
+      const effect = candidate.effect as KeyframeEffect | null
+      return effect?.getTiming().duration === 800 && effect.getKeyframes().every(frame =>
+        typeof frame.clipPath === 'string' && frame.clipPath.startsWith('circle('))
+    })
+    animation?.pause()
+    return Boolean(animation)
+  })
+}
+
+const temporaryThemeLayers = '[data-sunrise-bloom], [data-sunrise-artwork], [data-aurora-outgoing], [data-fluid-portrait]'
+
+for (const scene of [
+  { path: 'dashboard', artwork: '.flow-library img', content: 'Student Match 1', deny: '**/api/chat/rooms' },
+  { path: 'discover', artwork: '.gallery-art img', content: 'Achini Jayawardena', deny: '**/api/requests/24' },
+  { path: 'requests', artwork: '.circle-art img', content: 'Protected connection fixture', deny: '**/api/requests/39/accept' },
+] as const) {
+  test(`same-route authorization loss clears an active theme transition on ${scene.path}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await setupMockBackend(page, { authenticated: true })
+    await trackThemeSnapshots(page)
+    if (scene.path === 'requests') {
+      await page.route('**/api/requests/incoming', route =>
+        route.fulfill({ json: [circleRequest(39, scene.content, 'ROOMMATE')] }))
+    }
+    let deniedAt: string | undefined
+    await page.goto('/welcome/' + scene.path)
+    const privateContent = page.getByText(scene.content, { exact: true }).first()
+    await expect(privateContent).toBeVisible()
+    await page.locator(scene.artwork).evaluate((image: HTMLImageElement) => image.decode())
+    await expect.poll(() => page.evaluate(() => performance.getEntriesByType('resource')
+      .some(entry => entry.name.match(/(?:library|courtyard|sky-terrace)-dark-\d+\.(?:avif|webp)$/)))).toBe(true)
+
+    await page.route(scene.deny, async route => {
+      deniedAt = new URL(page.url()).pathname
+      await route.fulfill({ status: 401, json: {} })
+    })
+    await page.getByRole('button', { name: 'Switch to dark theme' }).evaluate(button => (button as HTMLButtonElement).click())
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await pauseArtworkReveal(page)
+    expect(await page.locator('html').getAttribute('data-test-snapshot-started')).toBeNull()
+
+    if (scene.path === 'dashboard') {
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    } else if (scene.path === 'discover') {
+      const card = privateContent.locator('xpath=ancestor::article')
+      await card.getByRole('button', { name: 'Send roommate request', exact: true }).evaluate(button => (button as HTMLButtonElement).click())
+    } else {
+      await page.getByRole('button', { name: 'Accept', exact: true }).evaluate(button => (button as HTMLButtonElement).click())
+    }
+
+    await expect(page).toHaveURL(/\/welcome\/signin/)
+    expect(deniedAt).toBe('/welcome/' + scene.path)
+    await expect(privateContent).toHaveCount(0)
+    await expect(page.locator(temporaryThemeLayers)).toHaveCount(0)
+    await expect.poll(() => page.evaluate(() => document.getAnimations().some(animation =>
+      (animation.effect as KeyframeEffect | null)?.pseudoElement?.startsWith('::view-transition')))).toBe(false)
+  })
+}
+
+for (const { photograph, refused, label } of [
+  { photograph: false, refused: false, label: 'initials only' },
+  { photograph: true, refused: false, label: 'a photograph' },
+  { photograph: true, refused: true, label: 'a same-route access refusal' },
+]) {
+  test(`same-route Connections removal discards the active theme reveal with ${label}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await setupMockBackend(page, { authenticated: true })
+    await trackThemeSnapshots(page)
+    const photo = '/uploads/profiles/63/profile-63.png'
+    const removed = { ...circleRequest(43, 'Protected removal fixture', 'SOCIAL'), fromPicture: photograph ? photo : null }
+    const remaining = circleRequest(44, 'Remaining student fixture', 'SOCIAL')
+    let declined = false
+    const requestStarted = deferred<void>()
+    const release = deferred<void>()
+    const refresh = deferred<void>()
+    await page.route('**/api/requests/incoming', async route => {
+      if (declined && refused) await refresh.promise
+      await route.fulfill({ json: declined ? [remaining] : [removed, remaining] })
+    })
+    await page.route('**/api/requests/43/reject', async route => {
+      requestStarted.resolve()
+      await release.promise
+      declined = true
+      await route.fulfill(refused ? { status: 403, json: {} } : { json: { ...removed, status: 'REJECTED' } })
+    })
+    if (photograph) await page.route('**' + photo, route => route.fulfill({ contentType: 'image/png', body: ONE_BY_ONE_PNG }))
+
+    try {
+      await page.goto('/welcome/requests')
+      const card = page.getByRole('article', { name: removed.fromName })
+      await expect(card).toBeVisible()
+      if (photograph) {
+        await expect(card.locator('img')).toBeVisible()
+        await card.locator('img').evaluate((image: HTMLImageElement) => image.decode())
+      } else {
+        await expect(card.locator('img')).toHaveCount(0)
+        await expect(card.getByText('PR', { exact: true })).toBeVisible()
+      }
+      await page.locator('.circle-art img').evaluate((image: HTMLImageElement) => image.decode())
+      await expect.poll(() => page.evaluate(() => performance.getEntriesByType('resource')
+        .some(entry => /sky-terrace-dark-\d+\.(avif|webp)$/.test(entry.name)))).toBe(true)
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      await page.getByRole('button', { name: 'Switch to dark theme' }).evaluate(button => (button as HTMLButtonElement).click())
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+      await pauseArtworkReveal(page)
+      expect(await page.locator('html').getAttribute('data-test-snapshot-started')).toBeNull()
+      const artwork = page.locator('picture[data-sunrise-artwork]')
+      expect(await artwork.evaluate(element => (element as HTMLElement).style.getPropertyValue('--sunrise-old-image')))
+        .toMatch(/\/coastal-terrace\/sky-terrace-light-\d+\.(avif|webp)/)
+
+      await card.getByRole('button', { name: 'Decline', exact: true }).evaluate(button => (button as HTMLButtonElement).click())
+      await requestStarted.promise
+      await expect(card).toBeVisible()
+      await expect(artwork).toHaveCount(1)
+      release.resolve()
+      if (refused) {
+        await expect(page.getByRole('alert')).toHaveText('The request could not be updated. Check its current status below.')
+        await expect(card).toBeVisible()
+        await expect(page.locator(temporaryThemeLayers)).toHaveCount(0)
+        refresh.resolve()
+      }
+      await expect(card).toHaveCount(0)
+      await expect(page.getByRole('article', { name: remaining.fromName })).toBeVisible()
+      await expect(page).toHaveURL(/\/welcome\/requests$/)
+
+      await expect(page.locator(temporaryThemeLayers)).toHaveCount(0)
+      expect(await page.locator('html').getAttribute('data-test-snapshot-started')).toBeNull()
+      expect(await page.locator('.circle-art').evaluate(element =>
+        (element as HTMLElement).style.getPropertyValue('--sunrise-old-image'))).toBe('')
+    } finally {
+      release.resolve()
+      refresh.resolve()
+    }
+  })
+}
+
+test('rapid workspace theme switches apply immediately and cancel the previous artwork and icon', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  await trackThemeSnapshots(page)
+  await page.goto('/welcome/discover')
+  await expect(page.getByText('Achini Jayawardena', { exact: true })).toBeVisible()
+  await page.locator('.gallery-art img').evaluate((image: HTMLImageElement) => image.decode())
+  await page.getByRole('button', { name: 'Switch to dark theme' }).evaluate(button => (button as HTMLButtonElement).click())
+  await pauseArtworkReveal(page)
+
+  const result = await page.locator('.flow-theme').evaluate(control => {
+    const firstReveal = document.querySelector('picture[data-sunrise-artwork] img')?.getAnimations()[0]
+    const firstIcon = control.querySelector('svg')?.getAnimations().find(animation =>
+      animation.effect?.getTiming().duration === 400)
+    for (const animation of [firstReveal, firstIcon]) animation?.pause()
+    const chosen = []
+    for (let i = 0; i < 3; i++) {
+      (control as HTMLButtonElement).click()
+      chosen.push([document.documentElement.dataset.theme, localStorage.getItem('unimatelk-theme')])
+    }
+    return {
+      chosen,
+      firstStopped: firstReveal?.playState === 'idle' && firstIcon?.playState === 'idle',
+      icons: control.querySelector('svg')?.getAnimations().map(animation => animation.effect?.getTiming().duration),
+      artworkLayers: document.querySelectorAll('[data-sunrise-artwork]').length,
+    }
+  })
+  expect(result).toEqual({ chosen: [['light', 'light'], ['dark', 'dark'], ['light', 'light']],
+    firstStopped: true, icons: [400], artworkLayers: 1 })
+  await expect(page.locator(temporaryThemeLayers)).toHaveCount(0)
+  expect(await page.locator('html').getAttribute('data-test-snapshot-started')).toBeNull()
+})
+
+test('signed-out Landing uses the 800ms artwork reveal and 400ms icon', async ({ page }) => {
+  await setupMockBackend(page)
+  await trackThemeSnapshots(page)
+  await page.goto('/welcome/')
+  await expect(page.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page')
+  await page.locator('.coast-art img').evaluate((image: HTMLImageElement) => image.decode())
+  const result = await page.getByRole('button', { name: 'Switch to dark theme' }).evaluate(control => {
+    const rect = control.getBoundingClientRect()
+    const button = control as HTMLButtonElement
+    button.click()
+    const image = document.querySelector('picture[data-sunrise-artwork] img')
+    const bounds = image?.getBoundingClientRect()
+    const reveal = image?.getAnimations()[0]?.effect as KeyframeEffect | undefined
+    const circles = reveal?.getKeyframes() ?? []
+    const origin = bounds ? [rect.left + rect.width / 2 - bounds.left, rect.top + rect.height / 2 - bounds.top] : null
+    return {
+      theme: document.documentElement.dataset.theme,
+      preference: localStorage.getItem('unimatelk-theme'),
+      artworkDuration: reveal?.getTiming().duration,
+      easing: reveal?.getTiming().easing,
+      actualOrigin: String(circles[0]?.clipPath).match(/at ([^ ]+) ([^)]+)/)?.slice(1).map(value => parseFloat(value)),
+      origin,
+      iconDuration: control.querySelector('svg')?.getAnimations()[0]?.effect?.getTiming().duration,
+    }
+  })
+  expect(result).toMatchObject({
+    theme: 'dark', preference: 'dark', artworkDuration: 800, iconDuration: 400, easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+  })
+  expect(result.actualOrigin?.[0]).toBeCloseTo(result.origin?.[0] ?? NaN, 2)
+  expect(result.actualOrigin?.[1]).toBeCloseTo(result.origin?.[1] ?? NaN, 2)
+  expect(await page.locator('html').getAttribute('data-test-snapshot-started')).toBeNull()
+  await page.keyboard.press('Escape')
+  await expect(page.locator(temporaryThemeLayers)).toHaveCount(0)
+})
+
+for (const signedIn of [true, false]) {
+  test(`${signedIn ? 'Signed-in Landing' : 'Sign-in form'} uses artwork only for theme changes`, async ({ page }) => {
+    await setupMockBackend(page, { authenticated: signedIn })
+    await trackThemeSnapshots(page)
+    await page.goto(signedIn ? '/welcome/' : '/welcome/signin')
+    if (signedIn) await expect(page.getByRole('banner').getByRole('link', { name: 'Open dashboard' })).toBeVisible()
+    else await page.getByLabel('Password', { exact: true }).fill('Synthetic untouched value')
+    await page.locator(signedIn ? '.coast-art img' : '.entry-art img')
+      .evaluate((image: HTMLImageElement) => image.decode())
+    await page.getByRole('button', { name: 'Switch to dark theme' }).evaluate(button => (button as HTMLButtonElement).click())
+    await pauseArtworkReveal(page)
+    expect(await page.locator('html').getAttribute('data-test-snapshot-started')).toBeNull()
+    if (!signedIn) await expect(page.getByLabel('Password', { exact: true })).toHaveValue('Synthetic untouched value')
+    await page.keyboard.press('Escape')
+    await expect(page.locator(temporaryThemeLayers)).toHaveCount(0)
+  })
+}
+
+async function expectLandingArtworkOnly(page: Page) {
+  await page.getByRole('button', { name: 'Switch to dark theme' })
+    .evaluate(button => (button as HTMLButtonElement).click())
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  expect(await page.locator('html').getAttribute('data-test-snapshot-started')).toBeNull()
+  await pauseArtworkReveal(page)
+  await page.keyboard.press('Escape')
+  await expect(page.locator(temporaryThemeLayers)).toHaveCount(0)
+}
+
+for (const result of ['pending', '503', 'network failure', 'restricted'] as const) {
+  test(`Landing never captures the document when session verification is ${result}`, async ({ page }) => {
+    await setupMockBackend(page)
+    await trackThemeSnapshots(page)
+    const started = deferred<void>()
+    const release = deferred<void>()
+    await page.route('**/api/me', async route => {
+      started.resolve()
+      if (result === 'pending') await release.promise
+      if (result === 'network failure') await route.abort('failed')
+      else await route.fulfill({ status: result === '503' ? 503 : result === 'restricted' ? 403 : 401, json: {} })
+    })
+    try {
+      await page.goto('/welcome/')
+      await started.promise
+      const home = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Home' })
+      if (result === 'pending') await expect(home).toHaveAttribute('href', '/welcome/dashboard')
+      else await expect(home).toHaveAttribute('aria-current', 'page')
+      await page.locator('.coast-art img').evaluate((image: HTMLImageElement) => image.decode())
+      await expect.poll(() => page.evaluate(() => performance.getEntriesByType('resource')
+        .some(entry => /campus-dark-\d+\.(avif|webp)$/.test(entry.name)))).toBe(true)
+      await expectLandingArtworkOnly(page)
+    } finally {
+      release.resolve()
+    }
+  })
+}
+
+test('a superseded Landing 401 cannot authorize capture after interrupted sign-in verification', async ({ page }) => {
+  await setupMockBackend(page)
+  await trackThemeSnapshots(page)
+  const initialStarted = deferred<void>()
+  const releaseInitial = deferred<void>()
+  const initialCompleted = deferred<void>()
+  let reads = 0
+  await page.route('**/api/me', async route => {
+    if (++reads > 1) return route.fulfill({ status: 503, json: {} })
+    initialStarted.resolve()
+    await releaseInitial.promise
+    try {
+      await route.fulfill({ status: 401, json: {} })
+    } catch {
+      // The old transport can already have been aborted by the identity change.
+    } finally {
+      initialCompleted.resolve()
+    }
+  })
+  try {
+    await page.goto('/welcome/')
+    await initialStarted.promise
+    await page.getByRole('banner').getByRole('link', { name: 'Sign in', exact: true }).filter({ visible: true }).click()
+    await page.getByLabel('Email', { exact: true }).fill('guest@campus.invalid')
+    await page.getByLabel('Password', { exact: true }).fill('Synthetic-password')
+    const retry = page.waitForResponse(response => response.url().endsWith('/api/me') && response.status() === 503)
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await retry
+    releaseInitial.resolve()
+    await initialCompleted.promise
+    await page.getByRole('link', { name: 'UniMateLK home' }).click()
+    await expect(page).toHaveURL(/\/welcome\/$/)
+    await expect(page.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page')
+    await page.locator('.coast-art img').evaluate((image: HTMLImageElement) => image.decode())
+    await expectLandingArtworkOnly(page)
+  } finally {
+    releaseInitial.resolve()
+  }
+})
+
+test('entering sign-in during a guest artwork reveal clears it before the identity changes', async ({ page }) => {
+  await setupMockBackend(page)
+  await trackThemeSnapshots(page)
+  await page.goto('/welcome/')
+  await expect(page.getByRole('link', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page')
+  await page.locator('.coast-art img').evaluate((image: HTMLImageElement) => image.decode())
+  await expect.poll(() => page.evaluate(() => performance.getEntriesByType('resource')
+    .some(entry => /campus-dark-\d+\.(avif|webp)$/.test(entry.name)))).toBe(true)
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click()
+  await pauseArtworkReveal(page)
+  expect(await page.locator('html').getAttribute('data-test-snapshot-started')).toBeNull()
+
+  // Bypass pointer/keyboard cancellation so the route and session cleanup are exercised.
+  await page.getByRole('banner').getByRole('link', { name: 'Sign in', exact: true }).filter({ visible: true })
+    .evaluate(link => (link as HTMLAnchorElement).click())
+  await expect(page).toHaveURL(/\/welcome\/signin/)
+  await expect(page.locator(temporaryThemeLayers)).toHaveCount(0)
+  await page.getByLabel('Email', { exact: true }).fill('guest@campus.invalid')
+  await page.getByLabel('Password', { exact: true }).fill('Synthetic-password')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page).toHaveURL(/\/welcome\/dashboard$/)
+  await page.getByRole('link', { name: 'UniMateLK home' }).click()
+  await expect(page.getByRole('banner').getByRole('link', { name: 'Open dashboard' })).toBeVisible()
+  await page.locator('.coast-art img').evaluate((image: HTMLImageElement) => image.decode())
+  await page.getByRole('button', { name: 'Switch to light theme' }).evaluate(button => (button as HTMLButtonElement).click())
+  expect(await page.locator('html').getAttribute('data-test-snapshot-started')).toBeNull()
+  await pauseArtworkReveal(page)
+  await page.keyboard.press('Escape')
+  await expect(page.locator(temporaryThemeLayers)).toHaveCount(0)
+})
+
+test('a sign-in in another tab cannot trigger a native theme snapshot from stale Landing state', async ({ page, context }) => {
+  const otherTab = await context.newPage()
+  try {
+    await setupMockBackend(page, { authenticated: true })
+    await setupMockBackend(otherTab, { authenticated: true })
+    await trackThemeSnapshots(page)
+    let landingReads = 0
+    let sessionCreated = false
+    await page.route('**/api/me', async route => {
+      landingReads++
+      if (sessionCreated) return route.fallback()
+      await route.fulfill({ status: 401, json: {} })
+    })
+    await otherTab.route('**/api/me', route => sessionCreated ? route.fallback() :
+      route.fulfill({ status: 401, json: {} }))
+    await otherTab.route('**/api/auth/login', async route => {
+      await context.addCookies([{
+        name: 'snapshot-qa', value: 'authenticated', url: new URL(route.request().url()).origin,
+        httpOnly: true, sameSite: 'Lax',
+      }])
+      sessionCreated = true
+      await route.fulfill({ json: { ok: true } })
+    })
+
+    await page.goto('/welcome/')
+    const home = page.getByRole('link', { name: 'Home', exact: true })
+    await expect(home).toHaveAttribute('aria-current', 'page')
+    await page.locator('.coast-art img').evaluate((image: HTMLImageElement) => image.decode())
+    await expect.poll(() => page.evaluate(() => performance.getEntriesByType('resource')
+      .some(entry => /campus-dark-\d+\.(avif|webp)$/.test(entry.name)))).toBe(true)
+
+    await otherTab.goto('/welcome/signin')
+    await otherTab.getByLabel('Email', { exact: true }).fill('signed-in-elsewhere@campus.invalid')
+    await otherTab.getByLabel('Password', { exact: true }).fill('Synthetic-password')
+    await otherTab.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(otherTab).toHaveURL(/\/welcome\/dashboard$/)
+    expect((await context.cookies()).some(cookie => cookie.name === 'snapshot-qa' && cookie.value === 'authenticated')).toBe(true)
+
+    await page.bringToFront()
+    await expect(home).toHaveAttribute('aria-current', 'page')
+    await expectLandingArtworkOnly(page)
+    expect(landingReads).toBe(1)
+  } finally {
+    await otherTab.close()
+  }
+})
+
+test('Sunrise Bloom keeps its icon fallback without eligible decorative artwork', async ({ page }) => {
+  await setupMockBackend(page)
+  await trackThemeSnapshots(page)
+  await page.goto('/welcome/')
+  await page.locator('.coast-art').evaluate(picture => picture.remove())
+  const result = await page.getByRole('button', { name: 'Switch to dark theme' }).evaluate(control => {
+    const button = control as HTMLButtonElement
+    button.click()
+    return {
+      theme: document.documentElement.dataset.theme,
+      icon: button.querySelector('svg')?.getAnimations()[0]?.effect?.getTiming().duration,
+    }
+  })
+  expect(result).toEqual({ theme: 'dark', icon: 400 })
+  expect(await page.locator('html').getAttribute('data-test-snapshot-started')).toBeNull()
+  await expect(page.locator(temporaryThemeLayers)).toHaveCount(0)
+})

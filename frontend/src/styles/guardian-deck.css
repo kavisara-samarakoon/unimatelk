@@ -93,7 +93,7 @@
   min-height: 44px;
   border-radius: 999px;
   border-color: var(--guardian-action-edge);
-  background: var(--guardian-action);
+  background: var(--app-button-neutral) var(--guardian-action);
   color: var(--flow-ink);
   touch-action: manipulation;
 }
@@ -226,7 +226,7 @@
 .guardian :is(summary, button, a) { scroll-margin-block: 5.5rem; }
 
 @media (hover: hover) {
-  .guardian .btn:hover:not(:disabled) { background: var(--guardian-action-hover); }
+  .guardian .btn:hover:not(:disabled) { background-color: var(--guardian-action-hover); }
   .guardian-guidance summary:hover { text-decoration: underline; }
 }
 

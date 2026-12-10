@@ -155,6 +155,7 @@ export type ChatRoomCard = {
   lastMessage?: string | null
   lastAt?: string | null
   unreadCount?: number
+  recentUnreadMessageIds?: number[]
 }
 
 export type ChatMessageDto = {

@@ -363,7 +363,7 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
           <Link to="/dashboard" className="btn btn--secondary"><NexusIcon name="grid" /> Workspace overview</Link>
         </header>
         {successBanner && (
-          <StatusBanner kind="success">
+          <StatusBanner kind="success" confirmed>
             <p>{successBanner}</p>
           </StatusBanner>
         )}

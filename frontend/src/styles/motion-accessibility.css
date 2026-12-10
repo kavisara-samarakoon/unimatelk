@@ -1,0 +1,35 @@
+:root[data-interface-motion="off"],
+:root[data-interface-motion="off"] *,
+:root[data-interface-motion="off"] *::before,
+:root[data-interface-motion="off"] *::after,
+:root[data-interface-motion="off"] *::backdrop {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+:root[data-interface-motion="off"] :is(.aurora-reflection, .aurora-orb-viewport) {
+  display: none;
+}
+
+:root[data-interface-motion="off"] :is(.btn, .coast .action, .coast-nav-primary, .coast-signin,
+  .coast-info-head button, .flow-discover, .gallery-primary, .circle-primary, .identity-primary,
+  .living-matches, .flow-nav a, .flow-you):is(:hover, :active),
+:root[data-interface-motion="off"] :is(.flow-theme, .entry-theme, .flow-account, .flow-you,
+  .coast-menu-toggle, .gallery-icon-button, .flow-round-action):is(:hover, :active) > svg,
+:root[data-interface-motion="off"] :is(.gallery-profile-link, .circle-profile-link):is(:hover, :active) > span {
+  transform: none !important;
+}
+
+.interface-motion-switch > span {
+  margin-inline-start: .5em;
+  font-weight: 600;
+}
+
+.flow-menu .interface-motion-switch {
+  justify-content: space-between;
+}
+
+.interface-motion-switch[aria-disabled="true"] {
+  cursor: default;
+}

@@ -1,3 +1,5 @@
+import { closeDecorativeDialog, usePortraitCascade } from '../motion/fluidComponents'
+import { CoastalRipple, coastalRipple } from '../components/PremiumMotion'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { AppShell } from '../components/AppShell'
@@ -105,7 +107,7 @@ function FilterBar({ applied, campus, onApply, onReset }: {
   }, [sheet])
 
   function closeSheet(applied = false) {
-    dialog.current?.close(applied ? 'apply' : '')
+    closeDecorativeDialog(dialog.current, applied ? 'apply' : '')
     setSheet(null)
   }
 
@@ -125,7 +127,7 @@ function FilterBar({ applied, campus, onApply, onReset }: {
   return <>
     <form className="gallery-search gallery-search--desktop" aria-label="Filter roommate matches" onSubmit={e => submit(e, draft)}>
       <FilterFields draft={draft} campus={campus} onChange={setDraft} keyword />
-      <button type="submit" className="gallery-primary"><GalleryIcon name="search" />Search roommates</button>
+      <button type="submit" className="gallery-primary" {...coastalRipple}><GalleryIcon name="search" />Search roommates<CoastalRipple /></button>
     </form>
     <form className="gallery-search gallery-search--mobile" aria-label="Search roommate matches"
       onSubmit={e => submit(e, { ...applied, keyword: draft.keyword })}>
@@ -133,14 +135,19 @@ function FilterBar({ applied, campus, onApply, onReset }: {
         <GalleryIcon name="search" /><span className="app-sr-only">Search keyword</span>
         <input placeholder="Search roommates" value={draft.keyword} onChange={e => setDraft({ ...draft, keyword: e.target.value })} />
       </label>
-      <button type="submit" className="gallery-icon-button" aria-label="Search roommates"><FlowIcon name="arrow" /></button>
+      <button type="submit" className="gallery-icon-button" aria-label="Search roommates" {...coastalRipple}><FlowIcon name="arrow" /><CoastalRipple /></button>
       <button type="button" ref={trigger} className="gallery-icon-button" aria-label={activeCount ? `Filters (${activeCount})` : 'Filters'}
         aria-haspopup="dialog" aria-expanded={sheet !== null} aria-controls="gallery-filter-sheet"
         onClick={() => setSheet({ ...applied, keyword: draft.keyword })}><GalleryIcon name="filters" /></button>
     </form>
 
-    <dialog className="gallery-sheet" ref={dialog} id="gallery-filter-sheet" aria-labelledby="gallery-filter-heading"
-      onClose={e => { setSheet(null); if (e.currentTarget.returnValue !== 'apply') trigger.current?.focus() }}
+    <dialog className="gallery-sheet" ref={dialog} id="gallery-filter-sheet" aria-hidden={sheet === null} aria-labelledby="gallery-filter-heading"
+      onCancel={e => { e.preventDefault(); closeSheet() }}
+      onClose={e => {
+        if (e.currentTarget.open) return
+        setSheet(null)
+        if (e.currentTarget.returnValue !== 'apply') trigger.current?.focus()
+      }}
       onClick={e => { if (e.target === e.currentTarget) closeSheet() }}>
       {sheet && <form onSubmit={e => submit(e, sheet)}>
         <div className="gallery-sheet-heading">
@@ -167,7 +174,7 @@ function GalleryPortrait({ candidate }: { candidate: MatchCard }) {
   const photo = safeAvatarUrl(candidate.profilePhotoPath)
   const [failed, setFailed] = useState(false)
   const initials = candidate.name.trim().split(/\s+/).slice(0, 2).map(part => part.charAt(0).toUpperCase()).join('')
-  return <div className="gallery-portrait">
+  return <div className="gallery-portrait" data-portrait-source={candidate.userId}>
     {photo && !failed
       ? <img src={photo} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
       : <span className="gallery-initials" aria-hidden="true">{initials || '–'}</span>}
@@ -188,6 +195,8 @@ export function DiscoverPage() {
   const [profile, setProfile] = useState<MyProfile | null | undefined>(undefined)
   const [retry, setRetry] = useState(0)
   const resultHeading = useRef<HTMLHeadingElement>(null)
+  const results = useRef<HTMLElement>(null)
+  usePortraitCascade(results)
   const inFlight = useRef(new Set<number>())
   const explanation = useRef<AbortController | null>(null)
   const requestKey = queryKey + '\0' + retry
@@ -203,7 +212,7 @@ export function DiscoverPage() {
   const relationshipUnavailable = Object.values(relationships).includes(null)
 
   const [sendingIds, setSendingIds] = useState<Record<number, boolean>>({})
-  const [actionMessage, setActionMessage] = useState<string | null>(null)
+  const [actionMessage, setActionMessage] = useState<{ text: string; confirmed: boolean } | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
   const [explainTarget, setExplainTarget] = useState<MatchCard | null>(null)
@@ -315,13 +324,14 @@ export function DiscoverPage() {
         ? 'CONNECTED'
         : res.fromUserId === candidate.userId ? 'INCOMING_PENDING' : 'OUTGOING_PENDING'
       setSentRelations((prev) => ({ ...prev, [candidate.userId]: nextRel }))
-      setActionMessage(
-        nextRel === 'CONNECTED'
+      setActionMessage({
+        confirmed: res.status === 'ACCEPTED' || (res.status === 'PENDING' && nextRel === 'OUTGOING_PENDING'),
+        text: nextRel === 'CONNECTED'
           ? `Connected with ${candidate.name}. Open Chat to start messaging.`
           : nextRel === 'INCOMING_PENDING'
             ? `${candidate.name} already sent you a roommate request.`
             : `Roommate request sent to ${candidate.name}.`,
-      )
+      })
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Unable to send roommate request.')
     } finally {
@@ -367,7 +377,7 @@ export function DiscoverPage() {
         <Courtyard />
         <div className="gallery-content">
           <header className="gallery-hero">
-            <div>
+            <div className="gallery-hero-copy">
               <p>Discover</p>
               <h1>Find your<br />kind of people<span>.</span></h1>
               <div>Discover compatible roommates for university life.</div>
@@ -379,15 +389,16 @@ export function DiscoverPage() {
             onApply={next => { applyParams({ ...next, page: 0 }); resultHeading.current?.focus() }}
             onReset={() => { handleClearFilters(); resultHeading.current?.focus() }} />
 
-          <section className="gallery-results" aria-labelledby="gallery-results-heading">
+          <section className="gallery-results" ref={results} aria-labelledby="gallery-results-heading">
             <div className="gallery-results-heading">
-              <div><h2 id="gallery-results-heading" ref={resultHeading} tabIndex={-1}>Potential roommates</h2>
+              <div className="gallery-results-copy">
+                <h2 id="gallery-results-heading" ref={resultHeading} tabIndex={-1}>Potential roommates</h2>
                 <p>Roommate recommendations are limited to students of the same gender.</p>
               </div>
               {!!feed?.items.length && <span className="gallery-order">Best match first</span>}
             </div>
 
-            {actionMessage && <StatusBanner kind="success"><p>{actionMessage}</p></StatusBanner>}
+            {actionMessage && <StatusBanner kind="success" confirmed={actionMessage.confirmed}><p>{actionMessage.text}</p></StatusBanner>}
             {actionError && <StatusBanner kind="danger"><p>{actionError}</p></StatusBanner>}
 
             {loading ? <>
@@ -430,10 +441,10 @@ export function DiscoverPage() {
                   const identityId = `gallery-student-${candidate.userId}`
                   const matchId = `${identityId}-match`
                   const campusId = candidate.campus ? `${identityId}-campus` : undefined
-                  return <article className="gallery-tile" key={candidate.userId} aria-labelledby={identityId}
+                  return <article className="gallery-tile" key={candidate.userId} data-portrait-card={candidate.userId} aria-labelledby={identityId}
                     aria-describedby={[campusId, matchId].filter(Boolean).join(' ')}>
                     <GalleryPortrait key={candidate.profilePhotoPath} candidate={candidate} />
-                    <Link to={`/people/${candidate.userId}`} className="gallery-profile-link"
+                    <Link to={`/people/${candidate.userId}`} className="gallery-profile-link" data-portrait-link={candidate.userId}
                       aria-label={`View profile: ${candidate.name}`} aria-describedby={campusId}>
                       <span aria-hidden="true"><FlowIcon name="arrow" /></span>
                     </Link>

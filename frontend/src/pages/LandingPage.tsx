@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link } from 'react-router'
+import { useCoastalScroll } from '../motion/useCoastalScroll'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { Link, useNavigate } from 'react-router'
 import { FlowIcon } from '../components/FlowIcon'
 import { ThemeToggle } from '../components/ThemeToggle'
 import { Action } from '../components/Action'
+import { AuroraReflection, CoastalProgress, CoastalRipple, coastalRipple } from '../components/PremiumMotion'
 import { BrandWordmark } from '../components/ui'
 import { LandingFooter } from '../components/LandingFooter'
 import { useSession } from '../lib/session'
 import { useTheme } from '../lib/theme'
-import { useEntrance } from '../motion/useEntrance'
 
+const dashboardPath = '/dashboard'
 const desktop = '(min-width: 60.01rem)'
 const imageSizes = '(max-width: 47.5rem) min(100vw, 420px), min(1672px, max(100vw, 177.7svh))'
 const assetRoot = `${import.meta.env.BASE_URL}coastal-aurora/`
@@ -74,10 +76,14 @@ function CoastalWaves() {
 }
 
 export function LandingPage() {
-  const scene = useEntrance<HTMLDivElement>()
   const theme = useTheme()
   const session = useSession()
   const signedIn = session.status === 'authenticated'
+  const checkingSession = session.status === 'idle' || session.status === 'loading'
+  const navigate = useNavigate()
+  const homeRequested = useRef(false)
+  const main = useRef<HTMLElement>(null)
+  useCoastalScroll(main)
   const [compact, setCompact] = useState(() => !matchMedia(desktop).matches)
   const [menuOpen, setMenuOpen] = useState(false)
   const menuButton = useRef<HTMLButtonElement>(null)
@@ -115,25 +121,46 @@ export function LandingPage() {
     return () => document.removeEventListener('keydown', dismissOnEscape)
   }, [menuOpen])
 
+  useEffect(() => {
+    if (checkingSession || !homeRequested.current) return
+    homeRequested.current = false
+    if (signedIn) void navigate(dashboardPath)
+  }, [checkingSession, signedIn, navigate])
+
   function closeMenu() {
+    homeRequested.current = false
     if (menuOpen) menuButton.current?.focus()
     setMenuOpen(false)
   }
 
+  function openHome(event: MouseEvent<HTMLAnchorElement>) {
+    closeMenu()
+    if (checkingSession && !event.defaultPrevented && event.button === 0 &&
+        !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+      // The initial session read already owns this decision. Keep the intent until it settles.
+      event.preventDefault()
+      homeRequested.current = true
+    }
+  }
+
+  const homePath = signedIn || checkingSession ? dashboardPath : '/'
+  const homeIsCurrent = homePath === '/'
   const accountAction = signedIn ? 'Open dashboard' : 'Create account'
-  const accountPath = signedIn ? '/dashboard' : '/register'
+  const accountPath = signedIn ? dashboardPath : '/register'
 
   return (
-    <div className="coast" ref={scene}>
+    <div className="coast">
+      <CoastalProgress />
       <a className="coast-skip" href="#main-content" tabIndex={0}>Skip to content</a>
       <header className="coast-header flow-header">
+        <AuroraReflection menuOpen={menuOpen} />
         <Link to="/" className="app-brand flow-brand" aria-label="UniMateLK home" onClick={closeMenu}>
           <BrandWordmark />
         </Link>
         <nav id="primary-navigation" aria-label="Main navigation" inert={compact && !menuOpen}
           className={menuOpen ? 'coast-nav flow-nav is-open' : 'coast-nav flow-nav'}>
-          <span className="flow-nav-indicator" aria-hidden="true" />
-          <Link to="/" ref={firstMenuLink} aria-current="page" onClick={closeMenu}><FlowIcon name="home" /> Home</Link>
+          {homeIsCurrent && <span className="flow-nav-indicator" aria-hidden="true" />}
+          <Link to={homePath} ref={firstMenuLink} className="coast-home" aria-current={homeIsCurrent ? 'page' : undefined} onClick={openHome}><FlowIcon name="home" /> Home</Link>
           <Link to="/discover" onClick={closeMenu}><FlowIcon name="discover" /> Discover</Link>
           <Link to="/safety" onClick={closeMenu}><Icon name="shield" /> Safety</Link>
           <div className="coast-menu-account">
@@ -156,7 +183,7 @@ export function LandingPage() {
           </button>
         </div>
       </header>
-      <main id="main-content" tabIndex={-1}>
+      <main id="main-content" tabIndex={-1} ref={main}>
         <section className="coast-scene" aria-labelledby="coast-title">
           <CampusArtwork theme={theme} />
           <div className="coast-hero">
@@ -165,7 +192,9 @@ export function LandingPage() {
               <h1 id="coast-title">Find your ideal <br className="coast-desktop-break" /><span>university roommate.</span></h1>
               <p className="coast-intro">Find compatible roommates, connect with university students and make campus life easier.</p>
               <div className="coast-hero-actions">
-                <Action to={accountPath}>{signedIn ? 'Open dashboard' : 'Get started'}</Action>
+                <Action to={accountPath} {...coastalRipple}>
+                  {signedIn ? 'Open dashboard' : 'Get started'}<CoastalRipple />
+                </Action>
                 <a className="action action--secondary" href="#how-it-works"><Icon name="play" /> See how it works</a>
               </div>
             </div>
@@ -188,25 +217,25 @@ export function LandingPage() {
 
         <div className="coast-content">
           <section className="coast-section coast-process" id="how-it-works" tabIndex={-1} aria-labelledby="coast-process-title">
-            <div>
+            <div data-coastal-scroll>
               <p className="coast-kicker">How it works</p>
               <h2 id="coast-process-title">Find someone who fits your routine.</h2>
             </div>
-            <ol>
-              <li><h3>Set up your profile</h3><p>Share what matters to you, from sleep schedules to how quiet you like your room.</p></li>
-              <li><h3>Discover compatible roommates</h3><p>Browse suggestions and compare shared preferences before sending a request.</p></li>
-              <li><h3>Start a conversation</h3><p>Once a request is accepted, use built-in chat to talk through your plans.</p></li>
+            <ol data-coastal-scroll-group>
+              <li data-coastal-scroll><h3>Set up your profile</h3><p>Share what matters to you, from sleep schedules to how quiet you like your room.</p></li>
+              <li data-coastal-scroll><h3>Discover compatible roommates</h3><p>Browse suggestions and compare shared preferences before sending a request.</p></li>
+              <li data-coastal-scroll><h3>Start a conversation</h3><p>Once a request is accepted, use built-in chat to talk through your plans.</p></li>
             </ol>
           </section>
 
-          <section className="coast-section coast-details" aria-label="Discovery and privacy">
-            <article>
+          <section className="coast-section coast-details" data-coastal-scroll-group aria-label="Discovery and privacy">
+            <article data-coastal-scroll>
               <span className="coast-feature-icon"><Icon name="people" /></span>
               <h2>Match on the details that matter.</h2>
               <p>See how your routines and living preferences compare, and use filters to focus your search.</p>
               <Link to="/discover" className="coast-text-link">Discover roommates <span aria-hidden="true">→</span></Link>
             </article>
-            <article>
+            <article data-coastal-scroll>
               <span className="coast-feature-icon coast-feature-icon--chat"><Icon name="shield" /></span>
               <h2>Connect at your own pace.</h2>
               <p>Chat after a match. Choose whether to share your contact details, and block or report an account when needed.</p>
@@ -214,7 +243,7 @@ export function LandingPage() {
             </article>
           </section>
 
-          <section className="coast-invite" aria-labelledby="coast-invite-title">
+          <section className="coast-invite" data-coastal-scroll aria-labelledby="coast-invite-title">
             <h2 id="coast-invite-title">Ready to find a roommate?</h2>
             <Action to={accountPath}>{accountAction}</Action>
           </section>

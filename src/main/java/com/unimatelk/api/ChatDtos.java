@@ -16,7 +16,8 @@ public class ChatDtos {
             String otherPicture,
             String lastMessage,
             Instant lastAt,
-            long unreadCount
+            long unreadCount,
+            List<Long> recentUnreadMessageIds
     ) {}
 
     public record MessageDto(
