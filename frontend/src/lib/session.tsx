@@ -8,9 +8,11 @@ type SessionState =
   | { status: 'idle' | 'loading'; user: null; error: null }
   | { status: 'authenticated'; user: CurrentUser; error: null }
   | { status: 'anonymous'; user: null; error: string | null; explicitLogout?: boolean }
-  | { status: 'restricted'; user: null; error: string }
+  | { status: 'restricted' | 'verification_required'; user: null; error: string }
 
 type SessionContextValue = SessionState & {
+  identityMode: 'checking' | 'compatibility' | 'enforcing' | 'unavailable'
+  retryIdentityCheck: () => void
   logoutError: string | null
   clearLogoutError: () => void
   refresh: () => Promise<CurrentUser | null>
@@ -33,6 +35,7 @@ function restricted(error: ApiError): SessionState {
 export function SessionProvider({ children }: { children: ReactNode }) {
   const location = useLocation()
   const { pathname } = location
+  const publicForm = /^\/(?:signin|register)\/?$/i.test(pathname)
   const navigate = useNavigate()
   const navigateRef = useRef(navigate)
   const pathnameRef = useRef(pathname)
@@ -41,6 +44,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     pathnameRef.current = pathname
   }, [navigate, pathname])
   const [state, setState] = useState(initialState)
+  const [identityMode, setIdentityMode] = useState<SessionContextValue['identityMode']>('checking')
+  const [identityCheck, setIdentityCheck] = useState(0)
   const current = useRef<SessionState>(initialState)
   const [phase, setPhase] = useState<LogoutPhase>('idle')
   const logoutPhase = useRef<LogoutPhase>('idle')
@@ -55,6 +60,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     latestRead.current?.abort()
     latestRead.current = null
   }, [])
+
+  useEffect(() => {
+    if (!publicForm) return
+    const controller = new AbortController()
+    void api.identitySession(controller.signal).then(
+      identity => { if (!controller.signal.aborted) setIdentityMode(identity === null ? 'compatibility' : 'enforcing') },
+      () => { if (!controller.signal.aborted) setIdentityMode('unavailable') },
+    )
+    return () => controller.abort()
+  }, [publicForm, identityCheck])
 
   const changeOwner = useCallback(() => {
     cancelSunriseBloom()
@@ -116,7 +131,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           navigateRef.current('/signin', { replace: true })
         }
       } else if (error instanceof ApiError && error.status === 403) {
-        publish(restricted(error))
+        const identity = await api.identitySession(controller.signal).catch(() => null)
+        if (!ownsRead()) return null
+        publish(identity === 'verification_required'
+          ? { status: identity, user: null, error: 'Email verification is required for this account.' }
+          : restricted(error))
         if (kind === 'recheck') {
           setLogoutPhase('idle')
           setLogoutError('Sign-out could not be confirmed. Retry sign out.')
@@ -222,10 +241,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return operation
   }
 
-  const publicForm = pathname === '/signin' || pathname === '/register'
   return (
     <SessionContext.Provider value={{
-      ...state, logoutError, clearLogoutError: () => setLogoutError(null), refresh, authenticate, hasExistingSession, logout,
+      ...state, identityMode, retryIdentityCheck: () => {
+        setIdentityMode('checking')
+        setIdentityCheck(attempt => attempt + 1)
+      },
+      logoutError, clearLogoutError: () => setLogoutError(null), refresh, authenticate, hasExistingSession, logout,
     }}>
       <AuroraCurrent
         pathname={phase === 'idle' ? pathname : ''}
@@ -316,20 +338,21 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     return <Navigate to={target} replace />
   }
 
-  if (session.status === 'restricted') {
+  if (session.status === 'restricted' || session.status === 'verification_required') {
+    const needsVerification = session.status === 'verification_required'
     return (
       <div className="auth-shell">
         <main id="main-content" className="auth-main" tabIndex={-1}>
           <section className="auth-card" aria-labelledby="restricted-heading">
             <p className="app-eyebrow">Account access</p>
-            <h1 id="restricted-heading" className="auth-title">Account restricted</h1>
+            <h1 id="restricted-heading" className="auth-title">{needsVerification ? 'Email verification required' : 'Account restricted'}</h1>
             <div className="banner banner--danger" role="alert">
               <p>{session.error}</p>
             </div>
             <LogoutFeedback />
-            <p className="app-muted">
+            {!needsVerification && <p className="app-muted">
               This session cannot open protected student features while your account status is inactive.
-            </p>
+            </p>}
             <div className="btn-row">
               <button
                 type="button"

@@ -125,6 +125,7 @@
 }
 .entry-theme svg { width: 1.24rem; height: 1.24rem; }
 .entry :focus-visible { outline: 2px solid var(--entry-focus); outline-offset: 3px; }
+.entry .entry-verification-heading:focus { outline: none; }
 .entry :is(a, button, select, summary) { touch-action: manipulation; }
 .entry-skip {
   position: absolute;

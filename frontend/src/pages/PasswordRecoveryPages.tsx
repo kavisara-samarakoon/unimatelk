@@ -157,13 +157,7 @@ export function ResetPasswordPage() {
     event.preventDefault()
     if (!token || submitting.current || recovery.availability !== 'enabled') return
     const policy = checkPasswordPolicy(password)
-    // Match Java's isBlank, which excludes nonbreaking spaces and includes the four separators.
-    const blank = [...password].every(character => {
-      const code = character.charCodeAt(0)
-      return (code >= 0x1c && code <= 0x1f)
-        || (/\s/u.test(character) && !'\u00a0\u2007\u202f\ufeff'.includes(character))
-    })
-    if (!policy.valid || blank || /[\uD800-\uDFFF]/u.test(password)) {
+    if (!policy.valid) {
       setFailure(policy.reason ?? 'Enter a valid new password.')
       return
     }

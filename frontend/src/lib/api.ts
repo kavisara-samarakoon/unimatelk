@@ -13,6 +13,7 @@ export type CurrentUser = {
 }
 type Login = { email: string; password: string }
 type Signup = Login & { name: string }
+export type IdentitySessionState = 'anonymous' | 'verification_required' | 'restricted' | 'authenticated'
 
 type ExtendedContactValues = {
   whatsappNumber?: string | null
@@ -245,6 +246,20 @@ export type AdminPagedResponse<T> = {
 }
 
 const textEncoder = new TextEncoder()
+export const MAX_PASSWORD_UTF8_BYTES = 72
+
+export function stripIdentityWhitespace(value: string) {
+  // Java String.strip includes U+001C–U+001F and excludes the nonbreaking spaces and BOM.
+  const whitespace = (character: string) => {
+    const code = character.charCodeAt(0)
+    return (code >= 0x1c && code <= 0x1f) || (/\s/u.test(character) && !'\u00a0\u2007\u202f\ufeff'.includes(character))
+  }
+  let start = 0
+  let end = value.length
+  while (start < end && whitespace(value[start]!)) start++
+  while (end > start && whitespace(value[end - 1]!)) end--
+  return value.slice(start, end)
+}
 
 export function checkPasswordPolicy(password: string): {
   valid: boolean
@@ -257,13 +272,16 @@ export function checkPasswordPolicy(password: string): {
   if (codePoints < 8) {
     return { valid: false, codePoints, utf8Bytes, reason: 'Password must be at least 8 characters.' }
   }
-  if (utf8Bytes > 72) {
+  if (utf8Bytes > MAX_PASSWORD_UTF8_BYTES) {
     return {
       valid: false,
       codePoints,
       utf8Bytes,
-      reason: `Password exceeds the 72-byte BCrypt limit (${utf8Bytes}/72 UTF-8 bytes).`,
+      reason: `Password exceeds the ${MAX_PASSWORD_UTF8_BYTES}-byte BCrypt limit (${utf8Bytes}/${MAX_PASSWORD_UTF8_BYTES} UTF-8 bytes).`,
     }
+  }
+  if (!stripIdentityWhitespace(password) || /[\uD800-\uDFFF]/u.test(password)) {
+    return { valid: false, codePoints, utf8Bytes, reason: 'Enter a valid password.' }
   }
   return { valid: true, codePoints, utf8Bytes }
 }
@@ -386,11 +404,13 @@ export function createApiClient(
   fetcher: typeof fetch = globalThis.fetch.bind(globalThis),
   captureOwner: typeof captureSessionOwner = () => undefined,
 ) {
-  async function request(path: string, options: RequestInit = {}, owner?: WorkspaceRequestOwner) {
+  async function request(path: string, options: RequestInit = {}, owner?: WorkspaceRequestOwner, privateErrors = false) {
     const response = await fetcher(path, { ...options, credentials: 'same-origin' })
     if (owner && !owner.isCurrent()) throw new DOMException('Session changed', 'AbortError')
     if (response.status === 401) owner?.expire()
-    if (!response.ok) throw await parseErrorResponse(response)
+    if (!response.ok) {
+      throw privateErrors ? new ApiError(response.status) : await parseErrorResponse(response)
+    }
     return response
   }
 
@@ -415,7 +435,7 @@ export function createApiClient(
   }
 
   async function send(path: string, method: WriteMethod, body?: object, signal?: AbortSignal,
-                      owner?: WorkspaceRequestOwner, ifMatch?: string) {
+                      owner?: WorkspaceRequestOwner, ifMatch?: string, privateErrors = false) {
     const { headerName, token } = await csrf(signal)
     if (owner && !owner.isCurrent()) throw new DOMException('Session changed', 'AbortError')
     const headers = new Headers({ [headerName]: token })
@@ -425,12 +445,14 @@ export function createApiClient(
     return request(path, {
       method, headers, signal,
       redirect: path === '/logout' ? 'follow' : 'error',
+      ...(privateErrors && { cache: 'no-store', referrerPolicy: 'no-referrer' }),
       body: json ? JSON.stringify(body) : body as FormData | undefined,
-    }, owner)
+    }, owner, privateErrors)
   }
 
-  async function changeSession(path: string, body?: Login | Signup) {
-    await send(path, 'POST', body)
+  async function changeSession(path: string, body: Login | Signup) {
+    const response = await send(path, 'POST', body)
+    if (response.status !== 200) throw new Error('Unexpected session change response.')
     // Each later mutation also obtains its own token. Never replay a session change.
     await csrf()
   }
@@ -446,14 +468,46 @@ export function createApiClient(
     if (response.status !== 204) throw new Error('The photograph removal could not be confirmed.')
   }
 
+  async function enrollmentRequest(path: string, body: object, expectedStatus: number, signal?: AbortSignal) {
+    const response = await send(path, 'POST', body, signal, undefined, undefined, true)
+    if (response.status !== expectedStatus) throw new Error('Unexpected enrollment response.')
+  }
+
   return {
     csrf,
     read,
     mutate,
     currentUser: (signal?: AbortSignal) => read<CurrentUser>('/api/me', signal, false),
+    identitySession: async (signal?: AbortSignal): Promise<IdentitySessionState | null> => {
+      try {
+        const response = await request('/api/auth/session', { cache: 'no-store', signal, redirect: 'error' }, undefined, true)
+        const contentType = response.headers.get('Content-Type')?.trim() ?? ''
+        const jsonMediaType = /^application\/json(?:[ \t]*;[ \t]*[!#$%&'*+.^_`|~\da-z-]+=(?:[!#$%&'*+.^_`|~\da-z-]+|"(?:[^"\\\r\n]|\\[^\r\n])*"))*$/i
+        if (response.status !== 200 || !jsonMediaType.test(contentType)) throw new Error('Unexpected session response.')
+
+        const payload: unknown = await response.json()
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+            !Object.hasOwn(payload, 'state') || Object.keys(payload).length !== 1) {
+          throw new Error('Unexpected session response.')
+        }
+        const { state } = payload as { state: unknown }
+        if (state === 'anonymous' || state === 'verification_required' || state === 'restricted' || state === 'authenticated') {
+          return state
+        }
+        throw new Error('Unexpected session response.')
+      } catch (error) {
+        // Compatibility has no mapping. Its API guard returns 401 signed out and 404 signed in.
+        if (error instanceof ApiError && (error.status === 401 || error.status === 404)) return null
+        throw error
+      }
+    },
     verifyWorkspaceSession: (signal?: AbortSignal) => read<CurrentUser>('/api/me', signal),
     login: (body: Login) => changeSession('/api/auth/login', body),
     signup: (body: Signup) => changeSession('/api/auth/signup', body),
+    startEnrollment: (email: string) => enrollmentRequest('/api/auth/signup', { email }, 202),
+    resendEnrollment: (email: string) => enrollmentRequest('/api/auth/verification/resend', { email }, 202),
+    confirmEnrollment: (body: { token: string; name: string; password: string }, signal: AbortSignal) =>
+      enrollmentRequest('/api/auth/verification/confirm', body, 204, signal),
     recoveryAvailability: (signal?: AbortSignal) =>
       read<{ enabled: boolean }>('/api/auth/recovery-availability', signal, false),
     requestPasswordReset: async (email: string) => {

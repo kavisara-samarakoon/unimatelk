@@ -4,8 +4,25 @@ import { EntryLayout, GoogleHandoff, PasswordInput } from '../components/EntryLa
 import { Button, Field, StatusBanner } from '../components/ui'
 import { api, ApiError, checkPasswordPolicy } from '../lib/api'
 import { LogoutFeedback, useSession } from '../lib/session'
+import { EmailEnrollment } from './EmailEnrollment'
+import { EnrollmentPanel } from '../components/EnrollmentPanel'
 
 export function RegisterPage() {
+  const session = useSession()
+
+  if (session.identityMode === 'compatibility') return <CompatibilityRegistration />
+  if (session.identityMode === 'enforcing') return <EmailEnrollment />
+
+  return <EnrollmentPanel title="Create your account">
+    {session.identityMode === 'checking' ? <p role="status">Checking registration availability…</p> : <>
+      <StatusBanner kind="warning"><p>Registration is unavailable right now.</p></StatusBanner>
+      <Button kind="secondary" onClick={session.retryIdentityCheck}>Try again</Button>
+    </>}
+    <p className="entry-switch">Already have an account? <Link to="/signin">Sign in</Link></p>
+  </EnrollmentPanel>
+}
+
+function CompatibilityRegistration() {
   const session = useSession()
   const navigate = useNavigate()
 

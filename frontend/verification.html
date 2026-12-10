@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <script id="verification-bootstrap">
+      // Runs before theme initialization and application modules on the isolated document.
+      {
+        const readFragment = () => {
+          const { pathname, hash, search } = window.location
+          if (hash || search) window.history.replaceState(null, '', pathname)
+          if (!/^\/welcome\/verify-email\/?$/.test(pathname)) return null
+          return /^#token=([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])$/.exec(hash)?.[1] ?? null
+        }
+
+        let pending = readFragment()
+        let render
+        window.addEventListener('hashchange', () => {
+          // Preserve the entry layout's keyboard skip link.
+          if (window.location.hash === '#main-content') return
+          const token = readFragment()
+          if (render) render(token)
+          else pending = token
+        })
+        window.startVerification = (show) => {
+          delete window.startVerification
+          render = show
+          show(pending)
+          pending = null
+        }
+        window.addEventListener('pagehide', () => { pending = null })
+        window.addEventListener('pageshow', (event) => {
+          if (event.persisted) window.location.reload()
+        })
+      }
+    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <link rel="icon" href="%BASE_URL%favicon.svg" type="image/svg+xml" />
+    <title>Email verification — UniMateLK</title>
+    <script vite-ignore src="%BASE_URL%theme-init.js"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/app/verification.tsx"></script>
+  </body>
+</html>

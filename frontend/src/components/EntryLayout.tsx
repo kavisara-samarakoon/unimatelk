@@ -56,7 +56,9 @@ function EntryWaves() {
   )
 }
 
-export function EntryLayout({ kind, actions, children }: { kind: EntryKind; actions?: ReactNode; children: ReactNode }) {
+export function EntryLayout({ kind, actions, children, standalone = false }: {
+  kind: EntryKind; actions?: ReactNode; children: ReactNode; standalone?: boolean
+}) {
   const theme = useTheme()
   const entry = content[kind]
   const onboarding = kind === 'onboarding'
@@ -73,7 +75,7 @@ export function EntryLayout({ kind, actions, children }: { kind: EntryKind; acti
 
       <main className="entry-main" id="main-content" tabIndex={-1}>
         <div className="entry-copy">
-          <Link to="/" className="entry-brand" aria-label="UniMateLK home">
+          <Link to="/" reloadDocument={standalone} className="entry-brand" aria-label="UniMateLK home">
             <BrandWordmark />
           </Link>
           <p className="entry-story">{entry.heading}<span>{entry.accent}</span></p>
