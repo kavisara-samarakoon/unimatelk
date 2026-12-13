@@ -62,7 +62,10 @@ test('a Google session with an incomplete profile enters onboarding and can skip
   await mockApp(page)
   await page.route('**/oauth2/authorization/google', async route => {
     await mockApp(page, { signedIn: true })
-    await route.fulfill({ status: 302, headers: { Location: '/welcome/signin?google=success' } })
+    await route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><meta http-equiv="refresh" content="0;url=/welcome/signin?google=success">',
+    })
   })
   await page.goto('/welcome/register')
   await page.getByRole('link', { name: 'Continue with Google' }).click()

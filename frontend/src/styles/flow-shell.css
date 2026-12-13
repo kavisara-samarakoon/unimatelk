@@ -321,7 +321,7 @@
 
 .flow-notifications:is(:hover, [aria-current]) { background: var(--flow-active); }
 .flow-notifications:focus-visible { box-shadow: 0 0 0 2px var(--flow-focus-halo); }
-.flow-notifications > span {
+.flow-notifications-count {
   position: absolute;
   inset: .12rem -.04rem auto auto;
   padding: .1rem .3rem;
@@ -330,6 +330,12 @@
   border-radius: 999px;
   font-size: .68rem;
   font-weight: 700;
+}
+
+@media (max-width: 22rem) {
+  .flow-header { gap: .4rem; }
+  .flow-tools { gap: .15rem; padding-inline-start: 0; }
+  .flow-brand { font-size: 1.03rem; }
 }
 
 .notification-list { list-style: none; margin: 0; padding: 0; }

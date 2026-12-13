@@ -159,15 +159,17 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
         </nav>
         <div className="flow-tools">
           <Link to="/notifications" className="flow-notifications"
-            aria-current={path === 'notifications' ? 'page' : undefined}
-            aria-label={unread ? `Notifications (${unread} unread)` : 'Notifications'}>
+            aria-current={path === 'notifications' ? 'page' : undefined}>
+            <span className="app-sr-only">{unread ? `Notifications (${unread} unread)` : 'Notifications'}</span>
             <FlowIcon name="bell" />
-            {!!unread && <span aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
+            {!!unread && <span className="flow-notifications-count" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
           </Link>
           <ThemeToggle className="flow-theme" />
-          <button ref={trigger} type="button" className="flow-account" aria-label="Account menu"
+          <button ref={trigger} type="button" className="flow-account"
             aria-expanded={open} aria-controls={menuId} onClick={(event) => toggleAccount(event.currentTarget)}>
-            <Avatar src={safeAvatarUrl(user?.picture)} name={user?.name ?? 'Account'} size="sm" /><FlowIcon name="down" />
+            <span className="app-sr-only">Account menu</span>
+            <span aria-hidden="true"><Avatar src={safeAvatarUrl(user?.picture)} name={user?.name ?? 'Account'} size="sm" /></span>
+            <FlowIcon name="down" />
           </button>
         </div>
         <div id={menuId} className="flow-menu" ref={menu} role="group" aria-label="Account options" inert={!open} data-open={open}>

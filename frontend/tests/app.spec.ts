@@ -110,6 +110,11 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
       return
     }
 
+    if (path === '/api/notifications/unread') {
+      await route.fulfill({ json: { unreadCount: 0 } })
+      return
+    }
+
     if (path === '/api/auth/forgot' || path === '/api/auth/reset') {
       forgotCalled = true
       await route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ message: 'Disabled' }) })
