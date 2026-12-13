@@ -1,0 +1,344 @@
+.flow-shell, .coast {
+  --motion-fast: 150ms;
+  --motion-standard: 220ms;
+  --motion-nav: 300ms;
+  --motion-entrance: 400ms;
+  --motion-progress: 700ms;
+  --flow-ink: #142d49;
+  --flow-copy: #36495f;
+  --flow-peach: #f3b9a4;
+  --flow-nav-blur: 6px;
+  --flow-glass-edge: rgb(247 252 255 / 74%);
+  --flow-glass-shadow: 0 1px 3px rgb(8 17 30 / 30%);
+  --flow-nav-halo: rgb(255 251 246 / 95%);
+  --flow-focus-halo: #fff7ee;
+  --flow-nav-fill: rgb(255 248 242 / 85%);
+  --flow-nav-solid: #f7f4ec;
+  --flow-active: #f8d4c3;
+  --flow-current-fill: var(--app-button-primary);
+  --flow-current-ink: var(--app-button-dark-ink);
+  --flow-active-ink: #813319;
+  --flow-line: rgb(20 45 73 / 17%);
+  --flow-edge: rgb(255 255 255 / 83%);
+  --flow-gutter: clamp(1.25rem, 7vw, 7.5rem);
+  position: relative;
+  isolation: isolate;
+}
+:root[data-theme="dark"] :is(.flow-shell, .coast) {
+  --flow-ink: #f7f4ec;
+  --flow-copy: #d3dce7;
+  --flow-glass-edge: rgb(222 239 249 / 58%);
+  --flow-nav-halo: rgb(8 17 30 / 95%);
+  --flow-focus-halo: #08111e;
+  --flow-nav-fill: rgb(13 26 44 / 86%);
+  --flow-nav-solid: #0f1f36;
+  --flow-active: #384354;
+  --flow-current-fill: var(--app-button-social);
+  --flow-current-ink: var(--app-button-light-ink);
+  --flow-active-ink: #ffc6ac;
+  --flow-line: rgb(235 242 255 / 19%);
+  --flow-edge: rgb(231 239 249 / 26%);
+}
+.flow-header {
+  position: sticky;
+  top: .75rem;
+  z-index: 20;
+  display: flex;
+  min-height: 4.25rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: clamp(.5rem, 3vw, 2.75rem);
+  width: min(calc(100% - 2 * var(--flow-gutter)), 86rem);
+  margin: clamp(.75rem, 2.9vh, 1.75rem) auto 0;
+  padding: .48rem clamp(.95rem, 2.5vw, 2.4rem);
+  color: var(--flow-ink);
+}
+.flow-header::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 1px solid var(--flow-edge);
+  background: var(--flow-nav-solid);
+  box-shadow: inset 0 1px 8px rgb(255 255 255 / 13%), 0 6px 22px rgb(8 17 30 / 9%);
+  z-index: -1;
+  transition: background-color var(--motion-nav) var(--ease-out), border-color var(--motion-nav) var(--ease-out);
+}
+.flow-brand { font-size: clamp(1.05rem, 1.55vw, 1.46rem); min-height: 44px; white-space: nowrap; }
+.flow-brand .app-brand-mark { width: 1.52em; height: 1.52em; }
+.flow-nav {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  position: relative;
+  isolation: isolate;
+  width: min(100%, 43rem);
+}
+.flow-nav a, .flow-nav button {
+  position: relative;
+  min-width: 0;
+  min-height: 48px;
+  padding: .25rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  font-size: clamp(.79rem, 1.05vw, 1rem);
+  font-weight: 650;
+  white-space: nowrap;
+  border-radius: 999px;
+  text-decoration: none;
+  touch-action: manipulation;
+  transition: color var(--motion-standard) var(--ease-out), transform var(--motion-fast) var(--ease-out);
+}
+:is(.flow-shell, .coast) .flow-nav a[aria-current], .flow-nav .flow-you:is([aria-current], [aria-expanded="true"]) { color: var(--flow-current-ink); }
+.flow-nav .flow-you[aria-expanded="true"]:not([aria-current]) { background-image: var(--flow-current-fill); }
+.flow-nav svg { width: 1.3rem; height: 1.3rem; flex: none; }
+.flow-nav-indicator {
+  position: absolute;
+  border-radius: 999px;
+  inset: 0 auto 0 0;
+  width: 25%;
+  opacity: .96;
+  z-index: -1;
+  background: var(--flow-current-fill) var(--flow-active);
+  transform: translateX(calc(var(--nav-index) * 100%));
+}
+.flow-nav .flow-you { display: none; }
+@media (min-width: 60.01rem) {
+  .flow-header { width: min(83%, 86rem); }
+  .flow-nav[data-account-current="true"] .flow-nav-indicator { display: none; }
+}
+.flow-tools {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: .52rem;
+  border-inline-start: 1px solid var(--flow-line);
+  padding-inline-start: clamp(.35rem, 1.3vw, 1rem);
+}
+.flow-theme, .flow-account {
+  cursor: pointer;
+  min-height: 44px;
+  min-width: 44px;
+  display: inline-flex;
+  gap: .42rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  transition: background-color var(--motion-standard) var(--ease-out), transform var(--motion-fast) var(--ease-out);
+  touch-action: manipulation;
+}
+.flow-account { padding-inline: .22rem; }
+.flow-account .avatar { width: 2.52rem; height: 2.52rem; }
+.flow-account > svg { width: .92rem; height: .92rem; }
+.flow-menu {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  position: absolute;
+  inset: calc(100% + .5rem) 0 auto auto;
+  min-width: min(14.5rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 6.5rem);
+  overflow-y: auto;
+  padding: .45rem;
+  border-radius: 1rem;
+  border: 1px solid var(--flow-edge);
+  background: var(--flow-nav-solid);
+  box-shadow: 0 12px 35px rgb(8 17 30 / 22%);
+  transform: translateY(-5px) scale(.98);
+  transform-origin: top right;
+  transition: opacity 450ms var(--ease-out), transform 450ms var(--ease-out),
+    visibility 0s linear 450ms;
+}
+.flow-menu[data-open="true"] {
+  visibility: visible;
+  pointer-events: auto;
+  opacity: 1;
+  transform: none;
+  transition-delay: 0s;
+}
+.flow-menu :is(a,button) {
+  border-radius: .6rem;
+  display: flex;
+  align-items: center;
+  text-align: start;
+  min-height: 44px;
+  width: 100%;
+  padding: .42rem .75rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.flow-menu :focus-visible { background-color: var(--flow-active); }
+.flow-shell .flow-menu a[aria-current] {
+  color: var(--flow-current-ink);
+  background: var(--flow-current-fill) var(--flow-active);
+}
+.flow-connections { display: flex; gap: .65rem; margin-bottom: .85rem; }
+.flow-connections a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: .35rem .75rem;
+  border-radius: .65rem;
+  border: 1px solid var(--flow-line);
+}
+.flow-connections a[aria-current] { background: var(--flow-active); color: var(--flow-active-ink); }
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .flow-header::before {
+    background: transparent;
+    border-color: var(--flow-glass-edge);
+    box-shadow: var(--flow-glass-shadow);
+    -webkit-backdrop-filter: blur(var(--flow-nav-blur));
+    backdrop-filter: blur(var(--flow-nav-blur));
+  }
+
+  .flow-shell .flow-nav :is(a:not([aria-current]), .flow-you:not([aria-current], [aria-expanded="true"])) {
+    --nav-glow-halo: var(--flow-nav-halo);
+  }
+
+  .coast-desktop-account a:not([aria-current], .coast-nav-primary) {
+    text-shadow: 0 0 1px var(--flow-nav-halo), 0 1px 2px var(--flow-nav-halo);
+  }
+
+  .flow-tools button > svg {
+    filter: drop-shadow(0 0 1px var(--flow-nav-halo)) drop-shadow(0 1px 1px var(--flow-nav-halo));
+  }
+
+  :is(.flow-shell .flow-nav :is(a, button), .flow-tools button, .coast-desktop-account a):focus-visible {
+    box-shadow: 0 0 0 2px var(--flow-focus-halo);
+  }
+}
+@media (min-width: 60.01rem) {
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .coast .coast-nav a:not([aria-current]) {
+      --nav-glow-halo: var(--flow-nav-halo);
+    }
+
+    .coast .coast-nav a:focus-visible {
+      box-shadow: 0 0 0 2px var(--flow-focus-halo);
+    }
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .flow-tools button:hover,
+  .flow-menu button:not([aria-current]):hover { background-color: var(--flow-active); }
+}
+@media (max-width: 60rem) {
+  :is(.flow-shell, .coast) { --flow-gutter: max(clamp(.85rem, 5vw, 2rem), env(safe-area-inset-left), env(safe-area-inset-right)); }
+  .flow-shell {
+    --flow-dock-reserve: calc(5rem + env(safe-area-inset-bottom));
+    padding-bottom: var(--flow-dock-reserve);
+  }
+  .flow-header {
+    top: 0;
+    margin: 0;
+    width: 100%;
+    min-height: 3.8rem;
+    padding: max(.25rem, env(safe-area-inset-top)) var(--flow-gutter) .25rem;
+  }
+  .flow-header::before { border-radius: 0; border: 0; box-shadow: none; }
+  .flow-tools { border-inline-start: 0; }
+  .flow-brand { font-size: 1.14rem; }
+  .flow-nav {
+    position: fixed;
+    inset: auto var(--flow-gutter) max(.55rem, env(safe-area-inset-bottom)) var(--flow-gutter);
+    width: auto;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    border: 1px solid var(--flow-edge);
+    padding: .2rem;
+    border-radius: 1.65rem;
+    background: var(--flow-nav-solid);
+    box-shadow: 0 6px 28px rgb(8 17 30 / 24%);
+  }
+  .flow-nav a, .flow-nav button { flex-direction: column; gap: .12rem; min-height: 51px; font-size: clamp(.61rem, 2.57vw, .74rem); }
+  .flow-nav svg { width: 1.28rem; height: 1.28rem; }
+  .flow-nav-indicator { width: calc((100% - .4rem) / 5); inset: .2rem auto .2rem .2rem; }
+  .flow-nav .flow-you { display: flex; }
+  .flow-menu { inset-inline-end: var(--flow-gutter); }
+  @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+    .flow-header::before { box-shadow: inset 0 0 0 1px var(--flow-glass-edge), var(--flow-glass-shadow); }
+    :where(.coast) .flow-nav { background: var(--flow-nav-fill); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+    :where(.flow-shell) .flow-nav {
+      background: transparent;
+      border-color: var(--flow-glass-edge);
+      box-shadow: var(--flow-glass-shadow);
+      -webkit-backdrop-filter: blur(var(--flow-nav-blur));
+      backdrop-filter: blur(var(--flow-nav-blur));
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flow-shell :is(.flow-nav-indicator, .flow-nav a, .flow-nav button, .flow-menu, .flow-theme, .flow-account),
+  .flow-header::before { animation: none; transition: none; }
+}
+
+/* Keep document-level focus scrolling clear of the shared fixed and sticky navigation. */
+:root:has(.flow-shell) { scroll-padding-block-start: 5.25rem; }
+@media (max-width: 60rem) {
+  :root:has(.flow-shell) {
+    scroll-padding-block-start: calc(4rem + env(safe-area-inset-top));
+    scroll-padding-block-end: calc(5rem + env(safe-area-inset-bottom));
+  }
+}
+
+/* The selected gradient stays behind the hovered label and icon. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .flow-nav-indicator,
+  .coast .coast-nav a[aria-current],
+  .flow-nav .flow-you[aria-expanded="true"]:not([aria-current]) {
+    background-size: 100% 100%;
+    background-position: left center;
+    transition: background-size var(--gradient-duration) var(--ease-hover),
+      background-position var(--gradient-duration) var(--ease-hover);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .flow-nav:has(:is(a, .flow-you)[aria-current]:hover) .flow-nav-indicator,
+    .coast .coast-nav a[aria-current]:hover,
+    .flow-nav .flow-you[aria-expanded="true"]:not([aria-current]):hover {
+      background-size: 112% 100%;
+      background-position: right center;
+    }
+
+    @media (width > 60rem) {
+      .flow-nav :is(a, .flow-you):not([aria-current], [aria-expanded="true"], .coast-nav-primary, .coast-signin, .coast-home):hover:not(:active) {
+        transform: translateY(-1px);
+      }
+    }
+  }
+}
+
+.flow-notifications {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  border-radius: 999px;
+  color: inherit;
+}
+
+.flow-notifications:is(:hover, [aria-current]) { background: var(--flow-active); }
+.flow-notifications:focus-visible { box-shadow: 0 0 0 2px var(--flow-focus-halo); }
+.flow-notifications-count {
+  position: absolute;
+  inset: .12rem -.04rem auto auto;
+  padding: .1rem .3rem;
+  background: var(--flow-ink);
+  color: var(--flow-nav-solid);
+  border-radius: 999px;
+  font-size: .68rem;
+  font-weight: 700;
+}
+
+@media (max-width: 22rem) {
+  .flow-header { gap: .4rem; }
+  .flow-tools { gap: .15rem; padding-inline-start: 0; }
+  .flow-brand { font-size: 1.03rem; }
+}
+
+.notification-list { list-style: none; margin: 0; padding: 0; }
+.notification-item { padding-block: .9rem; border-block-end: 1px solid var(--flow-line); }
+.notification-item:last-child { border: 0; }
+.notification-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }

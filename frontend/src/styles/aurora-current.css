@@ -1,0 +1,15 @@
+/* Temporary artwork stays outside hit testing. */
+[data-aurora-art] {
+  position: fixed;
+  display: block;
+  pointer-events: none;
+}
+
+[data-aurora-clip] { overflow: clip; }
+
+/* Feather the snapshot edges where the two scenes use different artwork crops. */
+[data-aurora-outgoing] {
+  mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent),
+    linear-gradient(to bottom, transparent, black 6%, black 84%, transparent);
+  mask-composite: intersect;
+}

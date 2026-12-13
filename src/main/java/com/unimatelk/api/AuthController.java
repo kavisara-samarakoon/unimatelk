@@ -1,47 +1,33 @@
 package com.unimatelk.api;
 
-import com.unimatelk.domain.AppUser;
-import com.unimatelk.repo.AppUserRepository;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.user.OAuth2User;
+import com.unimatelk.identity.AccountSecurity;
+import com.unimatelk.service.AdminAuthorization;
+import com.unimatelk.service.CurrentUserService;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 @RestController
 public class AuthController {
 
-    private final AppUserRepository userRepo;
+    private final CurrentUserService current;
+    private final AdminAuthorization authorization;
+    private final ObjectProvider<AccountSecurity> accountSecurity;
 
-    public AuthController(AppUserRepository userRepo) {
-        this.userRepo = userRepo;
+    public AuthController(CurrentUserService current, AdminAuthorization authorization,
+                          ObjectProvider<AccountSecurity> accountSecurity) {
+        this.current = current;
+        this.authorization = authorization;
+        this.accountSecurity = accountSecurity;
     }
 
     @GetMapping("/api/me")
-    public Map<String, Object> me(@AuthenticationPrincipal OAuth2User user) {
-        if (user == null) return Map.of("authenticated", false);
-
-        String email = user.getAttribute("email");
-        String name = user.getAttribute("name");
-        String picture = user.getAttribute("picture");
-
-        AppUser dbUser = userRepo.findByEmail(email).orElseGet(() -> {
-            AppUser u = new AppUser();
-            u.setEmail(email);
-            u.setName(name != null ? name : "");
-            u.setPictureUrl(picture);
-            u.setRole("STUDENT");
-            u.setStatus("ACTIVE");
-            u.setCreatedAt(Instant.now());
-            u.setLastActiveAt(Instant.now());
-            return userRepo.save(u);
-        });
-
-        dbUser.setLastActiveAt(Instant.now());
-        userRepo.save(dbUser);
+    public Map<String, Object> me(Authentication auth) {
+        var dbUser = current.requireUser(auth);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("authenticated", true);
@@ -52,6 +38,10 @@ public class AuthController {
         out.put("picture", dbUser.getPictureUrl());
         out.put("role", dbUser.getRole());
         out.put("status", dbUser.getStatus());
+        out.put("approvedAdmin", authorization.isApprovedAdmin(auth, dbUser));
+        if (authorization.isStaffIdentity(auth, dbUser)) out.put("staffMfa", true);
+        var security = accountSecurity.getIfAvailable();
+        if (security != null && security.eligible(dbUser)) out.put("accountSecurity", dbUser.getAuthProvider());
         return out;
     }
 }

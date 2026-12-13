@@ -1,5 +1,7 @@
 package com.unimatelk.api;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import java.util.List;
 
 public class MatchDtos {
@@ -12,7 +14,9 @@ public class MatchDtos {
             Integer yearOfStudy,
             String gender,
             String profilePhotoPath,
-            int matchPercent,
+            @JsonInclude(JsonInclude.Include.ALWAYS) Integer matchPercent,
+            int comparablePreferenceCount,
+            int totalPreferenceCount,
             List<String> whyMatched
     ) {}
 
@@ -20,12 +24,15 @@ public class MatchDtos {
             List<MatchCard> items,
             int page,
             int size,
-            long total
+            long total,
+            boolean roommateSearchPaused
     ) {}
 
     public record ExplainResponse(
             Long userId,
-            int matchPercent,
+            @JsonInclude(JsonInclude.Include.ALWAYS) Integer matchPercent,
+            int comparablePreferenceCount,
+            int totalPreferenceCount,
             List<String> whyMatched
     ) {}
 }

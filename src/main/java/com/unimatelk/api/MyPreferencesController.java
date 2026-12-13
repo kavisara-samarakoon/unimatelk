@@ -4,12 +4,12 @@ import com.unimatelk.domain.AppUser;
 import com.unimatelk.service.CurrentUserService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
-import org.springframework.http.HttpStatus;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.user.OAuth2User;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -60,25 +60,26 @@ public class MyPreferencesController {
     ) {}
 
     public record PrefsReq(
-            Integer sleepSchedule,
-            Integer cleanliness,
-            Integer noiseTolerance,
-            Integer guests,
+            @Min(1) @Max(5) Integer sleepSchedule,
+            @Min(1) @Max(5) Integer cleanliness,
+            @Min(1) @Max(5) Integer noiseTolerance,
+            @Min(1) @Max(5) Integer guests,
             Boolean smokingOk,
             Boolean drinkingOk,
-            Integer introvert
+            @Min(1) @Max(5) Integer introvert
     ) {}
 
     @GetMapping
     @Transactional
-    public PrefsDto get(@AuthenticationPrincipal OAuth2User oauth) {
-        if (oauth == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not logged in");
-        AppUser me = current.requireUser(oauth);
+    public PrefsDto get(Authentication auth) {
+        AppUser me = current.requireWriter(auth);
 
         ensureRow(me.getId());
 
         List<?> rows = em.createNativeQuery("""
-                SELECT sleep_schedule, cleanliness, noise_tolerance, guests, smoking_ok, drinking_ok, introvert
+                SELECT sleep_schedule, cleanliness, noise_tolerance, guests,
+                       CASE WHEN smoking_ok IN (0, 1) THEN smoking_ok END,
+                       CASE WHEN drinking_ok IN (0, 1) THEN drinking_ok END, introvert
                 FROM preferences
                 WHERE user_id = ?
                 LIMIT 1
@@ -98,9 +99,8 @@ public class MyPreferencesController {
 
     @PutMapping
     @Transactional
-    public PrefsDto save(@AuthenticationPrincipal OAuth2User oauth, @RequestBody PrefsReq req) {
-        if (oauth == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not logged in");
-        AppUser me = current.requireUser(oauth);
+    public PrefsDto save(Authentication auth, @Valid @RequestBody PrefsReq req) {
+        AppUser me = current.requireWriter(auth);
 
         ensureRow(me.getId());
 
@@ -147,6 +147,6 @@ public class MyPreferencesController {
                     .executeUpdate();
         }
 
-        return get(oauth);
+        return get(auth);
     }
 }

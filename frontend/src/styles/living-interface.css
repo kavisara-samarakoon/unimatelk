@@ -1,0 +1,55 @@
+.banner--success:has(> .coastal-check) { position: relative; }
+.coastal-check {
+  position: absolute;
+  inset-inline-start: .12rem;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  inline-size: .64rem;
+  block-size: .64rem;
+  color: var(--app-ok);
+  pointer-events: none;
+}
+.coastal-check path { stroke-dasharray: 1; stroke-dashoffset: 0; }
+
+.btn:has(> .coastal-sweep) { position: relative; }
+.coastal-sweep {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: clip;
+  pointer-events: none;
+}
+.coastal-sweep > span {
+  display: block;
+  inline-size: 42%;
+  block-size: 100%;
+  opacity: 0;
+  background: linear-gradient(105deg, transparent,
+    color-mix(in srgb, var(--flow-peach, var(--brand-accent)) 25%, transparent),
+    rgb(255 247 230 / 25%), transparent);
+}
+
+.chat-bubble-row[data-chat-arriving] { overflow: clip; }
+.coast-details [data-coastal-revealing] .coast-text-link,
+.guardian-guidance summary[data-coastal-revealing],
+.skybridge-sections button[data-coastal-revealing] {
+  position: relative;
+}
+
+/* Keep the 44px target actionable while the reveal is at .98 scale. */
+.coast-details [data-coastal-revealing] .coast-text-link::after,
+.guardian-guidance summary[data-coastal-revealing]::after,
+.skybridge-sections button[data-coastal-revealing]::after {
+  content: "";
+  position: absolute;
+  inset: -1px 0;
+}
+
+.guardian-guidance summary[data-coastal-revealing]::after {
+  inset-block-end: 0;
+}
+
+.skybridge-sections button[data-coastal-revealing]::after {
+  /* The button's 1px border is outside the pseudo-element's containing box. */
+  inset-block: -2px;
+}

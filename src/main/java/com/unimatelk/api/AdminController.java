@@ -1,89 +1,155 @@
 package com.unimatelk.api;
 
+import com.unimatelk.notice.SecurityNotice;
+import com.unimatelk.notification.InboxEvent;
+import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
+import com.unimatelk.service.AdminAuthorization;
+import com.unimatelk.security.AccountRevocation;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.security.oauth2.core.user.OAuth2User;
 
-import java.util.List;
-import java.util.Map;
+import java.util.*;
+
+import static com.unimatelk.audit.AuditEvent.*;
 
 @RestController
 @RequestMapping("/api/admin")
 public class AdminController {
+    private static final long DIRECTORY_WINDOW_OFFSET = 1_000;
+    private static final Set<String> ALLOWED_STATUSES = Set.of("ACTIVE", "TEMP_BLOCKED", "BANNED");
 
     private final AppUserRepository userRepo;
+    private final AdminAuthorization authorization;
+    private final PrivilegedAudit audit;
+    @Autowired private ApplicationEventPublisher events;
 
-    public AdminController(AppUserRepository userRepo) {
+    public AdminController(AppUserRepository userRepo, AdminAuthorization authorization, PrivilegedAudit audit) {
         this.userRepo = userRepo;
-    }
-
-    // ✅ This checks ADMIN from DB for EVERY admin API call
-    private AppUser requireAdmin(OAuth2User oauth) {
-        String email = oauth.getAttribute("email");
-        if (email == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "No email in session");
-
-        AppUser me = userRepo.findByEmail(email)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found in DB"));
-
-        if (!"ADMIN".equalsIgnoreCase(me.getRole())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Admin only");
-        }
-        return me;
+        this.authorization = authorization;
+        this.audit = audit;
     }
 
     // ---------------- USERS ----------------
     @GetMapping("/users")
-    public Map<String, Object> users(@org.springframework.security.core.annotation.AuthenticationPrincipal OAuth2User oauth,
-                                     @RequestParam(defaultValue = "") String query) {
-        requireAdmin(oauth);
+    public Map<String, Object> users(Authentication auth,
+                                     @RequestParam(defaultValue = "") String query,
+                                     @RequestParam(required = false) String status,
+                                     @RequestParam(required = false) String role,
+                                     @RequestParam(defaultValue = "0") int page,
+                                     @RequestParam(defaultValue = "20") int size) {
+        AppUser admin = authorization.requireAdmin(auth);
+        if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid user page");
+        }
 
-        String q = query.trim().toLowerCase();
-        List<AppUser> all = userRepo.findAll();
+        String q = query.trim().toLowerCase(Locale.ROOT);
+        String statusFilter = status == null || status.isBlank() ? null : status.trim().toUpperCase(Locale.ROOT);
+        String roleFilter = role == null || role.isBlank() ? null : role.trim().toUpperCase(Locale.ROOT);
 
-        var items = all.stream()
-                .filter(u -> q.isBlank()
-                        || (u.getName() != null && u.getName().toLowerCase().contains(q))
-                        || (u.getEmail() != null && u.getEmail().toLowerCase().contains(q)))
-                .map(u -> Map.of(
-                        "id", u.getId(),
-                        "name", u.getName(),
-                        "email", u.getEmail(),
-                        "role", u.getRole(),
-                        "status", u.getStatus()
-                ))
-                .toList();
+        var pageable = PageRequest.of(page, size, Sort.by("id"));
+        var result = pageable.getOffset() < DIRECTORY_WINDOW_OFFSET
+                ? userRepo.searchForAdministration(q, statusFilter, roleFilter, pageable)
+                : new PageImpl<>(userRepo.administrationWindow(q, statusFilter, roleFilter, size, pageable.getOffset()),
+                        pageable, userRepo.administrationCount(q, statusFilter, roleFilter));
+        var items = result.getContent().stream().map(this::toUserItem).toList();
+        audit.disclosure(admin.getId(), Action.USER_LIST_READ, null);
+        return Map.of("items", items, "page", page, "size", size,
+                "totalItems", result.getTotalElements(), "totalPages", result.getTotalPages());
+    }
 
-        return Map.of("items", items);
+    @GetMapping("/users/{id}")
+    public Map<String, Object> getUser(Authentication auth, @PathVariable Long id) {
+        AppUser admin = authorization.requireAdmin(auth);
+        AppUser u = userRepo.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        var item = toUserItem(u);
+        audit.disclosure(admin.getId(), Action.USER_DETAIL_READ, id);
+        return item;
     }
 
     @PatchMapping("/users/{id}/role")
-    public Map<String, Object> setRole(@org.springframework.security.core.annotation.AuthenticationPrincipal OAuth2User oauth,
+    @Transactional
+    public Map<String, Object> setRole(Authentication auth,
                                        @PathVariable Long id,
-                                       @RequestBody Map<String, String> body) {
-        requireAdmin(oauth);
+                                       @RequestBody(required = false) Map<String, String> body) {
+        AppUser admin = authorization.requireAdmin(auth);
 
-        String role = body.get("role");
-        AppUser u = userRepo.findById(id).orElseThrow();
-        u.setRole(role);
+        String role = body != null ? body.get("role") : null;
+        if (!"STUDENT".equals(role) && !"ADMIN".equals(role)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported role");
+        }
+        if (admin.getId().equals(id) && !"ADMIN".equals(role)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot remove your own administrator role");
+        }
+        AppUser u = authorization.requireWriteTarget(auth, id, userRepo);
+        if ("DELETED".equals(u.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Account is closed");
+        long previous = u.getCredentialVersion();
+        String from = u.getRole();
+        u.changeRole(role);
         userRepo.save(u);
+        audit.mutation(admin.getId(), Action.ACCOUNT_ROLE_CHANGE, id, null,
+                State.known(from), State.known(role), null, u.getCredentialVersion() != previous);
+        if (u.getCredentialVersion() != previous) {
+            SecurityNotice.publish(events, SecurityNotice.Template.STAFF_ROLE_CHANGED, u);
+            events.publishEvent(AccountRevocation.of(u));
+        }
 
-        return Map.of("ok", true);
+        return Map.of("ok", true, "eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));
     }
 
     @PatchMapping("/users/{id}/status")
-    public Map<String, Object> setStatus(@org.springframework.security.core.annotation.AuthenticationPrincipal OAuth2User oauth,
+    @Transactional
+    public Map<String, Object> setStatus(Authentication auth,
                                          @PathVariable Long id,
-                                         @RequestBody Map<String, String> body) {
-        requireAdmin(oauth);
+                                         @RequestBody(required = false) Map<String, String> body) {
+        AppUser admin = authorization.requireAdmin(auth);
 
-        String status = body.get("status");
-        AppUser u = userRepo.findById(id).orElseThrow();
-        u.setStatus(status);
+        String status = body != null ? body.get("status") : null;
+        if (status == null || !ALLOWED_STATUSES.contains(status)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported status");
+        }
+        if (admin.getId().equals(id) && !"ACTIVE".equals(status)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot restrict your own administrator account");
+        }
+        AppUser u = authorization.requireWriteTarget(auth, id, userRepo);
+        if ("DELETED".equals(u.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Account is closed");
+        long previous = u.getCredentialVersion();
+        String from = u.getStatus();
+        u.changeStatus(status);
         userRepo.save(u);
+        audit.mutation(admin.getId(), Action.ACCOUNT_STATUS_CHANGE, id, null,
+                State.known(from), State.known(status), null, u.getCredentialVersion() != previous);
+        if (u.getCredentialVersion() != previous) {
+            SecurityNotice.status(events, id, u.getCredentialVersion(), from, status,
+                    u.isEmailVerified() ? u.getSignInEmail() : null);
+            InboxEvent.status(events, id, u.getCredentialVersion(), from, status);
+            events.publishEvent(AccountRevocation.of(u));
+        }
 
-        return Map.of("ok", true);
+        return Map.of("ok", true, "eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));
+    }
+
+    private Map<String, Object> toUserItem(AppUser u) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", u.getId());
+        item.put("name", u.getName());
+        item.put("email", u.getEmail());
+        item.put("role", u.getRole());
+        item.put("eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));
+        item.put("status", u.getStatus());
+        item.put("authProvider", u.getAuthProvider());
+        item.put("createdAt", u.getCreatedAt());
+        item.put("lastActiveAt", u.getLastActiveAt());
+        return item;
     }
 }

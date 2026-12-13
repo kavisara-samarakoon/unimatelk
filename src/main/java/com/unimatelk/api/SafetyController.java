@@ -5,8 +5,7 @@ import com.unimatelk.domain.Block;
 import com.unimatelk.domain.Report;
 import com.unimatelk.service.CurrentUserService;
 import com.unimatelk.service.SafetyService;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.user.OAuth2User;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -27,10 +26,10 @@ public class SafetyController {
     /** Day 11: Block a user */
     @PostMapping("/block/{userId}")
     public SafetyDtos.BlockCard block(
-            @AuthenticationPrincipal OAuth2User oauth,
+            Authentication auth,
             @PathVariable Long userId
     ) {
-        AppUser me = current.requireUser(oauth);
+        AppUser me = current.requireUser(auth);
         Block b = safety.block(me, userId);
         return new SafetyDtos.BlockCard(b.getBlocked().getId(), b.getBlocked().getName(), b.getCreatedAt());
     }
@@ -38,18 +37,18 @@ public class SafetyController {
     /** Day 11: Unblock a user */
     @DeleteMapping("/block/{userId}")
     public Map<String, Object> unblock(
-            @AuthenticationPrincipal OAuth2User oauth,
+            Authentication auth,
             @PathVariable Long userId
     ) {
-        AppUser me = current.requireUser(oauth);
+        AppUser me = current.requireUser(auth);
         safety.unblock(me, userId);
         return Map.of("ok", true);
     }
 
     /** Day 11: List my blocks */
     @GetMapping("/blocks")
-    public List<SafetyDtos.BlockCard> blocks(@AuthenticationPrincipal OAuth2User oauth) {
-        AppUser me = current.requireUser(oauth);
+    public List<SafetyDtos.BlockCard> blocks(Authentication auth) {
+        AppUser me = current.requireUser(auth);
         return safety.myBlocks(me).stream()
                 .map(b -> new SafetyDtos.BlockCard(b.getBlocked().getId(), b.getBlocked().getName(), b.getCreatedAt()))
                 .toList();
@@ -58,12 +57,14 @@ public class SafetyController {
     /** Day 11: Report a user (unique reporter per reported) */
     @PostMapping("/report/{userId}")
     public Map<String, Object> report(
-            @AuthenticationPrincipal OAuth2User oauth,
+            Authentication auth,
             @PathVariable Long userId,
-            @RequestBody SafetyDtos.ReportRequest req
+            @RequestBody(required = false) SafetyDtos.ReportRequest req
     ) {
-        AppUser me = current.requireUser(oauth);
-        Report r = safety.report(me, userId, req != null ? req.reason() : null);
+        AppUser me = current.requireUser(auth);
+        Report r = safety.report(me, userId,
+                req != null ? req.reason() : null,
+                req != null ? req.details() : null);
         return Map.of("ok", true, "reportId", r.getId());
     }
 }

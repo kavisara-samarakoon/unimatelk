@@ -1,58 +1,55 @@
-const toast = document.getElementById("toast");
-const msg = document.getElementById("msg");
+import { initCsrf } from "/js/api.js";
 
-function showToast(t){
-    toast.textContent = t;
-    toast.classList.add("show");
-    clearTimeout(showToast._t);
-    showToast._t = setTimeout(() => toast.classList.remove("show"), 2400);
+const form = document.getElementById("resetForm");
+const message = document.getElementById("msg");
+const submit = form.querySelector('button[type="submit"]');
+let token = new URLSearchParams(window.location.hash.slice(1)).get("token");
+window.history.replaceState(null, "", window.location.pathname);
+
+if (!/^[A-Za-z0-9_-]{43}$/.test(token ?? "")) {
+    token = null;
+    submit.disabled = true;
+    message.textContent = "This reset link is invalid. Request a new link from the sign-in page.";
 }
 
-function qp(name){
-    return new URL(window.location.href).searchParams.get(name);
-}
-
-async function postJson(url, data){
-    const res = await fetch(url, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data)
-    });
-
-    const ct = res.headers.get("content-type") || "";
-    const body = ct.includes("application/json")
-        ? await res.json().catch(() => null)
-        : await res.text().catch(() => "");
-
-    if (!res.ok){
-        const m = (body && body.message) ? body.message :
-            (typeof body === "string" && body) ? body :
-                `Request failed (${res.status})`;
-        throw new Error(m);
+form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!token) return;
+    const password = document.getElementById("newPassword").value;
+    if ([...password].length < 8 || new TextEncoder().encode(password).length > 72 || !password.trim()) {
+        message.textContent = "Use at least 8 characters and at most 72 UTF-8 bytes.";
+        return;
     }
-
-    return body;
-}
-
-document.getElementById("resetForm").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    try{
-        const token = qp("token");
-        if (!token) throw new Error("Missing reset token.");
-
-        const p1 = document.getElementById("newPassword").value;
-        const p2 = document.getElementById("confirmPassword").value;
-
-        if (p1.length < 8) throw new Error("Password must be at least 8 characters.");
-        if (p1 !== p2) throw new Error("Passwords do not match.");
-
-        await postJson("/api/auth/reset", { token, newPassword: p1 });
-        showToast("✅ Password reset successful!");
-        msg.textContent = "Password updated. Redirecting to login...";
-
-        setTimeout(() => window.location.href = "/index.html", 1200);
-    }catch(err){
-        showToast("❌ " + err.message);
+    if (password !== document.getElementById("confirmPassword").value) {
+        message.textContent = "Passwords do not match.";
+        return;
+    }
+    submit.disabled = true;
+    try {
+        const { data: csrf } = await initCsrf();
+        const response = await fetch("/api/auth/reset", {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json", [csrf.headerName]: csrf.token },
+            body: JSON.stringify({ token, newPassword: password })
+        });
+        if (response.ok) {
+            token = null;
+            form.reset();
+            window.location.replace("/index.html");
+            return;
+        }
+        if (response.status === 400) {
+            message.textContent = "This reset link is invalid or expired. Request a new link.";
+        } else if (response.status === 429) {
+            message.textContent = "Too many attempts. Try again later.";
+        } else {
+            message.textContent = "Password recovery is currently unavailable.";
+        }
+    } catch (_) {
+        message.textContent = "Password recovery is currently unavailable.";
+    } finally {
+        if (token) submit.disabled = false;
     }
 });

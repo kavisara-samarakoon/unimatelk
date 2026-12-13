@@ -1,164 +1,316 @@
 # UniMateLK
 
-**University roommate matching and real-time communication platform**
+**A university roommate matching, social connection and real-time communication platform with security-focused engineering.**
 
-UniMateLK helps university students discover compatible roommates, manage accommodation preferences, connect through match requests, and communicate in one place.
-
-Originally developed as a university group project for the DEA module, UniMateLK is now being actively revived with a focus on backend reliability, privacy, security, and a modern user experience.
-
-![Java 25](https://img.shields.io/badge/Java-25-E76F00?style=flat-square&logo=openjdk&logoColor=white)
-![Spring Boot 4.0.1](https://img.shields.io/badge/Spring%20Boot-4.0.1-6DB33F?style=flat-square&logo=springboot&logoColor=white)
+![Java](https://img.shields.io/badge/Java-25-E76F00?style=flat-square&logo=openjdk&logoColor=white)
+![Spring Boot](https://img.shields.io/badge/Spring_Boot-4.0.10-6DB33F?style=flat-square&logo=springboot&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
 ![MySQL](https://img.shields.io/badge/MySQL-8.4-4479A1?style=flat-square&logo=mysql&logoColor=white)
-![Development status](https://img.shields.io/badge/Status-Active%20Development-629DC7?style=flat-square)
+![Status](https://img.shields.io/badge/V1-Locally_Accepted-2EA44F?style=flat-square)
 
-## Project status
+UniMateLK helps university students discover compatible roommates,
+manage accommodation preferences, build social connections and
+communicate through a dedicated university-focused platform.
 
-> **Active development — not production-ready.** The original application is being stabilized and extended. Existing features require further integration and acceptance testing. There is no verified public deployment.
+Originally developed as a collaborative university group project
+for the DEA module, UniMateLK has undergone an extensive revival
+focused on user experience, reliability, privacy and application security.
 
-- [Main branch](https://github.com/kavisara-samarakoon/unimatelk/tree/main): original application baseline and project overview.
-- [Revival branch](https://github.com/kavisara-samarakoon/unimatelk/tree/feature/unimatelk-revival): active backend development, security improvements and regression tests.
-- [Issues](https://github.com/kavisara-samarakoon/unimatelk/issues): development and supporting tasks.
+## Project Status
 
-## Application features
+**V1 development is complete and independently accepted for local
+technical qualification, with documented non-blocking findings.**
 
-The existing codebase contains the following feature areas. Their presence does not imply that every workflow is fully functional or production-ready.
+Production qualification and deployment preparation remain outstanding.
+Public launch remains on hold.
 
-| Area | Functionality |
-| --- | --- |
-| Authentication | Local registration and sign-in; optional Google OAuth2 |
-| Student profiles | Profile information and accommodation preferences |
-| Roommate discovery | Preference-based match suggestions and filters |
-| Connections | Match requests and friend-related workflows |
-| Messaging | Real-time chat using WebSocket/STOMP, with image attachments |
-| Safety | Blocking, reporting and administrative moderation |
+## Features
 
-Secure password recovery is being redesigned; the previous recovery endpoints are disabled on the revival branch.
+### Student Experience
 
-## Technology stack
+- Local registration and email verification.
+- Google OAuth2 / OpenID Connect authentication.
+- Student profiles with portrait and cover images.
+- Seven Living Preferences sections.
+- Preference-based roommate matching and compatibility.
+- Separate roommate and social connection requests.
+- Roommate seeking and paused availability.
+- Persistent notifications and unread indicators.
+- Real-time private messaging and image sharing.
+- Conversation history and reconnect recovery.
+- Blocking, reporting and account safety controls.
+
+### Account Management
+
+- Secure password change and recovery.
+- Verified email address changes.
+- Sign out of all sessions.
+- Account closure with identity redaction.
+- Preservation of authorized conversation history.
+
+### Administration and Security
+
+- Staff-only WebAuthn multi-factor authentication.
+- Supervised authenticator enrollment and recovery.
+- Sensitive-action verification and staff session controls.
+- Administrative moderation and account restrictions.
+- Durable privileged-action auditing.
+- Transactional security email outbox.
+- Request and report abuse prevention.
+- Protected private media and WebSocket authorization.
+- Least-privilege database access.
+- Controlled database migrations and recovery procedures.
+
+## User Experience
+
+The Coastal Aurora interface provides responsive desktop,
+tablet and mobile layouts, light and dark themes, glass-inspired
+visual design, mobile navigation and reduced-motion support.
+
+## Technology Stack
 
 | Layer | Technologies |
 | --- | --- |
-| Backend | Java 25, Spring Boot 4.0.1, Spring MVC, Spring Security |
-| Persistence | MySQL, Spring Data JPA, Hibernate |
-| Database migrations | Flyway |
-| Current frontend | HTML, CSS, vanilla JavaScript |
-| Real-time communication | WebSocket, STOMP, SockJS |
-| Build and testing | Maven Wrapper, JUnit, Spring test libraries; Node.js for JavaScript regression tests on the revival branch |
-| Planned frontend | React, TypeScript and a responsive light/dark design |
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS |
+| Backend | Java 25, Spring Boot 4.0.10 |
+| Security | Spring Security, OAuth2/OIDC, WebAuthn4J |
+| Database | MySQL 8.4, Spring Data JPA, Hibernate |
+| Migrations | Flyway |
+| Communication | WebSocket, STOMP, SockJS |
+| Email | SMTP with STARTTLS |
+| Backend testing | JUnit, Spring Boot Test |
+| Frontend testing | Node.js, Playwright, axe-core |
+| Build tools | Maven Wrapper, npm, Vite |
 
-## Project structure
+## Architecture
 
-```text
-src/
-├── main/
-│   ├── java/com/unimatelk/
-│   │   ├── api/          # HTTP API controllers and DTOs
-│   │   ├── config/       # Application and security configuration
-│   │   ├── domain/       # Domain entities
-│   │   ├── repo/         # Persistence repositories
-│   │   └── service/      # Business logic
-│   └── resources/
-│       ├── db/migration/ # Flyway migrations
-│       ├── static/       # Existing HTML, CSS and JavaScript
-│       └── application.properties
-└── test/                # Automated tests
-pom.xml
-mvnw
-mvnw.cmd
-```
+    Browser
+       |
+       v
+    Same-origin frontend and application routes
+       |
+       v
+    Spring Security / REST API / WebSocket
+       |
+       v
+    Application services
+       |
+       v
+    MySQL database
 
-## Getting started
+The application also includes private media storage,
+security email processing, persistent notifications
+and privileged audit records.
 
-Use the **revival branch** for current development. The instructions below target that branch, not the older application on main.
+Database migration authority is separated from normal
+application runtime authority.
+
+## Project Structure
+
+    unimatelk/
+    ├── frontend/
+    │   ├── src/
+    │   ├── tests/
+    │   └── package.json
+    ├── src/
+    │   ├── main/
+    │   │   ├── java/com/unimatelk/
+    │   │   └── resources/
+    │   │       ├── db/migration/
+    │   │       └── static/
+    │   └── test/
+    ├── scripts/db/
+    ├── docs/
+    ├── pom.xml
+    ├── mvnw
+    └── mvnw.cmd
+
+The React frontend is maintained separately from the
+Spring Boot static resources and compatibility routes.
+
+## Getting Started
 
 ### Prerequisites
 
-- JDK 25
-- MySQL Server (8.4 used for local revival development)
 - Git
-- Node.js, if running JavaScript regression tests
+- JDK 25
+- Node.js 22.18 or newer
+- npm
+- MySQL 8.4.13 for the qualified local database environment
 
-The Maven Wrapper is included; a separate Maven installation is not required.
+The Maven Wrapper is included.
 
-### 1. Clone the repository
+### Clone the Repository
 
-Create a fresh checkout in a new directory.
+    git clone https://github.com/kavisara-samarakoon/unimatelk.git
+    cd unimatelk
 
-```bash
-git clone --branch feature/unimatelk-revival https://github.com/kavisara-samarakoon/unimatelk.git
-cd unimatelk
-java -version
-```
+### Frontend Preview
 
-### 2. Configure a local development database
+    cd frontend
+    npm ci
+    npm run build
+    npm run preview -- --port 4184
 
-Create a dedicated local MySQL database named `unimatelk` and a dedicated application user named `unimatelk_app`, with the permissions needed for the application's schema and Flyway migrations. Use a unique local password, not a shared or production credential.
+Open http://127.0.0.1:4184/welcome/ in your browser.
 
-| Environment variable | Revival branch value |
+For development with hot reload:
+
+    npm run dev
+
+Authenticated application functionality requires a configured
+Spring Boot backend.
+
+See the [frontend development guide](frontend/README.md)
+for backend proxy and same-origin hosting requirements.
+
+### Database and Backend Configuration
+
+Normal application startup expects an appropriately prepared
+database schema. Automatic Flyway migration is disabled by default.
+
+Review these operational guides before configuring a database:
+
+- [One-shot migration runner](docs/operations/f04-c1-migration-runner.md)
+- [Database runtime grants](docs/operations/f04-c3-runtime-grants.md)
+- [Migration grant lifecycle](docs/operations/f04-c2-grant-lifecycle.md)
+- [Database recovery](docs/operations/f04-c4-database-recovery.md)
+
+Database configuration uses the following environment variables:
+
+| Variable | Purpose |
 | --- | --- |
-| `DB_URL` | Defaults to `jdbc:mysql://localhost:3306/unimatelk` |
-| `DB_USERNAME` | Defaults to `unimatelk_app` |
-| `DB_PASSWORD` | Required; supply privately in the environment |
+| DB_URL | JDBC connection URL |
+| DB_USERNAME | Database application account |
+| DB_PASSWORD | Private database password |
 
-In a Bash or Zsh shell, enter your password without placing it in shell history:
+The explicit local-migrate Spring profile supports local
+development migrations where appropriate.
 
-```bash
-read -r -s DB_PASSWORD
-export DB_PASSWORD
-```
+After preparing the schema and required application configuration,
+start the backend locally from the repository root:
 
-Enter the password when the first command waits for input. Flyway manages database schema migrations. Google OAuth2 is optional on the revival branch and requires separate private configuration if enabled.
+    ./mvnw spring-boot:run -Dspring-boot.run.arguments=--server.address=127.0.0.1
 
-### 3. Start the application
+Do not expose this development configuration publicly.
 
-With your local MySQL server running:
+Enforcing identity behavior requires the corresponding database
+cutover and configuration documented in the
+[identity rollout guide](docs/api/auth-b-rollout.md).
 
-```bash
-./mvnw spring-boot:run -Dspring-boot.run.arguments=--server.address=127.0.0.1
-```
+## Testing
 
-On Windows, use `mvnw.cmd` with equivalent environment configuration. Open [http://127.0.0.1:8080](http://127.0.0.1:8080) locally.
+Use isolated development databases and synthetic accounts.
 
-### 4. Run tests
+### Backend
 
-From the revival branch, review test configuration first and use an isolated development environment with no real user data.
+    ./mvnw test
 
-```bash
-./mvnw test
-node --test src/test/js/chat-security.test.mjs
-```
+Additional integration and enforcing-mode suites require their
+documented disposable database fixtures.
 
-The application is not intended for public exposure before security and deployment acceptance testing is complete.
+### Frontend
 
-## Development roadmap
+    cd frontend
+    npm ci
+    npm run typecheck
+    npm run lint
+    npm test
+    npm run build
+    npm run test:browser
 
-| Phase | Focus | Status |
-| --- | --- | --- |
-| 1 | Project recovery and baseline | Completed |
-| 2 | Core security foundation | Implemented; verification follow-ups remain |
-| 3 | Backend security and functionality | In progress |
-| 4 | Coastal Aurora UI/UX redesign with React and TypeScript | Planned |
-| 5 | Full integration and system testing | Planned |
-| 6 | Production preparation and deployment | Planned |
+Browser testing requires the appropriate installed browser
+and Playwright configuration.
 
-The planned **Coastal Aurora** interface will emphasize clean layouts, responsive navigation, soft peach and blue accents, accessible interactions, and light and dark modes. It is not yet implemented.
+### V1 Local Qualification
 
-## Security and privacy
+The independently accepted local V1 candidate recorded:
 
-The revival branch includes security improvements for CSRF handling, protected media access, image validation and storage, WebSocket authorization, and session lifecycle handling. Further authentication, authorization and end-to-end verification is in progress.
+| Qualification | Result |
+| --- | --- |
+| Backend test invocations | 617 passed |
+| Backend method identities | 378 |
+| Frontend unit tests | 33 passed |
+| Chromium and WebKit results | 79 passed |
+| Targeted accessibility and layout checks | 30 passed |
+| Database migrations | 22 successfully qualified |
 
-Never commit credentials, private OAuth configuration, environment files, database dumps, or runtime user uploads. Use synthetic accounts and images for local testing. Report potentially sensitive security findings privately to the maintainer rather than posting sensitive details in public issues.
+Browser results combine retained passes and focused final reruns.
+Accessibility coverage overlaps some browser scenarios.
+One Chromium-specific zoom test was intentionally skipped in WebKit.
+
+These are recorded local qualification results, not live CI
+results or production benchmarks.
+
+## Security and Privacy
+
+UniMateLK incorporates defense-in-depth controls across identity,
+application authorization, database privileges, private media,
+real-time communication and administrative operations.
+
+Operational documentation:
+
+- [Authentication and security](docs/api/auth-and-security.md)
+- [Identity rollout](docs/api/auth-b-rollout.md)
+- [Privileged auditing](docs/operations/sec02b-privileged-audit.md)
+- [Staff MFA](docs/operations/sec02c-staff-mfa.md)
+- [Security email](docs/operations/sec02d-security-notices.md)
+- [Notifications and abuse prevention](docs/operations/sec02e-notifications.md)
+- [Performance engineering](docs/operations/v1-performance.md)
+
+Never commit credentials, private configuration, authentication
+tokens, database dumps or runtime user uploads.
+
+Report sensitive security findings privately to the maintainer.
+
+## Documentation
+
+- [API endpoint inventory](docs/api-endpoint-inventory.md)
+- [Manual QA smoke checklist](docs/qa/manual-smoke-checklist.md)
+- [Profiles, preferences and matching](docs/api/profiles-preferences-matching.md)
+- [Connections and messaging](docs/api/friends-requests-messaging.md)
+- [Safety and administration](docs/api/safety-and-admin.md)
+
+The original endpoint inventory and manual smoke checklist preserve
+earlier contributor work. Consult current API contracts and
+implementation when historical documentation differs.
+
+## Development Roadmap
+
+| Milestone | Status |
+| --- | --- |
+| Project recovery and revival | Complete |
+| Coastal Aurora UI/UX redesign | Complete |
+| Authentication and identity security | Locally accepted |
+| Account lifecycle management | Locally accepted |
+| Database security and recovery | Locally accepted |
+| Staff MFA and privileged auditing | Locally accepted |
+| Security notices and notifications | Locally accepted |
+| Performance optimization | Locally accepted |
+| Integrated quality assurance | Locally accepted |
+| Production release preparation | Pending |
+| Deployment and controlled pilot | Pending |
+
+Production qualification includes hosting, HTTPS, database
+provider compatibility, SMTP delivery, native Safari,
+physical authenticators, operational security and backup recovery.
 
 ## Contributing
 
-- Use a fresh checkout of the current repository. Do not reuse old history or merge stale local branches.
-- Follow the base branch and scope agreed with the maintainer for your assigned issue.
-- Keep changes narrow and submit a pull request for review.
-- Include validation results and known limitations; do not claim tests passed without evidence.
-- Do not merge your own pull request without maintainer approval.
+- Use the branch and scope agreed with the maintainer.
+- Keep changes focused and independently reviewable.
+- Preserve historical database migrations.
+- Include actual validation results and known limitations.
+- Submit changes through pull requests.
+- Obtain maintainer approval before merging.
 
 ## Acknowledgments
 
-UniMateLK originated as a collaborative university group project. The original contributors' work forms the foundation of the ongoing revival.
+UniMateLK originated as a collaborative university group project.
+The original contributors' work forms the foundation of the
+application and its ongoing evolution.
 
-See the [contributors](https://github.com/kavisara-samarakoon/unimatelk/graphs/contributors) and [development issues](https://github.com/kavisara-samarakoon/unimatelk/issues) for project activity.
+See the [contributors](https://github.com/kavisara-samarakoon/unimatelk/graphs/contributors)
+and [development issues](https://github.com/kavisara-samarakoon/unimatelk/issues)
+for project history and activity.

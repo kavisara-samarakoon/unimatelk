@@ -25,7 +25,7 @@ async function refreshStatus() {
                 userPic.style.display = "none";
             }
 
-            adminLink.style.display = (data.role === "ADMIN") ? "inline-block" : "none";
+            adminLink.style.display = (data.approvedAdmin === true) ? "inline-block" : "none";
         } else {
             statusEl.textContent = "Not logged in. Click 'Login with Google'.";
             userLabel.textContent = "";

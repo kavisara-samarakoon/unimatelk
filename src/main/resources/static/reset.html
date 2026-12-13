@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8"/>
+  <meta name="referrer" content="no-referrer"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>UniMateLK - Reset Password</title>
   <link rel="stylesheet" href="/css/auth.css"/>
@@ -18,9 +19,6 @@
 
 <main class="page">
 
-  <!-- ✅ NAVBAR MUST BE INSIDE .page -->
-  <div id="navbarMount"></div>
-
   <div class="glass-shell" style="width:min(520px,96vw); height:auto;">
     <section class="panel" style="position:relative; width:100%;">
       <div class="panel-inner" style="padding:36px;">
@@ -30,12 +28,12 @@
         <form id="resetForm" class="form">
           <label class="field">
             <span>New Password</span>
-            <input id="newPassword" type="password" placeholder="New password"/>
+            <input id="newPassword" type="password" required autocomplete="new-password" placeholder="New password"/>
           </label>
 
           <label class="field">
             <span>Confirm Password</span>
-            <input id="confirmPassword" type="password" placeholder="Confirm password"/>
+            <input id="confirmPassword" type="password" required autocomplete="new-password" placeholder="Confirm password"/>
           </label>
 
           <button class="primary" type="submit">RESET</button>
@@ -51,14 +49,7 @@
   <div class="toast" id="toast"></div>
 </main>
 
-<!-- ✅ Mount navbar explicitly -->
-<script type="module">
-  import { mountNavbar } from "/js/navbar.js";
-  mountNavbar();
-</script>
-
-<!-- ✅ Your reset logic -->
-<script src="/js/reset.js"></script>
+<script type="module" src="/js/reset.js"></script>
 
 </body>
 </html>

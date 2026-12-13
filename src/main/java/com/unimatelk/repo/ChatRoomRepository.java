@@ -18,4 +18,9 @@ public interface ChatRoomRepository extends JpaRepository<ChatRoom, Long> {
             """
     )
     List<ChatRoom> findRoomsForUser(@Param("user") AppUser user);
+
+    @Query(value = """
+            SELECT id FROM chat_rooms WHERE id IN (:ids) AND archived_at IS NULL ORDER BY id FOR SHARE
+            """, nativeQuery = true)
+    List<Long> shareLiveRooms(@Param("ids") List<Long> roomIds);
 }

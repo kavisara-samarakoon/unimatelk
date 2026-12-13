@@ -44,6 +44,20 @@
                         <p class="section-title">Lifestyle Preferences</p>
                     </div>
 
+                    <form id="roommateAvailability" aria-labelledby="roommateAvailabilityTitle">
+                        <h2 id="roommateAvailabilityTitle">Roommate availability</h2>
+                        <p>While paused, roommate suggestions and new roommate requests stop. Pending roommate requests wait for both students to be seeking.</p>
+                        <label for="roommateAvailabilityState">Roommate search status</label>
+                        <select id="roommateAvailabilityState" disabled>
+                            <option value="SEEKING">Seeking roommate</option>
+                            <option value="PAUSED">Paused</option>
+                        </select>
+                        <button class="btn secondary" id="roommateAvailabilitySave" type="submit" disabled>Save availability</button>
+                        <button class="btn secondary" id="roommateAvailabilityRetry" type="button" hidden>Retry availability</button>
+                        <p id="roommateAvailabilityStatus" role="status">Loading roommate availability…</p>
+                    </form>
+                    <div class="divider"></div>
+
                     <div class="grid two pref-grid">
                         <div>
                             <label for="sleepSchedule">Sleep Schedule</label>

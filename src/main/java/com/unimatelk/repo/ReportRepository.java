@@ -3,6 +3,7 @@ package com.unimatelk.repo;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.Report;
 import com.unimatelk.domain.ReportStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.*;
 import org.springframework.data.jpa.repository.*;
 import org.springframework.data.repository.query.Param;
@@ -11,6 +12,13 @@ import java.time.Instant;
 import java.util.Optional;
 
 public interface ReportRepository extends JpaRepository<Report, Long> {
+
+    @Query("select r.reported.id from Report r where r.id = :id")
+    Optional<Long> findReportedAccountId(@Param("id") long id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from Report r where r.id = :id")
+    Optional<Report> findByIdForUpdate(@Param("id") Long id);
 
     // Used by SafetyService
     Optional<Report> findByReporterAndReported(AppUser reporter, AppUser reported);

@@ -8,12 +8,15 @@ import com.unimatelk.repo.BlockRepository;
 import com.unimatelk.repo.PreferenceRepository;
 import com.unimatelk.repo.ProfileRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
 public class MatchingService {
+    private static final int TOTAL_PREFERENCES = 7;
+    private static final int MINIMUM_COMPARABLE_PREFERENCES = 3;
 
     private final ProfileRepository profileRepo;
     private final PreferenceRepository prefRepo;
@@ -25,12 +28,12 @@ public class MatchingService {
         this.blockRepo = blockRepo;
     }
 
+    @Transactional(readOnly = true)
     public MatchDtos.FeedResponse getFeed(
             AppUser me,
             String campus,
             String degree,
             Integer year,
-            String genderPref,
             String keyword,
             int page,
             int size
@@ -38,14 +41,18 @@ public class MatchingService {
 
         if (page < 0) page = 0;
         if (size <= 0 || size > 50) size = 10;
+        if (!me.isRoommateSeeking()) return new MatchDtos.FeedResponse(List.of(), page, size, 0, true);
+
+        Profile myProfile = profileRepo.findByUser(me).orElse(null);
+        String gender = roommateGender(myProfile);
+        if (gender == null) return new MatchDtos.FeedResponse(List.of(), page, size, 0, false);
 
         // block filtering: users I blocked + users who blocked me
         Set<Long> blockedIds = new HashSet<>();
         blockedIds.addAll(blockRepo.findBlockedIdsByBlocker(me));
         blockedIds.addAll(blockRepo.findBlockerIdsWhoBlocked(me));
 
-        Profile myProfile = profileRepo.findByUser(me).orElse(null);
-        String defaultCampus = myProfile != null ? myProfile.getCampus() : null;
+        String defaultCampus = myProfile.getCampus();
         String effectiveCampus = (campus != null && !campus.isBlank()) ? campus : defaultCampus;
 
         Preference myPref = prefRepo.findByUser(me).orElse(null);
@@ -53,67 +60,65 @@ public class MatchingService {
         List<MatchDtos.MatchCard> all = profileRepo.findAll().stream()
                 .filter(p -> p.getUser() != null)
                 .filter(p -> !Objects.equals(p.getUser().getId(), me.getId()))
-                .filter(p -> "ACTIVE".equalsIgnoreCase(p.getUser().getStatus()))
+                .filter(p -> "ACTIVE".equals(p.getUser().getStatus()))
+                .filter(p -> p.getUser().isRoommateSeeking())
                 .filter(p -> !blockedIds.contains(p.getUser().getId()))
                 .filter(p -> effectiveCampus == null || effectiveCampus.isBlank() ||
-                        p.getCampus() != null && p.getCampus().equalsIgnoreCase(effectiveCampus))
+                        (p.getCampus() != null && p.getCampus().trim().equalsIgnoreCase(effectiveCampus.trim())))
                 .filter(p -> degree == null || degree.isBlank() ||
-                        p.getDegree() != null && p.getDegree().toLowerCase().contains(degree.toLowerCase()))
+                        (p.getDegree() != null && p.getDegree().toLowerCase().contains(degree.trim().toLowerCase())))
                 .filter(p -> year == null || Objects.equals(p.getYearOfStudy(), year))
-                .filter(p -> genderCompatible(myProfile, p, genderPref))
+                .filter(p -> RoommateEligibility.allows(gender, roommateGender(p)))
                 .filter(p -> keyword == null || keyword.isBlank() || matchesKeyword(p, keyword))
-                .map(p -> toCard(p, myProfile, myPref))
-                .sorted(Comparator.comparingInt(MatchDtos.MatchCard::matchPercent).reversed())
+                .map(p -> toCard(p, myPref))
+                .sorted(Comparator.comparing(MatchDtos.MatchCard::matchPercent,
+                                Comparator.nullsLast(Comparator.reverseOrder()))
+                        .thenComparingInt(card -> card.matchPercent() == null ? 0 : -card.comparablePreferenceCount())
+                        .thenComparing(MatchDtos.MatchCard::userId, Comparator.nullsLast(Comparator.naturalOrder())))
                 .collect(Collectors.toList());
 
         long total = all.size();
-        int from = Math.min(page * size, all.size());
-        int to = Math.min(from + size, all.size());
+        int from = (int) Math.min((long) page * size, total);
+        int to = (int) Math.min((long) from + size, total);
         List<MatchDtos.MatchCard> items = all.subList(from, to);
 
-        return new MatchDtos.FeedResponse(items, page, size, total);
+        return new MatchDtos.FeedResponse(items, page, size, total, false);
     }
 
-    public MatchDtos.ExplainResponse explain(AppUser me, Profile otherProfile) {
-        Profile myProfile = profileRepo.findByUser(me).orElse(null);
+    @Transactional(readOnly = true)
+    public MatchDtos.ExplainResponse explain(AppUser me, Long userId) {
+        if (!me.isRoommateSeeking() || Objects.equals(userId, me.getId())) {
+            throw new IllegalArgumentException("Profile not found");
+        }
+
+        String gender = roommateGender(profileRepo.findByUser(me).orElse(null));
+        Profile otherProfile = profileRepo.findByUserId(userId).orElse(null);
+        if (!RoommateEligibility.allows(gender, roommateGender(otherProfile))
+                || otherProfile.getUser() == null
+                || !"ACTIVE".equals(otherProfile.getUser().getStatus())
+                || !otherProfile.getUser().isRoommateSeeking()
+                || blockRepo.existsEitherDirection(me, otherProfile.getUser())) {
+            throw new IllegalArgumentException("Profile not found");
+        }
         Preference myPref = prefRepo.findByUser(me).orElse(null);
         MatchResult r = computeScore(myPref, prefRepo.findByUser(otherProfile.getUser()).orElse(null));
-        return new MatchDtos.ExplainResponse(otherProfile.getUser().getId(), r.percent, r.reasons);
+        return new MatchDtos.ExplainResponse(otherProfile.getUser().getId(),
+                r.percent(), r.comparableCount(), TOTAL_PREFERENCES, r.reasons());
     }
 
     private boolean matchesKeyword(Profile p, String keyword) {
-        String k = keyword.toLowerCase();
-        return (p.getDegree() != null && p.getDegree().toLowerCase().contains(k))
+        String k = keyword.trim().toLowerCase();
+        return (p.getUser().getName() != null && p.getUser().getName().toLowerCase().contains(k))
+                || (p.getDegree() != null && p.getDegree().toLowerCase().contains(k))
                 || (p.getBio() != null && p.getBio().toLowerCase().contains(k))
                 || (p.getCampus() != null && p.getCampus().toLowerCase().contains(k));
     }
 
-    private boolean genderCompatible(Profile myProfile, Profile other, String overrideMyGenderPref) {
-        // If profile isn't set yet, don't filter by gender.
-        if (myProfile == null) return true;
-
-        String myGender = myProfile.getGender();
-        String myGenderPref = (overrideMyGenderPref != null && !overrideMyGenderPref.isBlank())
-                ? overrideMyGenderPref
-                : myProfile.getGenderPreference();
-
-        // Rule:
-        //  - other.gender must match my gender preference
-        //  - my.gender must match other's gender preference
-        boolean ok1 = prefers(myGenderPref, other.getGender());
-        boolean ok2 = prefers(other.getGenderPreference(), myGender);
-        return ok1 && ok2;
+    private static String roommateGender(Profile profile) {
+        return profile == null ? null : RoommateEligibility.declaredGender(profile.getGender());
     }
 
-    private boolean prefers(String genderPref, String candidateGender) {
-        if (genderPref == null || genderPref.isBlank()) return true;
-        String gp = genderPref.trim().toLowerCase();
-        if (gp.equals("any") || gp.equals("all")) return true;
-        if (candidateGender == null) return false;
-        return candidateGender.trim().equalsIgnoreCase(genderPref.trim());
-    }
-
-    private MatchDtos.MatchCard toCard(Profile p, Profile myProfile, Preference myPref) {
+    private MatchDtos.MatchCard toCard(Profile p, Preference myPref) {
         Preference otherPref = prefRepo.findByUser(p.getUser()).orElse(null);
         MatchResult r = computeScore(myPref, otherPref);
         return new MatchDtos.MatchCard(
@@ -124,106 +129,66 @@ public class MatchingService {
                 p.getYearOfStudy(),
                 p.getGender(),
                 p.getProfilePhotoPath(),
-                r.percent,
-                r.reasons
+                r.percent(),
+                r.comparableCount(),
+                TOTAL_PREFERENCES,
+                r.reasons()
         );
     }
 
-    private static class FeatureScore {
-        String label;
-        int points; // 0..weight
-        String reason;
-    }
+    private record FeatureScore(int weight, int points, String reason) {}
 
-    private static class MatchResult {
-        int percent;
-        List<String> reasons;
-    }
+    private record MatchResult(Integer percent, int comparableCount, List<String> reasons) {}
 
-    private MatchResult computeScore(Preference a, Preference b) {
-        // Defaults when not filled yet
-        int aSleep = safe1to5(a != null ? a.getSleepSchedule() : null);
-        int bSleep = safe1to5(b != null ? b.getSleepSchedule() : null);
+    private static MatchResult computeScore(Preference a, Preference b) {
+        if (a == null || b == null) return new MatchResult(null, 0, List.of());
 
-        int aClean = safe1to5(a != null ? a.getCleanliness() : null);
-        int bClean = safe1to5(b != null ? b.getCleanliness() : null);
+        List<FeatureScore> comparable = new ArrayList<>(TOTAL_PREFERENCES);
+        addScale(comparable, "sleep schedule", a.getSleepSchedule(), b.getSleepSchedule(), 20);
+        addScale(comparable, "cleanliness", a.getCleanliness(), b.getCleanliness(), 20);
+        addScale(comparable, "noise tolerance", a.getNoiseTolerance(), b.getNoiseTolerance(), 15);
+        addScale(comparable, "guest frequency", a.getGuests(), b.getGuests(), 15);
+        addBoolean(comparable, "smoking", a.getSmokingOk(), b.getSmokingOk(), 10);
+        addBoolean(comparable, "drinking", a.getDrinkingOk(), b.getDrinkingOk(), 10);
+        addScale(comparable, "social energy", a.getIntrovert(), b.getIntrovert(), 10);
 
-        int aNoise = safe1to5(a != null ? a.getNoiseTolerance() : null);
-        int bNoise = safe1to5(b != null ? b.getNoiseTolerance() : null);
+        Integer percent = null;
+        if (comparable.size() >= MINIMUM_COMPARABLE_PREFERENCES) {
+            int earned = comparable.stream().mapToInt(FeatureScore::points).sum();
+            int maximum = comparable.stream().mapToInt(FeatureScore::weight).sum();
+            percent = (int) Math.round(100.0 * earned / maximum);
+        }
 
-        int aGuests = safe1to5(a != null ? a.getGuests() : null);
-        int bGuests = safe1to5(b != null ? b.getGuests() : null);
-
-        Boolean aSmoke = a != null ? a.getSmokingOk() : null;
-        Boolean bSmoke = b != null ? b.getSmokingOk() : null;
-
-        Boolean aDrink = a != null ? a.getDrinkingOk() : null;
-        Boolean bDrink = b != null ? b.getDrinkingOk() : null;
-
-        int aIntro = safe1to5(a != null ? a.getIntrovert() : null);
-        int bIntro = safe1to5(b != null ? b.getIntrovert() : null);
-
-        List<FeatureScore> feats = new ArrayList<>();
-
-        feats.add(scale("Sleep schedule", aSleep, bSleep, 20));
-        feats.add(scale("Cleanliness", aClean, bClean, 20));
-        feats.add(scale("Noise tolerance", aNoise, bNoise, 15));
-        feats.add(scale("Guest comfort", aGuests, bGuests, 15));
-        feats.add(boolMatch("Smoking", aSmoke, bSmoke, 10));
-        feats.add(boolMatch("Drinking", aDrink, bDrink, 10));
-        feats.add(scale("Personality", aIntro, bIntro, 10));
-
-        int total = feats.stream().mapToInt(f -> f.points).sum();
-
-        // choose top 3 reasons
-        List<String> why = feats.stream()
-                .sorted(Comparator.comparingInt((FeatureScore f) -> f.points).reversed())
+        List<String> reasons = comparable.stream()
+                .sorted(Comparator.comparingInt(FeatureScore::points).reversed())
                 .limit(3)
-                .map(f -> f.reason)
-                .collect(Collectors.toList());
-
-        MatchResult r = new MatchResult();
-        r.percent = Math.max(0, Math.min(100, total));
-        r.reasons = why;
-        return r;
+                .map(FeatureScore::reason)
+                .toList();
+        return new MatchResult(percent, comparable.size(), reasons);
     }
 
-    private FeatureScore scale(String label, int a, int b, int weight) {
-        int diff = Math.abs(a - b); // 0..4
-        double similarity = 1.0 - (diff / 4.0); // 1..0
-        int points = (int) Math.round(similarity * weight);
+    private static void addScale(List<FeatureScore> comparable, String label, Integer a, Integer b, int weight) {
+        if (!validScale(a) || !validScale(b)) return;
 
-        FeatureScore f = new FeatureScore();
-        f.label = label;
-        f.points = points;
+        int diff = Math.abs(a - b);
+        int points = (int) Math.round((1.0 - diff / 4.0) * weight);
+        String reason;
+        if (diff <= 1) reason = "✅ Similar " + label;
+        else if (diff == 2) reason = "👍 Compatible " + label;
+        else reason = "🙂 Some differences in " + label;
 
-        if (diff <= 1) f.reason = "✅ Similar " + label.toLowerCase();
-        else if (diff == 2) f.reason = "👍 Compatible " + label.toLowerCase();
-        else f.reason = "🙂 Some differences in " + label.toLowerCase();
-
-        return f;
+        comparable.add(new FeatureScore(weight, points, reason));
     }
 
-    private FeatureScore boolMatch(String label, Boolean a, Boolean b, int weight) {
-        // If any side missing, treat as neutral
-        double similarity;
-        if (a == null || b == null) similarity = 0.7;
-        else similarity = Objects.equals(a, b) ? 1.0 : 0.0;
-
-        int points = (int) Math.round(similarity * weight);
-        FeatureScore f = new FeatureScore();
-        f.label = label;
-        f.points = points;
-        if (similarity >= 1.0) f.reason = "✅ Same " + label.toLowerCase() + " preference";
-        else if (similarity >= 0.7) f.reason = "👍 " + label + " preference not set (neutral)";
-        else f.reason = "⚠️ Different " + label.toLowerCase() + " preference";
-        return f;
+    private static boolean validScale(Integer value) {
+        return value != null && value >= 1 && value <= 5;
     }
 
-    private int safe1to5(Integer v) {
-        if (v == null) return 3;
-        if (v < 1) return 1;
-        if (v > 5) return 5;
-        return v;
+    private static void addBoolean(List<FeatureScore> comparable, String label, Boolean a, Boolean b, int weight) {
+        if (a == null || b == null) return;
+
+        boolean same = a.equals(b);
+        String reason = (same ? "✅ Same " : "⚠️ Different ") + label + " preference";
+        comparable.add(new FeatureScore(weight, same ? weight : 0, reason));
     }
 }

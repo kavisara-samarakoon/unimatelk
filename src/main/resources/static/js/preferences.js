@@ -89,6 +89,56 @@ async function save() {
     setMsg("Saved.", "success");
 }
 
+function bindAvailability() {
+    const form = el("roommateAvailability");
+    const field = el("roommateAvailabilityState");
+    const button = el("roommateAvailabilitySave");
+    const retry = el("roommateAvailabilityRetry");
+    const status = el("roommateAvailabilityStatus");
+    const endpoint = "/api/my/roommate-availability";
+    let saved;
+
+    async function loadAvailability() {
+        retry.hidden = true;
+        status.textContent = "Loading roommate availability…";
+        try {
+            const { state } = await apiFetch(endpoint);
+            if (state !== "SEEKING" && state !== "PAUSED") throw new Error("Invalid availability response");
+            saved = field.value = state;
+            field.disabled = false;
+            status.textContent = "";
+        } catch {
+            retry.hidden = false;
+            status.textContent = "Couldn’t load roommate availability.";
+        }
+    }
+
+    field.addEventListener("change", () => {
+        button.disabled = field.value === saved;
+        status.textContent = "";
+    });
+    retry.addEventListener("click", loadAvailability);
+    form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (button.disabled || field.value === saved) return;
+        const state = field.value;
+        button.disabled = field.disabled = true;
+        status.textContent = "Saving availability…";
+        try {
+            const response = await apiFetch(endpoint, { method: "PUT", body: { state } });
+            if (response?.state !== state) throw new Error("Invalid availability response");
+            saved = state;
+            status.textContent = state === "PAUSED" ? "Roommate search paused." : "Roommate search resumed.";
+        } catch {
+            status.textContent = "Couldn’t confirm the change. Try saving again or reload to check your availability.";
+        } finally {
+            field.disabled = false;
+            button.disabled = field.value === saved;
+        }
+    });
+    void loadAvailability();
+}
+
 function goLogin() {
     window.location.href = "/oauth2/authorization/google";
 }
@@ -103,6 +153,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         goLogin();
         return;
     }
+
+    bindAvailability();
 
     try {
         await load();

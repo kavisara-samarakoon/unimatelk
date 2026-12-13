@@ -1,8 +1,11 @@
 package com.unimatelk.domain;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
+import org.hibernate.annotations.DynamicUpdate;
 
 @Entity
+@DynamicUpdate
 @Table(name = "profiles")
 public class Profile {
 
@@ -44,11 +47,38 @@ public class Profile {
     @Column(name = "instagram_url", length = 300)
     private String instagramUrl;
 
+    @JsonIgnore
+    @Column(name = "whatsapp_number", length = 16)
+    private String whatsappNumber;
+
+    @JsonIgnore
+    @Column(name = "contact_email", length = 254)
+    private String contactEmail;
+
+    @JsonIgnore
+    @Column(name = "x_url", length = 300)
+    private String xUrl;
+
+    @JsonIgnore
+    @Column(name = "share_whatsapp", nullable = false)
+    private boolean shareWhatsapp;
+
+    @JsonIgnore
+    @Column(name = "share_contact_email", nullable = false)
+    private boolean shareContactEmail;
+
+    @JsonIgnore
+    @Column(name = "share_x", nullable = false)
+    private boolean shareX;
+
     @Column(name = "profile_photo_path", length = 500)
     private String profilePhotoPath;
 
     @Column(name = "cover_photo_path", length = 500)
     private String coverPhotoPath;
+
+    @Column(name = "contact_visible", nullable = false)
+    private boolean contactVisible = false;
 
     public Long getId() { return id; }
 
@@ -85,9 +115,19 @@ public class Profile {
     public String getInstagramUrl() { return instagramUrl; }
     public void setInstagramUrl(String instagramUrl) { this.instagramUrl = instagramUrl; }
 
+    public String getWhatsappNumber() { return whatsappNumber; }
+    public String getContactEmail() { return contactEmail; }
+    public String getXUrl() { return xUrl; }
+    public boolean isShareWhatsapp() { return shareWhatsapp; }
+    public boolean isShareContactEmail() { return shareContactEmail; }
+    public boolean isShareX() { return shareX; }
+
     public String getProfilePhotoPath() { return profilePhotoPath; }
     public void setProfilePhotoPath(String profilePhotoPath) { this.profilePhotoPath = profilePhotoPath; }
 
     public String getCoverPhotoPath() { return coverPhotoPath; }
     public void setCoverPhotoPath(String coverPhotoPath) { this.coverPhotoPath = coverPhotoPath; }
+
+    public boolean isContactVisible() { return contactVisible; }
+    public void setContactVisible(boolean contactVisible) { this.contactVisible = contactVisible; }
 }

@@ -2,24 +2,21 @@ package com.unimatelk.api;
 
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.service.CurrentUserService;
+import com.unimatelk.service.ProfilePhotoService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
-import org.springframework.beans.factory.annotation.Value;
+import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.oauth2.core.user.OAuth2User;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
+import java.util.function.UnaryOperator;
 
 @RestController
 @RequestMapping("/api/my/profile")
@@ -30,22 +27,11 @@ public class MyProfileController {
     @PersistenceContext
     private EntityManager em;
 
-    @Value("${app.uploads-dir:./uploads}")
-    private String uploadsDir;
+    private final ProfilePhotoService photos;
 
-    public MyProfileController(CurrentUserService currentUserService) {
+    public MyProfileController(CurrentUserService currentUserService, ProfilePhotoService photos) {
         this.currentUserService = currentUserService;
-    }
-
-    private AppUser requireMe(Authentication auth) {
-        if (auth == null || !auth.isAuthenticated()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not logged in");
-        }
-        Object principal = auth.getPrincipal();
-        if (!(principal instanceof OAuth2User oauth2User)) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Not an OAuth session");
-        }
-        return currentUserService.requireUser(oauth2User);
+        this.photos = photos;
     }
 
     /**
@@ -102,7 +88,8 @@ public class MyProfileController {
         try {
             List<?> rows = em.createNativeQuery("""
                     SELECT campus, faculty, degree, year_of_study, gender, gender_preference, move_in_month,
-                           bio, profile_photo_path, cover_photo_path, contact_visible, phone, facebook_url, instagram_url
+                           bio, profile_photo_path, cover_photo_path, contact_visible, phone, facebook_url, instagram_url,
+                           whatsapp_number, contact_email, x_url, share_whatsapp, share_contact_email, share_x
                     FROM profiles
                     WHERE user_id = ?
                     LIMIT 1
@@ -186,7 +173,7 @@ public class MyProfileController {
     @GetMapping
     @Transactional
     public ProfileDtos.MyProfile getMyProfile(Authentication auth) {
-        AppUser me = requireMe(auth);
+        AppUser me = currentUserService.requireWriter(auth);
         Long userId = me.getId();
 
         ensureProfileRow(userId);
@@ -216,38 +203,96 @@ public class MyProfileController {
         String phone = s(p[11]);
         String facebookUrl = s(p[12]);
         String instagramUrl = s(p[13]);
-
-        if (profilePhotoPath == null) profilePhotoPath = userPicture;
+        boolean hasNewContacts = p.length > 14;
 
         return new ProfileDtos.MyProfile(
                 userId, name,
                 campus, faculty, degree, yearOfStudy,
                 gender, genderPreference, moveInMonth,
                 bio,
-                profilePhotoPath,
+                profilePhotoPath == null ? userPicture : profilePhotoPath,
                 coverPhotoPath,
+                profilePhotoPath != null && !profilePhotoPath.isBlank(),
                 contactVisible,
                 phone,
                 facebookUrl,
-                instagramUrl
+                instagramUrl,
+                hasNewContacts ? s(p[14]) : null,
+                hasNewContacts ? s(p[15]) : null,
+                hasNewContacts ? s(p[16]) : null,
+                hasNewContacts && b(p[17]),
+                hasNewContacts && b(p[18]),
+                hasNewContacts && b(p[19])
         );
+    }
+
+    private static String normalizeContact(Map<String, String> errors, String field, String value,
+                                           UnaryOperator<String> normalize, String message) {
+        if (value == null) return null;
+        if (value.isBlank() && !ProfileContactValues.hasControls(value)) return null;
+        String normalized = normalize.apply(value);
+        if (normalized == null) errors.put(field, message);
+        return normalized;
+    }
+
+    private void updateNewContacts(Long userId, ProfileDtos.UpsertProfileRequest req) {
+        if (req.whatsappNumber() == null && req.contactEmail() == null && req.xUrl() == null
+                && req.shareWhatsapp() == null && req.shareContactEmail() == null && req.shareX() == null) return;
+
+        Map<String, String> errors = new LinkedHashMap<>();
+        String whatsapp = normalizeContact(errors, "whatsappNumber", req.whatsappNumber(), ProfileContactValues::whatsapp,
+                "Enter a WhatsApp number with a country code, such as +94 77 123 4567.");
+        String email = normalizeContact(errors, "contactEmail", req.contactEmail(), ProfileContactValues::email,
+                "Enter a valid email address, such as name@example.com.");
+        String xUrl = normalizeContact(errors, "xUrl", req.xUrl(), ProfileContactValues::xUrl,
+                "Enter an HTTPS profile URL from x.com or twitter.com.");
+        if (!errors.isEmpty()) throw new ProfileContactValues.InvalidContacts(errors);
+
+        // The existing ensureProfileRow write holds this row's lock for the entire save.
+        Object[] previous = (Object[]) em.createNativeQuery("""
+                SELECT whatsapp_number, contact_email, x_url, share_whatsapp, share_contact_email, share_x
+                FROM profiles WHERE user_id = ? FOR UPDATE
+                """).setParameter(1, userId).getSingleResult();
+        var nextWhatsapp = new ProfileContactValues.Value(s(previous[0]), b(previous[3]))
+                .update(req.whatsappNumber(), whatsapp, req.shareWhatsapp());
+        var nextEmail = new ProfileContactValues.Value(s(previous[1]), b(previous[4]))
+                .update(req.contactEmail(), email, req.shareContactEmail());
+        var nextX = new ProfileContactValues.Value(s(previous[2]), b(previous[5]))
+                .update(req.xUrl(), xUrl, req.shareX());
+        em.createNativeQuery("""
+                UPDATE profiles SET whatsapp_number = ?, contact_email = ?, x_url = ?,
+                    share_whatsapp = ?, share_contact_email = ?, share_x = ?
+                WHERE user_id = ?
+                """)
+                .setParameter(1, nextWhatsapp.value())
+                .setParameter(2, nextEmail.value())
+                .setParameter(3, nextX.value())
+                .setParameter(4, nextWhatsapp.shared())
+                .setParameter(5, nextEmail.shared())
+                .setParameter(6, nextX.shared())
+                .setParameter(7, userId)
+                .executeUpdate();
     }
 
     @PutMapping
     @Transactional
     public ProfileDtos.MyProfile updateMyProfile(Authentication auth,
-                                                 @RequestBody ProfileDtos.UpsertProfileRequest req) {
-        AppUser me = requireMe(auth);
+                                                 @Valid @RequestBody ProfileDtos.UpsertProfileRequest req) {
+        AppUser me = currentUserService.requireWriter(auth);
+        ProfileContactValues.validateSocialLinks(req);
         Long userId = me.getId();
 
-        ensureProfileRow(userId);
-
+        // Keep lock acquisition order consistent (users -> profiles) when updating name.
         if (req.name() != null && !req.name().isBlank()) {
             em.createNativeQuery("UPDATE users SET name = ? WHERE id = ?")
                     .setParameter(1, req.name().trim())
                     .setParameter(2, userId)
                     .executeUpdate();
         }
+
+        ensureProfileRow(userId);
+
+        updateNewContacts(userId, req);
 
         if (req.campus() != null) {
             em.createNativeQuery("UPDATE profiles SET campus = ? WHERE user_id = ?")
@@ -282,6 +327,27 @@ public class MyProfileController {
                     .executeUpdate();
         }
 
+        if (req.gender() != null) {
+            em.createNativeQuery("UPDATE profiles SET gender = ? WHERE user_id = ?")
+                    .setParameter(1, req.gender().trim())
+                    .setParameter(2, userId)
+                    .executeUpdate();
+        }
+
+        if (req.genderPreference() != null) {
+            em.createNativeQuery("UPDATE profiles SET gender_preference = ? WHERE user_id = ?")
+                    .setParameter(1, req.genderPreference().trim())
+                    .setParameter(2, userId)
+                    .executeUpdate();
+        }
+
+        if (req.moveInMonth() != null) {
+            em.createNativeQuery("UPDATE profiles SET move_in_month = ? WHERE user_id = ?")
+                    .setParameter(1, req.moveInMonth().trim())
+                    .setParameter(2, userId)
+                    .executeUpdate();
+        }
+
         if (req.bio() != null) {
             em.createNativeQuery("UPDATE profiles SET bio = ? WHERE user_id = ?")
                     .setParameter(1, req.bio().trim())
@@ -296,62 +362,41 @@ public class MyProfileController {
                     .executeUpdate();
         }
 
-        return getMyProfile(auth);
-    }
-
-    @PostMapping("/photo")
-    @Transactional
-    public Map<String, String> uploadProfilePhoto(Authentication auth,
-                                                  @RequestParam(value = "file", required = false) MultipartFile file,
-                                                  @RequestParam(value = "image", required = false) MultipartFile image,
-                                                  @RequestParam(value = "photo", required = false) MultipartFile photo) {
-        AppUser me = requireMe(auth);
-        Long userId = me.getId();
-
-        ensureProfileRow(userId);
-
-        MultipartFile f = file != null ? file : (image != null ? image : photo);
-        if (f == null || f.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No file uploaded");
+        if (req.facebookUrl() != null) {
+            em.createNativeQuery("UPDATE profiles SET facebook_url = ? WHERE user_id = ?")
+                    .setParameter(1, req.facebookUrl().trim())
+                    .setParameter(2, userId)
+                    .executeUpdate();
         }
 
-        try {
-            Path dir = Paths.get(uploadsDir);
-            Files.createDirectories(dir);
+        if (req.instagramUrl() != null) {
+            em.createNativeQuery("UPDATE profiles SET instagram_url = ? WHERE user_id = ?")
+                    .setParameter(1, req.instagramUrl().trim())
+                    .setParameter(2, userId)
+                    .executeUpdate();
+        }
 
-            String original = f.getOriginalFilename() == null ? "photo" : f.getOriginalFilename();
-            String ext = "";
-            int idx = original.lastIndexOf('.');
-            if (idx >= 0) ext = original.substring(idx).toLowerCase();
-            if (!(ext.equals(".jpg") || ext.equals(".jpeg") || ext.equals(".png") || ext.equals(".webp"))) {
-                ext = ".png";
-            }
-
-            String filename = "profile_" + userId + "_" + UUID.randomUUID() + ext;
-            Path target = dir.resolve(filename);
-
-            Files.copy(f.getInputStream(), target, StandardCopyOption.REPLACE_EXISTING);
-
-            String urlPath = "/uploads/" + filename;
-
-            // profile_photo_path should exist in your schema, but keep safe anyway
+        if (req.contactVisible() != null) {
             try {
-                em.createNativeQuery("UPDATE profiles SET profile_photo_path = ? WHERE user_id = ?")
-                        .setParameter(1, urlPath)
+                em.createNativeQuery("UPDATE profiles SET contact_visible = ? WHERE user_id = ?")
+                        .setParameter(1, req.contactVisible() ? 1 : 0)
                         .setParameter(2, userId)
                         .executeUpdate();
             } catch (Exception e) {
                 if (!isUnknownColumn(e)) throw e;
             }
-
-            em.createNativeQuery("UPDATE users SET picture_url = ? WHERE id = ?")
-                    .setParameter(1, urlPath)
-                    .setParameter(2, userId)
-                    .executeUpdate();
-
-            return Map.of("url", urlPath);
-        } catch (Exception e) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Upload failed");
         }
+
+        return getMyProfile(auth);
+    }
+
+    @PostMapping("/photo")
+    public Map<String, String> uploadProfilePhoto(Authentication auth,
+                                                  @RequestParam(value = "file", required = false) MultipartFile file,
+                                                  @RequestParam(value = "image", required = false) MultipartFile image,
+                                                  @RequestParam(value = "photo", required = false) MultipartFile photo) {
+        AppUser me = currentUserService.requireUser(auth);
+        MultipartFile selected = file != null ? file : (image != null ? image : photo);
+        return Map.of("url", photos.uploadPortrait(me, selected, true));
     }
 }

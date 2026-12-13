@@ -1,0 +1,7 @@
+# V1 performance changes
+
+In production builds, secondary workspace routes load their own code on demand. Landing, sign-in and frequently used workspace routes remain eager after the first measurement showed a delay on cold workspace visits. Friends and Requests both use the same Connections module. The router presents an accessible loading state while a secondary route chunk loads. The route boundary preserves session authorization, private API caching policy and visual assets.
+
+Administrative directory pages at offsets of 1,000 or greater select the ordered ID window before materializing the account rows. Shallow pages retain the existing query. Both paths share the same literal substring, role and status predicates. Counts and page numbers stay exact, and authorization and audit-before-disclosure remain at the same boundary. This change needs no new migration or privilege. Arbitrary substring searches still scan matching candidates. Evaluate prefix-only or external search separately if production measurements warrant a policy change.
+
+Local comparison uses the same disposable database, seeded directory and chat history, JVM memory flags, Chromium viewport and synthetic network settings for both builds. Public landing, dashboard, notifications and chat are sampled independently from cold browser contexts. The qualification records timing ranges and negative results. Live traffic patterns, long-duration soak and provider-specific timing remain unmeasured.

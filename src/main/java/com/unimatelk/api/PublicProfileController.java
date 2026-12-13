@@ -1,12 +1,15 @@
 package com.unimatelk.api;
 
+import com.unimatelk.audit.AuditEvent.Action;
+import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.Profile;
 import com.unimatelk.repo.ProfileRepository;
+import com.unimatelk.service.AdminAuthorization;
 import com.unimatelk.service.CurrentUserService;
 import com.unimatelk.service.MatchRequestService;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.core.user.OAuth2User;
+import com.unimatelk.service.ProfileVisibility;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -16,34 +19,57 @@ public class PublicProfileController {
     private final CurrentUserService current;
     private final ProfileRepository profileRepo;
     private final MatchRequestService matchRequestService;
+    private final AdminAuthorization authorization;
+    private final ProfileVisibility visibility;
+    private final PrivilegedAudit audit;
 
-    public PublicProfileController(CurrentUserService current, ProfileRepository profileRepo, MatchRequestService matchRequestService) {
+    public PublicProfileController(CurrentUserService current, ProfileRepository profileRepo,
+                                   MatchRequestService matchRequestService, AdminAuthorization authorization,
+                                   ProfileVisibility visibility, PrivilegedAudit audit) {
         this.current = current;
         this.profileRepo = profileRepo;
         this.matchRequestService = matchRequestService;
+        this.authorization = authorization;
+        this.visibility = visibility;
+        this.audit = audit;
     }
 
     /**
-     * Day 8: View another user's profile.
+     * View another user's profile.
      * Contact details are only visible if:
      *  - it's your own profile, OR
-     *  - you are an ADMIN, OR
-     *  - you have an ACCEPTED match request (chat unlocked)
+     *  - you are an approved administrator, OR
+     *  - you have an ACCEPTED match request (chat unlocked) AND the owner enabled contactVisible
      */
     @GetMapping("/{userId}")
     public ProfileDtos.PublicProfile get(
-            @AuthenticationPrincipal OAuth2User oauth,
+            Authentication auth,
             @PathVariable Long userId
     ) {
-        AppUser me = current.requireUser(oauth);
+        AppUser me = current.requireUser(auth);
         Profile p = profileRepo.findByUserId(userId)
                 .orElseThrow(() -> new IllegalArgumentException("Profile not found"));
 
         boolean isMe = me.getId().equals(userId);
-        boolean isAdmin = "ADMIN".equalsIgnoreCase(me.getRole());
-        boolean matched = matchRequestService.isMatched(me, p.getUser());
+        boolean isAdmin = authorization.isApprovedAdmin(auth, me);
+        boolean peerCanView = isMe || visibility.canViewPeer(me, p.getUser());
+        if (!peerCanView && !isAdmin) {
+            throw new IllegalArgumentException("Profile not found");
+        }
 
-        boolean showContact = isMe || isAdmin || matched;
+        boolean matched = !isMe && matchRequestService.isMatched(me, p.getUser());
+
+        boolean sharedWithMatch = matched && p.isContactVisible();
+        boolean showContact = isMe || isAdmin || sharedWithMatch;
+        // The legacy moderation bypass does not grant access to newly introduced contact values.
+        boolean showNewContacts = sharedWithMatch && peerCanView;
+        String phone = showContact ? p.getPhone() : null;
+        String facebook = showContact ? ProfileContactValues.facebookUrl(p.getFacebookUrl()) : null;
+        String instagram = showContact ? ProfileContactValues.instagramUrl(p.getInstagramUrl()) : null;
+        if (isAdmin && !isMe && (!peerCanView || (!sharedWithMatch
+                && (phone != null || facebook != null || instagram != null)))) {
+            audit.disclosure(me.getId(), Action.PROFILE_EXCEPTION_READ, userId);
+        }
 
         return new ProfileDtos.PublicProfile(
                 p.getUser().getId(),
@@ -58,9 +84,12 @@ public class PublicProfileController {
                 p.getProfilePhotoPath(),
                 p.getCoverPhotoPath(),
                 showContact,
-                showContact ? p.getPhone() : null,
-                showContact ? p.getFacebookUrl() : null,
-                showContact ? p.getInstagramUrl() : null
+                phone,
+                facebook,
+                instagram,
+                isMe || (showNewContacts && p.isShareWhatsapp()) ? p.getWhatsappNumber() : null,
+                isMe || (showNewContacts && p.isShareContactEmail()) ? p.getContactEmail() : null,
+                isMe || (showNewContacts && p.isShareX()) ? p.getXUrl() : null
         );
     }
 }

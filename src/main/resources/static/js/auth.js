@@ -7,6 +7,24 @@ const goSignin = document.getElementById("goSignin");
 const signinForm = document.getElementById("signinForm");
 const signupForm = document.getElementById("signupForm");
 
+async function enrollmentMode() {
+    const response = await fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store", redirect: "error" })
+        .catch(() => null);
+    if (response?.status === 401 || response?.status === 404) return "compatibility";
+
+    const contentType = response?.headers.get("Content-Type")?.trim() ?? "";
+    const jsonMediaType = /^application\/json(?:[ \t]*;[ \t]*[!#$%&'*+.^_`|~\da-z-]+=(?:[!#$%&'*+.^_`|~\da-z-]+|"(?:[^"\\\r\n]|\\[^\r\n])*"))*$/i;
+    if (response?.status === 200 && jsonMediaType.test(contentType)) {
+        const payload = await response.json().catch(() => null);
+        if (payload && typeof payload === "object" && !Array.isArray(payload) &&
+            Object.hasOwn(payload, "state") && Object.keys(payload).length === 1 &&
+            ["anonymous", "verification_required", "restricted", "authenticated"].includes(payload.state)) {
+            return "enforcing";
+        }
+    }
+    throw new Error("Registration is unavailable right now. Please try again.");
+}
+
 function getContinueUrl(){
     const v = shell?.getAttribute("data-continue");
     return (v && v.trim()) ? v.trim() : "/home.html";
@@ -28,12 +46,24 @@ goSignup?.addEventListener("click", () => setMode(true));
 goSignin?.addEventListener("click", () => setMode(false));
 
 async function postJson(url, data){
+    // Obtain a fresh CSRF token before each authentication request.
+    const { initCsrf } = await import("/js/api.js");
+    const { data: csrf } = await initCsrf();
+
     const res = await fetch(url, {
         method: "POST",
         credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+            "Content-Type": "application/json",
+            [csrf.headerName]: csrf.token
+        },
         body: JSON.stringify(data)
     });
+
+    if (url === "/api/auth/signup" && res.status === 202) {
+        window.location.replace("/welcome/register");
+        return null;
+    }
 
     const ct = res.headers.get("content-type") || "";
     const body = ct.includes("application/json")
@@ -44,6 +74,10 @@ async function postJson(url, data){
         // Friendly errors if endpoints are not implemented
         if (res.status === 404){
             throw new Error("This feature is not enabled. Please use Google login.");
+        }
+        if (res.status === 409 && url === "/api/auth/login") {
+            document.getElementById("clearSigninBtn").hidden = false;
+            throw new Error("Sign out of the previous session, then try again.");
         }
         if (res.status === 401 || res.status === 403){
             throw new Error("Invalid credentials or not allowed.");
@@ -94,6 +128,10 @@ signinForm?.addEventListener("submit", async (e) => {
 signupForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
     try{
+        if (await enrollmentMode() === "enforcing") {
+            window.location.replace("/welcome/register");
+            return;
+        }
         const name = document.getElementById("signupName")?.value?.trim() || "";
         const email = document.getElementById("signupEmail")?.value?.trim() || "";
         const password = document.getElementById("signupPassword")?.value || "";
@@ -103,7 +141,8 @@ signupForm?.addEventListener("submit", async (e) => {
             return;
         }
 
-        await postJson("/api/auth/signup", { name, email, password });
+        const result = await postJson("/api/auth/signup", { name, email, password });
+        if (!result) return;
         showToast("✅ Account created!");
         window.location.href = "/profile.html";        // profile setup after signup
     }catch(err){
@@ -111,9 +150,33 @@ signupForm?.addEventListener("submit", async (e) => {
     }
 });
 
-// ✅ Forgot password (UI safe)
-document.getElementById("forgotBtn")?.addEventListener("click", () => {
-    showToast("ℹ️ Password reset not available yet. Please use Google login.");
+document.getElementById("clearSigninBtn")?.addEventListener("click", async () => {
+    try {
+        await postJson("/logout", {});
+        window.location.replace("/index.html");
+    } catch (_) {
+        showToast("Could not sign out. Try again.");
+    }
+});
+
+document.getElementById("forgotBtn")?.addEventListener("click", async (event) => {
+    const emailInput = document.getElementById("signinEmail");
+    const email = emailInput?.value.trim();
+    if (!email || !emailInput.checkValidity()) {
+        showToast("Enter your registered email address first.");
+        emailInput?.focus();
+        return;
+    }
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+        const result = await postJson("/api/auth/forgot", { email });
+        showToast(result.message);
+    } catch (_) {
+        showToast("Password recovery is currently unavailable.");
+    } finally {
+        button.disabled = false;
+    }
 });
 
 // Swipe support
@@ -133,4 +196,14 @@ shell?.addEventListener("touchend", (e) => {
     else setMode(false);
 });
 
-document.addEventListener("DOMContentLoaded", redirectIfLoggedIn);
+document.addEventListener("DOMContentLoaded", async () => {
+    try {
+        if (await enrollmentMode() === "enforcing") {
+            window.location.replace("/welcome/signin");
+            return;
+        }
+    } catch (_) {
+        // Existing sign-in remains available; signup checks the mode again before sending credentials.
+    }
+    await redirectIfLoggedIn();
+});

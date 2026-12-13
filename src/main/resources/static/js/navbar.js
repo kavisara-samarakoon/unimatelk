@@ -191,17 +191,17 @@ function escapeHtml(value) {
 }
 
 async function doLogout() {
-    const token = getCookie("XSRF-TOKEN");
+    try {
+        // Obtain a fresh CSRF token before logout.
+        await initCsrf();
 
-    await fetch("/logout", {
-        method: "POST",
-        credentials: "include",
-        headers: {
-            ...(token ? { "X-XSRF-TOKEN": token, "X-CSRF-TOKEN": token } : {})
-        }
-    });
+        await apiFetch("/logout", { method: "POST" });
 
-    window.location.href = "/index.html";
+        window.location.href = "/index.html";
+    } catch (error) {
+        console.error("Logout failed:", error);
+        alert("Logout failed. Please try again.");
+    }
 }
 
 function normalizePath(path) {
@@ -269,7 +269,6 @@ export async function mountNavbar() {
         return;
     }
 
-    const role = String(me.role || "").toUpperCase();
     const safeName = escapeHtml(me.name || "User");
 
     navLinks.innerHTML = `
@@ -280,7 +279,7 @@ export async function mountNavbar() {
       <a href="/requests.html">Requests</a>
       <a href="/chat.html">Chat</a>
       <a href="/friends.html">Friends</a>
-      ${role === "ADMIN" ? `<a href="/admin.html">Admin</a>` : ``}
+      ${me.approvedAdmin === true ? `<a href="/admin.html">Admin</a>` : ``}
     `;
 
     navActions.innerHTML = `

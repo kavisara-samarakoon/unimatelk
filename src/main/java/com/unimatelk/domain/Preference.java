@@ -1,6 +1,7 @@
 package com.unimatelk.domain;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.ColumnTransformer;
 
 @Entity
 @Table(name = "preferences")
@@ -14,26 +15,28 @@ public class Preference {
     @JoinColumn(name="user_id", unique = true, nullable = false)
     private AppUser user;
 
-    // 1-5 scales (simple)
-    @Column(name = "sleep_schedule")
+    // Signed TINYINT columns, with Integer JDBC binding to avoid narrowing values before MySQL validates them.
+    @Column(name = "sleep_schedule", columnDefinition = "TINYINT")
     private Integer sleepSchedule;   // 1 early .. 5 late
 
-    @Column(name = "cleanliness")
+    @Column(name = "cleanliness", columnDefinition = "TINYINT")
     private Integer cleanliness;     // 1 low .. 5 high
 
-    @Column(name = "noise_tolerance")
+    @Column(name = "noise_tolerance", columnDefinition = "TINYINT")
     private Integer noiseTolerance;  // 1 quiet .. 5 loud ok
 
-    @Column(name = "guests")
+    @Column(name = "guests", columnDefinition = "TINYINT")
     private Integer guests;          // 1 never .. 5 often ok
 
     @Column(name = "smoking_ok")
+    @ColumnTransformer(read = "CASE WHEN smoking_ok IN (0, 1) THEN smoking_ok END")
     private Boolean smokingOk;
 
     @Column(name = "drinking_ok")
+    @ColumnTransformer(read = "CASE WHEN drinking_ok IN (0, 1) THEN drinking_ok END")
     private Boolean drinkingOk;
 
-    @Column(name = "introvert")
+    @Column(name = "introvert", columnDefinition = "TINYINT")
     private Integer introvert;       // 1 intro .. 5 extro
 
     public Long getId() { return id; }
