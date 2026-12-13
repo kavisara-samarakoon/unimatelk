@@ -123,15 +123,17 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
   const [userQueryInput, setUserQueryInput] = useState('')
   const [userQuery, setUserQuery] = useState('')
   const [userStatusFilter, setUserStatusFilter] = useState('')
+  const [userPage, setUserPage] = useState(0)
+  const [userRefresh, setUserRefresh] = useState(0)
   const [userRoleFilter, setUserRoleFilter] = useState('')
   const [usersState, setUsersState] = useState<{
     key: string
-    items: AdminUserItem[]
+    data: AdminPagedResponse<AdminUserItem>
   } | null>(null)
 
   const casesKey = `${caseStatus}:${casePage}`
   const reportsKey = `${reportStatus}:${reportQuery}:${reportPage}`
-  const usersKey = `${userQuery}:${userStatusFilter}:${userRoleFilter}`
+  const usersKey = `${userQuery}:${userStatusFilter}:${userRoleFilter}:${userPage}:${userRefresh}`
 
   // Inspect / Resolve modals
   const [selectedReport, setSelectedReport] = useState<AdminReportItem | null>(null)
@@ -206,10 +208,20 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
           query: userQuery || undefined,
           status: userStatusFilter || undefined,
           role: userRoleFilter || undefined,
+          page: userPage,
+          size: 20,
         },
         controller.signal,
       ).then(
-        (res) => { if (!controller.signal.aborted) setUsersState({ key: usersKey, items: res.items }) },
+        (res) => {
+          if (controller.signal.aborted) return
+          const lastPage = Math.max(0, res.totalPages - 1)
+          if (userPage > lastPage) {
+            setUserPage(page => page === userPage ? lastPage : page)
+            return
+          }
+          setUsersState({ key: usersKey, data: res })
+        },
         (err) => fail(err, usersKey, 'Could not load user directory.'),
       )
     }
@@ -227,6 +239,7 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
     userQuery,
     userStatusFilter,
     userRoleFilter,
+    userPage,
     usersKey,
     handleApiFailure,
   ])
@@ -236,7 +249,8 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
   const reportsLoading = activeTab === 'reports' && reportsState?.key !== reportsKey
   const reportsData = reportsState?.key === reportsKey ? reportsState.data : null
   const usersLoading = activeTab === 'users' && usersState?.key !== usersKey
-  const usersList = usersState?.key === usersKey ? usersState.items : []
+  const usersData = usersState?.key === usersKey ? usersState.data : null
+  const usersList = usersData?.items ?? []
 
   function switchTab(tab: AdminTab) {
     setErrorBanner(null)
@@ -311,11 +325,8 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
       if (!result?.ok) throw new Error('Could not confirm account status update.')
       const update = { status: nextStatus, eligibleForAdminAccess: result.eligibleForAdminAccess }
       setSuccessBanner(`Updated ${target.email} status to ${nextStatus}.`)
-      setUsersState((prev) => prev
-        ? { ...prev, items: prev.items.map((u) => (u.id === target.id ? { ...u, ...update } : u)) }
-        : prev)
+      setUserRefresh(refresh => refresh + 1)
       setInspectedUser(previous => previous?.id === target.id ? { ...previous, ...update } : previous)
-      if (activeTab === 'cases') void loadCases()
     } catch (err) {
       handleApiFailure(err, 'Could not update user status.')
     } finally {
@@ -333,9 +344,7 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
       if (!result?.ok) throw new Error('Could not confirm account role update.')
       const update = { role: nextRole, eligibleForAdminAccess: result.eligibleForAdminAccess }
       setSuccessBanner(`Updated ${target.email} role to ${nextRole}.`)
-      setUsersState((prev) => prev
-        ? { ...prev, items: prev.items.map((u) => (u.id === target.id ? { ...u, ...update } : u)) }
-        : prev)
+      setUserRefresh(refresh => refresh + 1)
       setInspectedUser(previous => previous?.id === target.id ? { ...previous, ...update } : previous)
     } catch (err) {
       handleApiFailure(err, 'Could not update user role.')
@@ -647,6 +656,7 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
                   className="btn-row"
                   onSubmit={(event) => {
                     event.preventDefault()
+                    setUserPage(0)
                     setUserQuery(userQueryInput.trim())
                   }}
                 >
@@ -661,7 +671,10 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
                     aria-label="Filter by status"
                     className="select"
                     value={userStatusFilter}
-                    onChange={(event) => setUserStatusFilter(event.target.value)}
+                    onChange={(event) => {
+                      setUserPage(0)
+                      setUserStatusFilter(event.target.value)
+                    }}
                   >
                     <option value="">All statuses</option>
                     <option value="ACTIVE">Active</option>
@@ -672,7 +685,10 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
                     aria-label="Filter by role"
                     className="select"
                     value={userRoleFilter}
-                    onChange={(event) => setUserRoleFilter(event.target.value)}
+                    onChange={(event) => {
+                      setUserPage(0)
+                      setUserRoleFilter(event.target.value)
+                    }}
                   >
                     <option value="">All roles</option>
                     <option value="STUDENT">STUDENT</option>
@@ -757,6 +773,15 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
                         })}
                       </tbody>
                     </table>
+                  </div>
+                )}
+                {usersData && (usersData.totalPages > 1 || userPage > 0) && (
+                  <div className="btn-row" aria-label="User directory pagination">
+                    <Button kind="secondary" size="sm" disabled={userPage === 0}
+                      onClick={() => setUserPage(page => page - 1)}>Previous</Button>
+                    <span className="app-caption">Page {userPage + 1} ({usersData.totalItems} total)</span>
+                    <Button kind="secondary" size="sm" disabled={userPage + 1 >= usersData.totalPages}
+                      onClick={() => setUserPage(page => page + 1)}>Next</Button>
                   </div>
                 )}
               </section>

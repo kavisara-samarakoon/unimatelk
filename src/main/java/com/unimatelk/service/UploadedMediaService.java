@@ -1,5 +1,7 @@
 package com.unimatelk.service;
 
+import com.unimatelk.audit.AuditEvent.Action;
+import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.Profile;
 import com.unimatelk.repo.AppUserRepository;
@@ -30,10 +32,11 @@ public class UploadedMediaService {
     private final PrivateImageStorage storage;
     private final ProfileVisibility visibility;
     private final AdminAuthorization admins;
+    private final PrivilegedAudit audit;
 
     public UploadedMediaService(CurrentUserService current, ChatMemberRepository members,
             MessageRepository messages, ProfileRepository profiles, AppUserRepository users,
-            PrivateImageStorage storage, ProfileVisibility visibility, AdminAuthorization admins) {
+            PrivateImageStorage storage, ProfileVisibility visibility, AdminAuthorization admins, PrivilegedAudit audit) {
         this.current = current;
         this.members = members;
         this.messages = messages;
@@ -42,6 +45,7 @@ public class UploadedMediaService {
         this.storage = storage;
         this.visibility = visibility;
         this.admins = admins;
+        this.audit = audit;
     }
 
     public PrivateImageStorage.Image chat(Authentication principal, String roomId, String filename) {
@@ -89,15 +93,20 @@ public class UploadedMediaService {
         if (path == null) throw notFound();
 
         AppUser owner = users.findById(path.ownerId()).orElseThrow(UploadedMediaService::notFound);
-        if (!viewer.getId().equals(owner.getId()) && !admins.isApprovedAdmin(principal, viewer)
-                && !visibility.canViewPeer(viewer, owner)) throw notFound();
+        boolean peerCanView = viewer.getId().equals(owner.getId()) || visibility.canViewPeer(viewer, owner);
+        if (!peerCanView) {
+            if (!admins.isApprovedAdmin(principal, viewer)) throw notFound();
+            audit.profileMediaException(viewer.getId(), owner.getId());
+        }
 
         String url = "/uploads/" + relative;
         Profile profile = profiles.findByUserId(owner.getId()).orElse(null);
         boolean referenced = url.equals(owner.getPictureUrl()) || (profile != null
                 && (url.equals(profile.getProfilePhotoPath()) || url.equals(profile.getCoverPhotoPath())));
         if (!referenced) throw notFound();
-        return storage.read(relative);
+        var image = storage.read(relative);
+        if (!peerCanView) audit.disclosure(viewer.getId(), Action.PROFILE_MEDIA_EXCEPTION_READ, owner.getId());
+        return image;
     }
 
     private static long positiveId(String value) {

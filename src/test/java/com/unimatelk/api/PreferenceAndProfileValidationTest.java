@@ -1,5 +1,7 @@
 package com.unimatelk.api;
 
+import com.unimatelk.audit.PrivilegedAudit;
+
 import com.unimatelk.config.SecurityConfig;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.Preference;
@@ -70,12 +72,13 @@ class PreferenceAndProfileValidationTest {
         }
 
         @Bean
-        UsersController usersController(CurrentUserService current, AdminAuthorization authorization) {
-            return new UsersController(current, authorization);
+        UsersController usersController(CurrentUserService current, AdminAuthorization authorization, PrivilegedAudit audit) {
+            return new UsersController(current, authorization, audit);
         }
     }
 
     @Autowired WebApplicationContext context;
+    @MockitoBean PrivilegedAudit audit;
     @MockitoBean AppUserRepository users;
     @MockitoBean PreferenceRepository prefs;
     @MockitoBean ProfileRepository profiles;

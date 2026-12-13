@@ -1,5 +1,6 @@
 package com.unimatelk.api;
 
+import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.ModerationCase;
 import com.unimatelk.domain.Report;
@@ -8,11 +9,10 @@ import com.unimatelk.repo.ModerationCaseRepository;
 import com.unimatelk.repo.ReportRepository;
 import com.unimatelk.service.AdminAuthorization;
 import com.unimatelk.service.AdminService;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.*;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -21,6 +21,7 @@ import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
 
+import static com.unimatelk.audit.AuditEvent.*;
 import static org.springframework.http.HttpStatus.*;
 
 @RestController
@@ -33,20 +34,15 @@ public class AdminReportController {
     private final ReportRepository reportRepo;
     private final AdminService adminService;
     private final ModerationCaseRepository caseRepo;
+    private final PrivilegedAudit audit;
 
-    public AdminReportController(AdminAuthorization authorization, ReportRepository reportRepo) {
-        this(authorization, reportRepo, null, null);
-    }
-
-    @Autowired
-    public AdminReportController(AdminAuthorization authorization,
-                                 ReportRepository reportRepo,
-                                 ObjectProvider<AdminService> adminServiceProvider,
-                                 ObjectProvider<ModerationCaseRepository> caseRepoProvider) {
+    public AdminReportController(AdminAuthorization authorization, ReportRepository reportRepo,
+                                 AdminService adminService, ModerationCaseRepository caseRepo, PrivilegedAudit audit) {
         this.authorization = authorization;
         this.reportRepo = reportRepo;
-        this.adminService = adminServiceProvider != null ? adminServiceProvider.getIfAvailable() : null;
-        this.caseRepo = caseRepoProvider != null ? caseRepoProvider.getIfAvailable() : null;
+        this.adminService = adminService;
+        this.caseRepo = caseRepo;
+        this.audit = audit;
     }
 
     // ---------- DTOs ----------
@@ -99,7 +95,7 @@ public class AdminReportController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        authorization.requireAdmin(auth);
+        AppUser admin = authorization.requireAdmin(auth);
 
         ReportStatus st;
         try {
@@ -124,6 +120,7 @@ public class AdminReportController {
                 .map(this::toItem)
                 .collect(Collectors.toList());
 
+        audit.disclosure(admin.getId(), Action.REPORT_LIST_READ, null);
         return ResponseEntity.ok(new PagedResponse<>(
                 items,
                 result.getNumber(),
@@ -134,7 +131,9 @@ public class AdminReportController {
     }
 
     @PostMapping("/reports/{id}/resolve")
-    @Transactional
+    // Current reads remain correct under an enclosing REPEATABLE READ transaction.
+    // Normal requests avoid case-index gap locks when no case has been opened.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ResponseEntity<?> resolve(Authentication auth, @PathVariable Long id,
                                      @RequestBody(required = false) ResolveRequest body) {
         AppUser admin = authorization.requireAdmin(auth);
@@ -152,14 +151,9 @@ public class AdminReportController {
             throw new ResponseStatusException(BAD_REQUEST, "Resolution note must be at most " + MAX_NOTE_LENGTH + " characters");
         }
 
-        // Resolve immutable IDs first, then acquire account locks before the report and case locks.
-        long target = admin.getId();
-        var evidence = admin.authenticationEvidence();
-        if (evidence != null && evidence.enforcing()) {
-            target = reportRepo.findReportedAccountId(id)
-                    .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Report not found"));
-            adminService.lockResolutionAccounts(authorization, auth, target);
-        }
+        // Lock the affected account before the report and case, even for a no-action decision.
+        Long target = reportRepo.findReportedAccountId(id).orElse(null);
+        if (target != null) adminService.lockResolutionAccounts(authorization, auth, target);
         Report report = reportRepo.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Report not found"));
         if (report.getStatus() == ReportStatus.RESOLVED) {
@@ -167,7 +161,7 @@ public class AdminReportController {
         }
 
         AppUser reported = report.getReported();
-        if (evidence != null && evidence.enforcing() && (reported == null || !reported.getId().equals(target))) {
+        if (reported != null && !reported.getId().equals(target)) {
             throw new ResponseStatusException(CONFLICT, "Report has changed");
         }
         if (reported != null && admin.getId().equals(reported.getId()) && !"NO_ACTION".equals(canonicalAction)) {
@@ -175,31 +169,39 @@ public class AdminReportController {
         }
 
         Instant now = Instant.now();
+        State reportBefore = report.getStatus() == ReportStatus.OPEN ? State.OPEN : null;
         report.setStatus(ReportStatus.RESOLVED);
         report.setResolvedAt(now);
         report.setResolvedByUserId(admin.getId());
         reportRepo.save(report);
 
+        Reason decision = Reason.valueOf(canonicalAction);
+        audit.mutation(admin.getId(), Action.REPORT_RESOLVE, id,
+                reported == null ? null : reported.getId(), reportBefore, State.RESOLVED, decision, true);
         if (reported != null) {
-            if (adminService != null && !"NO_ACTION".equals(canonicalAction)) {
-                adminService.applyModerationAction(reported.getId(), canonicalAction, note);
+            if (!"NO_ACTION".equals(canonicalAction)) {
+                adminService.applyModerationAction(admin.getId(), reported.getId(), decision);
             }
-            if (caseRepo != null) {
-                ModerationCase moderationCase = caseRepo
-                        .findFirstByReportedUserAndStatusOrderByCreatedAtDesc(reported, "OPEN")
-                        .orElseGet(() -> {
-                            ModerationCase created = new ModerationCase();
-                            created.setReportedUser(reported);
-                            created.setCreatedAt(now);
-                            return created;
-                        });
-                moderationCase.setStatus("RESOLVED");
-                moderationCase.setAction(canonicalAction);
-                moderationCase.setResolutionNote(note);
-                moderationCase.setResolvedAt(now);
-                moderationCase.setResolvedBy(admin);
-                caseRepo.save(moderationCase);
+            Long caseId = caseRepo.lockLatestOpenId(reported.getId()).orElse(null);
+            State caseBefore = null;
+            if (caseId != null) {
+                if (caseRepo.resolveOpen(caseId, canonicalAction, note, now, admin.getId()) != 1) {
+                    throw new ResponseStatusException(CONFLICT, "Moderation case has changed");
+                }
+                caseBefore = State.OPEN;
+            } else {
+                ModerationCase created = new ModerationCase();
+                created.setReportedUser(reported);
+                created.setCreatedAt(now);
+                created.setStatus("RESOLVED");
+                created.setAction(canonicalAction);
+                created.setResolutionNote(note);
+                created.setResolvedAt(now);
+                created.setResolvedBy(admin);
+                caseId = caseRepo.save(created).getId();
             }
+            audit.mutation(admin.getId(), Action.MODERATION_DECISION, caseId, reported.getId(),
+                    caseBefore, State.RESOLVED, decision, true);
         }
 
         return ResponseEntity.ok(Map.of("ok", true));
@@ -212,10 +214,7 @@ public class AdminReportController {
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
-        authorization.requireAdmin(auth);
-        if (caseRepo == null) {
-            return ResponseEntity.ok(new PagedResponse<>(List.of(), 0, 20, 0, 0));
-        }
+        AppUser admin = authorization.requireAdmin(auth);
 
         String st = status.trim().toUpperCase(Locale.ROOT);
         if (!"OPEN".equals(st) && !"RESOLVED".equals(st)) {
@@ -241,6 +240,7 @@ public class AdminReportController {
                 ))
                 .toList();
 
+        audit.disclosure(admin.getId(), Action.CASE_LIST_READ, null);
         return ResponseEntity.ok(new PagedResponse<>(
                 items,
                 result.getNumber(),

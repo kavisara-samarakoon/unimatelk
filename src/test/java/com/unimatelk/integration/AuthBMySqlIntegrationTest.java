@@ -1,12 +1,19 @@
 package com.unimatelk.integration;
 
+import com.unimatelk.api.AdminReportController;
 import com.unimatelk.config.AppProps;
+import com.unimatelk.domain.AppUser;
+import com.unimatelk.domain.ModerationCase;
+import com.unimatelk.service.CurrentUserService;
+import com.unimatelk.service.SafetyService;
 import com.unimatelk.identity.AccountClosure;
 import com.unimatelk.identity.AccountSecurity;
 import com.unimatelk.identity.VerificationMailer;
 import com.unimatelk.recovery.RecoveryMailer;
 import com.unimatelk.support.TestAccountSessions;
 import com.unimatelk.support.UploadTestSupport;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
 import jakarta.servlet.http.HttpServletRequest;
@@ -29,7 +36,9 @@ import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.messaging.simp.user.SimpUserRegistry;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.jdbc.UncategorizedSQLException;
@@ -37,7 +46,14 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.servlet.handler.SimpleUrlHandlerMapping;
 import org.springframework.web.socket.sockjs.support.AbstractSockJsService;
@@ -71,13 +87,15 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "server.address=127.0.0.1", "app.identity.mode=enforcing",
         "app.identity.base-url=https://synthetic.example.invalid", "app.identity.login-source=250",
-        "app.identity.login-global=300",
+        "app.identity.login-global=300", "app.identity.login-key=80",
         "app.identity.reenrollment.active-key=1",
         "app.identity.reenrollment.keys=1:c3ludGhldGljLWFjYy1jLXRlc3Qta2V5LW9ubHktMzItYnl0ZXM=",
         "app.identity.confirm-source=100", "app.identity.mail-source=100", "app.identity.proof-source=100", "app.identity.mail-queue=4",
@@ -104,9 +122,14 @@ class AuthBMySqlIntegrationTest {
 
     @LocalServerPort int port;
     @Autowired JdbcTemplate jdbc;
+    @MockitoSpyBean JdbcClient auditJdbc;
     @Autowired AccountSecurity accountSecurity;
     @Autowired AccountClosure accountClosure;
     @Autowired PlatformTransactionManager transactionManager;
+    @Autowired AdminReportController adminReportController;
+    @Autowired CurrentUserService currentUser;
+    @Autowired SafetyService safety;
+    @PersistenceContext EntityManager entityManager;
     @Autowired SimpUserRegistry subscriptions;
     @Autowired SimpMessagingTemplate broker;
     @Autowired TransportProbe transportProbe;
@@ -459,8 +482,10 @@ class AuthBMySqlIntegrationTest {
             Path attachment = Path.of(appProps.getUploadsDir()).resolve(attachmentPath);
             Files.createDirectories(attachment.getParent());
             Files.write(attachment, UploadTestSupport.image("png"));
-            jdbc.update("INSERT INTO messages(room_id,sender_user_id,type,attachment_url) VALUES (?,?,'IMAGE',?)",
-                    room, id, "/uploads/" + attachmentPath);
+            jdbc.update("""
+                    INSERT INTO messages(room_id,sender_user_id,type,attachment_url,created_at)
+                    SELECT ?,?,'IMAGE',?,DATE_ADD(MAX(created_at), INTERVAL 1 SECOND) FROM messages WHERE room_id=?
+                    """, room, id, "/uploads/" + attachmentPath, room);
             peer.expect(200, "GET", "/uploads/" + attachmentPath, null);
             String streamPath = transportPath();
             try (var socket = connectRaw(otherTab); var peerSocket = connectRaw(peer); var stream = openStreaming(otherTab, streamPath, room);
@@ -1411,6 +1436,517 @@ class AuthBMySqlIntegrationTest {
                 assertEquals("google=unavailable", location.getRawQuery());
             }
         }
+    }
+
+    @Test
+    void privilegedAuditRecordsRoleStatusAndDenialAndSurvivesClosure() throws Exception {
+        String address = email();
+        long studentId = seed(address, true);
+        String user = "/api/admin/users/" + studentId;
+        try (var staff = new Browser(); var student = new Browser(); var restored = new Browser()) {
+            staff.login(STAFF, PASSWORD);
+            student.login(address, PASSWORD);
+            student.expect(403, "PATCH", user + "/role", Map.of("role", "ADMIN"));
+            assertEquals(403, staff.call("PATCH", user + "/status", Map.of("status", "BANNED"), false).statusCode());
+            staff.expect(200, "PATCH", user + "/role", Map.of("role", "ADMIN"));
+            staff.expect(200, "PATCH", user + "/role", Map.of("role", "STUDENT"));
+            staff.expect(200, "PATCH", user + "/status", Map.of("status", "TEMP_BLOCKED"));
+            staff.expect(200, "PATCH", user + "/status", Map.of("status", "TEMP_BLOCKED"));
+            staff.expect(200, "PATCH", user + "/status", Map.of("status", "ACTIVE"));
+            var page = staff.get("/api/admin/users?query=" + address + "&page=0&size=1");
+            assertEquals(studentId, page.path("items").get(0).path("id").asLong());
+            assertEquals(1, page.path("totalItems").asInt());
+            assertEquals(0, staff.get("/api/admin/users?query=" + address + "&page=1&size=1").path("items").size());
+
+            assertEquals(2, count("""
+                    SELECT COUNT(*) FROM privileged_audit_event WHERE target_id=? AND actor_kind='STAFF'
+                    AND actor_id=? AND action='ACCOUNT_ROLE_CHANGE' AND outcome='SUCCESS' AND from_state<>to_state
+                    """, studentId, STAFF_ID));
+            assertEquals(1, count("""
+                    SELECT COUNT(*) FROM privileged_audit_event WHERE target_id=? AND action='ACCOUNT_STATUS_CHANGE'
+                    AND actor_id=? AND outcome='SUCCESS' AND from_state='ACTIVE' AND to_state='TEMP_BLOCKED'
+                    """, studentId, STAFF_ID));
+            assertEquals(1, count("""
+                    SELECT COUNT(*) FROM privileged_audit_event WHERE target_id=? AND action='ACCOUNT_STATUS_CHANGE'
+                    AND actor_id=? AND outcome='SUCCESS' AND from_state='TEMP_BLOCKED' AND to_state='ACTIVE'
+                    """, studentId, STAFF_ID));
+            assertEquals(1, count("""
+                    SELECT COUNT(*) FROM privileged_audit_event WHERE target_id=? AND action='ACCOUNT_STATUS_CHANGE'
+                    AND actor_id=? AND outcome='NO_CHANGE'
+                    """, studentId, STAFF_ID));
+            assertEquals(1, count("""
+                    SELECT COUNT(*) FROM privileged_audit_event WHERE target_id=? AND action='ACCOUNT_STATUS_CHANGE'
+                    AND actor_id=? AND outcome='DENIED' AND reason_code='ACCESS_DENIED'
+                    """, studentId, STAFF_ID));
+            long before = count("SELECT COUNT(*) FROM privileged_audit_event WHERE target_id=? AND target_kind='ACCOUNT'", studentId);
+            student.expect(401, "GET", "/api/me", null);
+            restored.login(address, PASSWORD);
+            restored.expect(204, "POST", DELETE_ACCOUNT, deletion(PASSWORD));
+            restored.expect(401, "GET", user, null);
+            assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND status='DELETED' AND email IS NULL", studentId));
+            assertEquals(before, count("""
+                    SELECT COUNT(*) FROM privileged_audit_event WHERE target_id=? AND target_kind='ACCOUNT'
+                    AND outcome IN ('SUCCESS','NO_CHANGE','DENIED') AND action<>'USER_DETAIL_READ'
+                    """, studentId));
+            assertEquals(1, count("""
+                    SELECT COUNT(*) FROM privileged_audit_event WHERE target_id=? AND action='ACCOUNT_ROLE_CHANGE'
+                    AND actor_kind='SYSTEM' AND actor_id IS NULL AND outcome='DENIED' AND reason_code='ACCESS_DENIED'
+                    """, studentId));
+        }
+    }
+
+    @Test
+    void privilegedAuditAttributesAutomaticRestrictionToSystem() throws Exception {
+        String address = email();
+        long target = seed(address, true);
+        try (var affected = new Browser()) {
+            affected.login(address, PASSWORD);
+            for (int i = 0; i < appProps.getReportThreshold(); i++) {
+                String reporter = email();
+                seed(reporter, true);
+                try (var browser = new Browser()) {
+                    browser.login(reporter, PASSWORD);
+                    String route = i % 2 == 0 ? "/api/safety/report/" : "/api/reports/";
+                    browser.expect(200, "POST", route + target, Map.of("reason", "Synthetic threshold test"));
+                }
+            }
+            affected.expect(401, "GET", "/api/me", null);
+            assertEquals(1, count("""
+                    SELECT COUNT(*) FROM privileged_audit_event WHERE target_id=? AND action='AUTOMATED_RESTRICTION'
+                    AND actor_kind='SYSTEM' AND actor_id IS NULL AND outcome='SUCCESS'
+                    AND from_state='ACTIVE' AND to_state='TEMP_BLOCKED' AND reason_code='REPORT_THRESHOLD'
+                    """, target));
+        }
+    }
+
+    @Test
+    void privilegedAuditRecordsOneConcurrentResolutionAndAttributesHoldActions() throws Exception {
+        String address = email();
+        long target = seed(address, true);
+        long reporter = seed(email(), true);
+        jdbc.update("INSERT INTO reports (reporter_user_id,reported_user_id,reason,status) VALUES (?,?,'Synthetic private narrative','OPEN')",
+                reporter, target);
+        long reportId = count("SELECT id FROM reports WHERE reported_user_id=?", target);
+        String route = "/api/admin/reports/" + reportId + "/resolve";
+        String privateNote = "Synthetic private case note";
+        try (var staff = new Browser(); var second = new Browser(); var workers = Executors.newFixedThreadPool(2)) {
+            staff.login(STAFF, PASSWORD);
+            second.login(STAFF, PASSWORD);
+            Map<String, String> body = Map.of("action", "NO_ACTION", "note", privateNote);
+            var first = workers.submit(() -> staff.call("POST", route, body, true).statusCode());
+            var next = workers.submit(() -> second.call("POST", route, body, true).statusCode());
+            assertEquals(java.util.Set.of(200, 409), java.util.Set.of(first.get(8, TimeUnit.SECONDS), next.get(8, TimeUnit.SECONDS)));
+            long caseId = count("SELECT id FROM moderation_cases WHERE reported_user_id=?", target);
+            assertEquals(2, count("""
+                    SELECT COUNT(*) FROM privileged_audit_event WHERE subject_account_id=? AND actor_id=?
+                    AND action IN ('REPORT_RESOLVE','MODERATION_DECISION') AND outcome='SUCCESS' AND reason_code='NO_ACTION'
+                    """, target, STAFF_ID));
+            assertEquals(1, count("""
+                    SELECT COUNT(DISTINCT correlation_id) FROM privileged_audit_event WHERE subject_account_id=?
+                    AND action IN ('REPORT_RESOLVE','MODERATION_DECISION')
+                    """, target));
+            assertEquals(1, count("""
+                    SELECT COUNT(*) FROM privileged_audit_event WHERE target_id=? AND actor_id=?
+                    AND action='REPORT_RESOLVE' AND outcome='DENIED' AND reason_code='CONFLICT'
+                    """, reportId, STAFF_ID));
+            String hold = "/api/admin/cases/" + caseId + "/reenrollment-hold";
+            staff.expect(204, "POST", hold, Map.of("reason", privateNote));
+            staff.expect(204, "POST", hold + "/release", Map.of("reason", privateNote));
+            assertEquals(2, count("""
+                    SELECT COUNT(*) FROM privileged_audit_event WHERE target_kind='CASE' AND target_id=?
+                    AND subject_account_id=? AND actor_id=? AND action IN ('HOLD_PLACE','HOLD_RELEASE') AND outcome='SUCCESS'
+                    """, caseId, target, STAFF_ID));
+            String recorded = jdbc.queryForList("SELECT * FROM privileged_audit_event WHERE subject_account_id=?", target).toString();
+            assertFalse(recorded.contains(privateNote));
+            assertFalse(recorded.contains(address));
+            assertFalse(recorded.contains("Synthetic private narrative"));
+        }
+    }
+
+    @Test
+    void privilegedAuditRecordsOnlyStaffExceptionsForProfileSummaryAndMedia() throws Exception {
+        String address = email();
+        long user = seed(address, true);
+        try (var staff = new Browser(); var student = new Browser(); var peer = new Browser()) {
+            staff.login(STAFF, PASSWORD);
+            student.login(address, PASSWORD);
+            String peerAddress = email();
+            seed(peerAddress, true);
+            peer.login(peerAddress, PASSWORD);
+            var response = student.upload(UploadTestSupport.image("png"));
+            assertEquals(200, response.statusCode());
+            String media = JSON.readTree(response.body()).path("url").asString();
+            String full = "/api/profiles/" + user;
+            String summary = "/api/users/" + user;
+            for (String path : List.of(full, summary, media)) {
+                staff.expect(200, "GET", path, null);
+                peer.expect(200, "GET", path, null);
+            }
+            assertEquals(0, count("SELECT COUNT(*) FROM privileged_audit_event WHERE target_id=? AND outcome='DISCLOSURE_INITIATED'", user));
+            jdbc.update("UPDATE profiles SET phone='555-0100' WHERE user_id=?", user);
+            assertEquals("555-0100", staff.get(full).path("phone").asString());
+            assertFalse(peer.get(full).hasNonNull("phone"));
+            assertEquals(1, count("""
+                    SELECT COUNT(*) FROM privileged_audit_event WHERE target_id=? AND actor_id=?
+                    AND action='PROFILE_EXCEPTION_READ' AND outcome='DISCLOSURE_INITIATED'
+                    """, user, STAFF_ID));
+            student.expect(200, "POST", "/api/safety/block/" + STAFF_ID, null);
+            for (String path : List.of(full, summary, media)) staff.expect(200, "GET", path, null);
+            assertEquals(3, count("""
+                    SELECT COUNT(DISTINCT action) FROM privileged_audit_event WHERE target_id=? AND actor_id=?
+                    AND outcome='DISCLOSURE_INITIATED' AND action IN
+                    ('PROFILE_EXCEPTION_READ','USER_SUMMARY_EXCEPTION_READ','PROFILE_MEDIA_EXCEPTION_READ')
+                    """, user, STAFF_ID));
+            failAuditInsert();
+            staff.expect(503, "GET", media, null);
+            peer.expect(200, "GET", media, null);
+        }
+    }
+
+    @Test
+    void privilegedAuditInsertFailureRollsBackAndMakesSensitiveReadsUnavailable() throws Exception {
+        String address = email();
+        long user = seed(address, true);
+        try (var staff = new Browser(); var student = new Browser()) {
+            staff.login(STAFF, PASSWORD);
+            student.login(address, PASSWORD);
+            long version = credentialVersion(user);
+            failAuditInsert();
+            String path = "/api/admin/users/" + user;
+            var failed = staff.expect(503, "PATCH", path + "/status", Map.of("status", "BANNED"));
+            assertFalse(failed.body().contains("test-only persistence failure"));
+            assertEquals(version, credentialVersion(user));
+            assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND status='ACTIVE'", user));
+            student.expect(200, "GET", "/api/me", null);
+            var read = staff.expect(503, "GET", path, null);
+            assertFalse(read.body().contains(address));
+            assertEquals(0, count("SELECT COUNT(*) FROM privileged_audit_event WHERE target_id=? AND actor_id=?", user, STAFF_ID));
+        }
+    }
+
+    @Test
+    void followUpConcurrentReportsPreserveTheFirstDecisionOnTheSharedCase() throws Exception {
+        long target = seed(email(), true);
+        long first = openReport(seed(email(), true), target);
+        long second = openReport(seed(email(), true), target);
+        jdbc.update("INSERT INTO moderation_cases(reported_user_id,status,action) VALUES (?,'OPEN','TEMP_BLOCK')", target);
+        long sharedCase = count("SELECT id FROM moderation_cases WHERE reported_user_id=?", target);
+
+        var snapshotReady = new CountDownLatch(1);
+        var firstCommitted = new CountDownLatch(1);
+        var snapshotConnection = new AtomicReference<Long>();
+        try (var staff = new Browser(); var worker = Executors.newSingleThreadExecutor()) {
+            staff.login(STAFF, PASSWORD);
+            var resolution = new AdminReportController.ResolveRequest();
+            resolution.action = "TEMP_BLOCK";
+            resolution.note = "Second decision";
+            var principal = TestAccountSessions.local(STAFF_ID, STAFF, credentialVersion(STAFF_ID));
+
+            var secondResolution = worker.submit(() -> repeatableRead().execute(status -> {
+                assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+                assertEquals("REPEATABLE-READ", jdbc.queryForObject("SELECT @@session.transaction_isolation", String.class));
+                assertEquals("OPEN", entityManager.find(ModerationCase.class, sharedCase).getStatus());
+                snapshotConnection.set(count("SELECT CONNECTION_ID()"));
+                snapshotReady.countDown();
+                try {
+                    awaitGate(firstCommitted);
+                    assertEquals("OPEN", entityManager.find(ModerationCase.class, sharedCase).getStatus());
+                    var attributes = new ServletRequestAttributes(new MockHttpServletRequest());
+                    RequestContextHolder.setRequestAttributes(attributes);
+                    try {
+                        return adminReportController.resolve(principal, second, resolution).getStatusCode().value();
+                    } finally {
+                        RequestContextHolder.resetRequestAttributes();
+                        attributes.requestCompleted();
+                    }
+                } finally {
+                    System.out.printf("FU01 shared-case snapshot connection=%d isolation=REPEATABLE-READ%n", snapshotConnection.get());
+                }
+            }));
+            try {
+                awaitGate(snapshotReady);
+                assertNotEquals(snapshotConnection.get(), count("SELECT CONNECTION_ID()"));
+                staff.expect(200, "POST", "/api/admin/reports/" + first + "/resolve",
+                        Map.of("action", "NO_ACTION", "note", "First decision"));
+                assertEquals("NO_ACTION", jdbc.queryForObject("SELECT action FROM moderation_cases WHERE id=?", String.class, sharedCase));
+            } finally {
+                firstCommitted.countDown();
+            }
+            assertEquals(200, secondResolution.get(10, TimeUnit.SECONDS));
+        }
+
+        var rows = jdbc.queryForList("""
+                SELECT target_id, action, actor_id, outcome, from_state, to_state, reason_code,
+                    BIN_TO_UUID(correlation_id) AS correlation
+                FROM privileged_audit_event WHERE subject_account_id=? ORDER BY occurred_at,action
+                """, target);
+        var retained = jdbc.queryForMap("""
+                SELECT action, resolution_note, resolved_by_user_id FROM moderation_cases WHERE id=?
+                """, sharedCase);
+        System.out.printf("FU01 shared-case %d final=%s audit=%s%n", sharedCase, retained, rows);
+        assertEquals("NO_ACTION", retained.get("action"));
+        assertEquals("First decision", retained.get("resolution_note"));
+        assertEquals(STAFF_ID, ((Number) retained.get("resolved_by_user_id")).longValue());
+        assertEquals(2, count("SELECT COUNT(*) FROM reports WHERE id IN (?,?) AND status='RESOLVED'", first, second));
+        assertEquals(1, count("""
+                SELECT COUNT(*) FROM privileged_audit_event WHERE subject_account_id=? AND action='MODERATION_DECISION'
+                  AND from_state='OPEN' AND to_state='RESOLVED' AND outcome='SUCCESS'
+                """, target));
+        assertEquals(1, count("""
+                SELECT COUNT(*) FROM privileged_audit_event WHERE subject_account_id=? AND action='MODERATION_DECISION'
+                  AND from_state IS NULL AND target_id<>? AND reason_code='TEMP_BLOCK' AND outcome='SUCCESS'
+                """, target, sharedCase));
+        assertEquals(2, count("""
+                SELECT COUNT(*) FROM privileged_audit_event AS r JOIN privileged_audit_event AS c USING(correlation_id)
+                WHERE r.target_id IN (?,?) AND r.action='REPORT_RESOLVE' AND c.action='MODERATION_DECISION'
+                  AND r.actor_id=? AND c.actor_id=r.actor_id AND r.reason_code=c.reason_code
+                  AND r.outcome='SUCCESS' AND c.outcome='SUCCESS'
+                """, first, second, STAFF_ID));
+        assertEquals(2, count("""
+                SELECT COUNT(DISTINCT correlation_id) FROM privileged_audit_event
+                WHERE target_id IN (?,?) AND action='REPORT_RESOLVE'
+                """, first, second));
+    }
+
+    @Test
+    void followUpCaseAuditFailureRollsBackTheReportAccountAndExistingCase() throws Exception {
+        long target = seed(email(), true);
+        long report = openReport(seed(email(), true), target);
+        long before = credentialVersion(target);
+        jdbc.update("INSERT INTO moderation_cases(reported_user_id,status,action) VALUES (?,'OPEN','TEMP_BLOCK')", target);
+        long caseId = count("SELECT id FROM moderation_cases WHERE reported_user_id=?", target);
+        var inserts = new java.util.concurrent.atomic.AtomicInteger();
+        doAnswer(call -> {
+            if (inserts.incrementAndGet() == 3) throw new DataAccessResourceFailureException("Synthetic final audit failure");
+            return call.callRealMethod();
+        }).when(auditJdbc).sql(argThat(AuthBMySqlIntegrationTest::isAuditInsert));
+        try (var staff = new Browser()) {
+            staff.login(STAFF, PASSWORD);
+            staff.expect(503, "POST", "/api/admin/reports/" + report + "/resolve",
+                    Map.of("action", "BAN", "note", "Uncommitted decision"));
+        }
+        assertEquals(3, inserts.get());
+        assertEquals(before, credentialVersion(target));
+        assertEquals("ACTIVE", jdbc.queryForObject("SELECT status FROM users WHERE id=?", String.class, target));
+        assertEquals("OPEN", jdbc.queryForObject("SELECT status FROM reports WHERE id=?", String.class, report));
+        assertEquals(1, count("""
+                SELECT COUNT(*) FROM moderation_cases WHERE id=? AND status='OPEN' AND action='TEMP_BLOCK'
+                  AND resolution_note IS NULL AND resolved_by_user_id IS NULL
+                """, caseId));
+        assertEquals(0, count("""
+                SELECT COUNT(*) FROM privileged_audit_event WHERE subject_account_id=? OR
+                  (target_kind='ACCOUNT' AND target_id=?)
+                """, target, target));
+        System.out.printf("FU01 final-audit rollback account=%d version=%d report=%d OPEN case=%d OPEN audit=0%n",
+                target, before, report, caseId);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void followUpThresholdUsesRestoredStateDespiteStaleManagedAccount(boolean failAudit) throws Exception {
+        String address = email();
+        long target = seed(address, true);
+        String reporterAddress = email();
+        long reporter = seed(reporterAddress, true);
+        long reporterVersion = credentialVersion(reporter);
+        for (int i = 1; i < appProps.getReportThreshold(); i++) openReport(seed(email(), true), target);
+        int threshold = appProps.getReportThreshold();
+        long peer = seed(email(), true);
+        jdbc.update("INSERT INTO chat_rooms () VALUES ()");
+        long room = count("SELECT MAX(id) FROM chat_rooms");
+        jdbc.update("INSERT INTO chat_members (room_id,user_id) VALUES (?,?), (?,?)", room, target, room, peer);
+
+        var snapshotReady = new CountDownLatch(1);
+        var restored = new CountDownLatch(1);
+        var snapshotVersion = new AtomicReference<Long>();
+        var snapshotConnection = new AtomicReference<Long>();
+        long liveVersion;
+        long liveRowVersion;
+        try (var staff = new Browser(); var affected = new Browser(); var worker = Executors.newSingleThreadExecutor()) {
+            staff.login(STAFF, PASSWORD);
+            String statusPath = "/api/admin/users/" + target + "/status";
+            staff.expect(200, "PATCH", statusPath, Map.of("status", "TEMP_BLOCKED"));
+
+            var reporting = worker.submit(() -> repeatableRead().execute(tx -> {
+                assertTrue(TransactionSynchronizationManager.isActualTransactionActive());
+                assertEquals("REPEATABLE-READ", jdbc.queryForObject("SELECT @@session.transaction_isolation", String.class));
+                var managed = entityManager.find(AppUser.class, target);
+                assertEquals("TEMP_BLOCKED", managed.getStatus());
+                snapshotVersion.set(managed.getCredentialVersion());
+                snapshotConnection.set(count("SELECT CONNECTION_ID()"));
+                snapshotReady.countDown();
+                awaitGate(restored);
+                assertEquals("TEMP_BLOCKED", managed.getStatus());
+                var principal = TestAccountSessions.local(reporter, reporterAddress, reporterVersion);
+                return safety.report(currentUser.requireUser(principal), target, "Synthetic threshold").getId();
+            }));
+            try {
+                awaitGate(snapshotReady);
+                assertNotEquals(snapshotConnection.get(), count("SELECT CONNECTION_ID()"));
+                staff.expect(200, "PATCH", statusPath, Map.of("status", "ACTIVE"));
+                liveVersion = credentialVersion(target);
+                assertEquals(snapshotVersion.get() + 1, liveVersion);
+                affected.login(address, PASSWORD);
+                // Login updates the row revision, so measure from the established session.
+                liveRowVersion = count("SELECT account_row_version FROM users WHERE id=?", target);
+                try (var socket = connectRaw(affected)) {
+                    socket.send(subscribeFrame(room));
+                    waitFor(() -> brokerSubscriptions(room) == 1);
+                    if (failAudit) failAuditInsert();
+                    restored.countDown();
+                    if (failAudit) {
+                        var failure = assertThrows(java.util.concurrent.ExecutionException.class, () -> reporting.get(10, TimeUnit.SECONDS));
+                        assertEquals(503, assertInstanceOf(ResponseStatusException.class, failure.getCause()).getStatusCode().value());
+                    } else {
+                        assertNotNull(reporting.get(10, TimeUnit.SECONDS));
+                    }
+                    var account = jdbc.queryForMap("SELECT status,credential_version,account_row_version FROM users WHERE id=?", target);
+                    var audit = jdbc.queryForList("""
+                            SELECT actor_kind,actor_id,from_state,to_state,outcome,reason_code FROM privileged_audit_event
+                            WHERE target_id=? AND action='AUTOMATED_RESTRICTION'
+                            """, target);
+                    System.out.printf("FU01 threshold target=%d snapshot=TEMP_BLOCKED/%d connection=%d isolation=REPEATABLE-READ "
+                                    + "restored=ACTIVE/%d/%d auditFailure=%s final=%s audit=%s%n",
+                            target, snapshotVersion.get(), snapshotConnection.get(), liveVersion, liveRowVersion, failAudit, account, audit);
+                    if (failAudit) {
+                        assertEquals("ACTIVE", account.get("status"));
+                        assertEquals(liveVersion, credentialVersion(target));
+                        assertEquals(liveRowVersion, ((Number) account.get("account_row_version")).longValue());
+                        assertTrue(audit.isEmpty());
+                        affected.expect(200, "GET", "/api/me", null);
+                        assertEquals(1, brokerSubscriptions(room));
+                    } else {
+                        assertEquals("TEMP_BLOCKED", account.get("status"));
+                        assertEquals(liveVersion + 1, credentialVersion(target));
+                        assertEquals(liveRowVersion + 1, ((Number) account.get("account_row_version")).longValue());
+                        assertEquals(1, audit.size());
+                        assertEquals("SYSTEM", audit.getFirst().get("actor_kind"));
+                        assertNull(audit.getFirst().get("actor_id"));
+                        assertEquals("ACTIVE", audit.getFirst().get("from_state"));
+                        assertEquals("TEMP_BLOCKED", audit.getFirst().get("to_state"));
+                        assertEquals("SUCCESS", audit.getFirst().get("outcome"));
+                        assertEquals("REPORT_THRESHOLD", audit.getFirst().get("reason_code"));
+                        affected.expect(401, "GET", "/api/me", null);
+                        socket.closed.handle((code, failure) -> null).get(5, TimeUnit.SECONDS);
+                        waitFor(() -> brokerSubscriptions(room) == 0);
+                    }
+                    assertEquals(failAudit ? threshold - 1 : threshold,
+                            count("SELECT COUNT(*) FROM reports WHERE reported_user_id=?", target));
+                    assertEquals(failAudit ? 0 : 1, count("""
+                            SELECT COUNT(*) FROM moderation_cases WHERE reported_user_id=? AND status='OPEN' AND action='TEMP_BLOCK'
+                            """, target));
+                }
+            } finally {
+                restored.countDown();
+            }
+        }
+    }
+
+    @Test
+    void followUpAuditsDeniedAdminGetAndHead() throws Exception {
+        String address = email();
+        long target = seed(address, true);
+        try (var student = new Browser(); var staff = new Browser()) {
+            student.login(address, PASSWORD);
+            String path = "/api/admin/users/" + target;
+            for (String method : List.of("GET", "HEAD")) {
+                assertEquals(403, student.call(method, path, null, false).statusCode());
+            }
+            assertEquals(2, count("""
+                    SELECT COUNT(DISTINCT correlation_id) FROM privileged_audit_event
+                    WHERE target_id=? AND action='USER_DETAIL_READ' AND outcome='DENIED' AND reason_code='ACCESS_DENIED'
+                    """, target));
+            staff.login(STAFF, PASSWORD);
+            assertEquals(200, staff.call("HEAD", path, null, false).statusCode());
+            assertEquals(1, count("""
+                    SELECT COUNT(*) FROM privileged_audit_event WHERE target_id=? AND actor_id=?
+                      AND action='USER_DETAIL_READ' AND outcome='DISCLOSURE_INITIATED'
+                    """, target, STAFF_ID));
+        }
+    }
+
+    @Test
+    void followUpMediaAuditsOnlyStaffExceptionFailuresWithoutRetryingAnUnavailableAuditStore() throws Exception {
+        String address = email();
+        long target = seed(address, true);
+        String otherAddress = email();
+        seed(otherAddress, true);
+        try (var student = new Browser(); var ordinary = new Browser(); var staff = new Browser()) {
+            student.login(address, PASSWORD);
+            ordinary.login(otherAddress, PASSWORD);
+            staff.login(STAFF, PASSWORD);
+            var upload = student.upload(UploadTestSupport.image("png"));
+            assertEquals(200, upload.statusCode());
+            String path = JSON.readTree(upload.body()).path("url").asString();
+            student.expect(200, "POST", "/api/safety/block/" + STAFF_ID, null);
+            staff.expect(200, "GET", path, null);
+            assertEquals(1, count("""
+                    SELECT COUNT(*) FROM privileged_audit_event WHERE target_id=? AND actor_id=?
+                      AND action='PROFILE_MEDIA_EXCEPTION_READ' AND outcome='DISCLOSURE_INITIATED'
+                    """, target, STAFF_ID));
+
+            var writes = new java.util.concurrent.atomic.AtomicInteger();
+            doAnswer(call -> {
+                writes.incrementAndGet();
+                throw new DataAccessResourceFailureException("Synthetic inaccessible audit store");
+            }).when(auditJdbc).sql(argThat(AuthBMySqlIntegrationTest::isAuditInsert));
+            var denied = staff.expect(503, "GET", path, null);
+            assertFalse(denied.body().contains(path));
+            assertEquals(1, writes.get(), "Required insert failure must suppress a second attempt");
+            doAnswer(call -> {
+                writes.incrementAndGet();
+                return call.callRealMethod();
+            }).when(auditJdbc).sql(argThat(AuthBMySqlIntegrationTest::isAuditInsert));
+
+            String unreferenced = path.replaceFirst("[^.]+$", path.endsWith(".jpg") ? "png" : "jpg");
+            assertNotEquals(path, unreferenced);
+            staff.expect(404, "GET", unreferenced, null);
+            var file = Path.of(appProps.getUploadsDir()).resolve(path.substring("/uploads/".length())).normalize();
+            assertTrue(file.startsWith(Path.of(appProps.getUploadsDir()).normalize()));
+            Files.delete(file);
+            var missing = staff.expect(404, "GET", path, null);
+            assertFalse(missing.body().contains(path));
+            ordinary.expect(404, "GET", path, null);
+            assertEquals(3, writes.get(), "One required attempt and two staff-specific denials");
+            var failures = jdbc.queryForList("""
+                    SELECT * FROM privileged_audit_event WHERE target_id=? AND actor_id=?
+                      AND action='PROFILE_MEDIA_EXCEPTION_READ' AND outcome='DENIED' AND reason_code='NOT_FOUND'
+                    """, target, STAFF_ID);
+            assertEquals(2, failures.size());
+            assertFalse(failures.toString().contains(path));
+            assertFalse(failures.toString().contains(file.getFileName().toString()));
+        }
+    }
+
+    private TransactionTemplate repeatableRead() {
+        var tx = new TransactionTemplate(transactionManager);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        tx.setTimeout(15);
+        return tx;
+    }
+
+    private static void awaitGate(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(8, TimeUnit.SECONDS), "Concurrency test gate timed out");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(interrupted);
+        }
+    }
+
+    private long openReport(long reporter, long target) {
+        jdbc.update("INSERT INTO reports(reporter_user_id,reported_user_id,reason,status) VALUES (?,?,'Synthetic report','OPEN')",
+                reporter, target);
+        return count("SELECT id FROM reports WHERE reporter_user_id=? AND reported_user_id=?", reporter, target);
+    }
+
+    private static boolean isAuditInsert(String sql) {
+        return sql != null && sql.contains("INSERT INTO privileged_audit_event");
+    }
+
+    private void failAuditInsert() {
+        doThrow(new DataAccessResourceFailureException("test-only persistence failure"))
+                .when(auditJdbc).sql(argThat(AuthBMySqlIntegrationTest::isAuditInsert));
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.unimatelk.api;
 
+import com.unimatelk.audit.PrivilegedAudit;
+
 import com.unimatelk.config.AppProps;
 import com.unimatelk.config.SecurityConfig;
 import com.unimatelk.domain.AppUser;
@@ -78,8 +80,10 @@ class AdminAuthorizationSecurityTest {
 
     @Autowired WebApplicationContext context;
     @Autowired CurrentUserService current;
+    @MockitoBean PrivilegedAudit audit;
     @MockitoBean AppUserRepository users;
     @MockitoBean ReportRepository reports;
+    @MockitoBean com.unimatelk.repo.ModerationCaseRepository cases;
     @MockitoBean ProfileRepository profiles;
     @MockitoBean MatchRequestService matches;
     @MockitoBean BlockRepository blocks;
@@ -120,7 +124,8 @@ class AdminAuthorizationSecurityTest {
     void approvedLocalAdminCanUseBothFamiliesButGrantedRoleAloneDoesNotConferAccess() throws Exception {
         var admin = account(41L, "ADMIN");
         var session = login(admin);
-        when(users.findAll()).thenReturn(List.of(admin));
+        when(users.searchForAdministration(eq(""), isNull(), isNull(), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(admin)));
         when(reports.findByStatusFetched(eq(ReportStatus.OPEN), any())).thenReturn(Page.empty());
         mvc.perform(get("/api/admin/users").session(session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].id").value(41))
@@ -156,7 +161,7 @@ class AdminAuthorizationSecurityTest {
         admin.replacePassword("synthetic-replacement-hash", java.time.Instant.EPOCH);
         clearInvocations(users, reports);
         deniedAcrossBothFamilies(session, 401);
-        verify(users, never()).findAll();
+        verify(users, never()).searchForAdministration(any(), any(), any(), any());
         verifyNoInteractions(reports);
     }
 
@@ -186,7 +191,7 @@ class AdminAuthorizationSecurityTest {
         when(reports.findByStatusFetched(eq(ReportStatus.OPEN), any())).thenReturn(Page.empty());
         clearInvocations(users, reports);
         deniedAcrossBothFamilies(session, value.equals("missing") ? 401 : 403);
-        verify(users, never()).findAll();
+        verify(users, never()).searchForAdministration(any(), any(), any(), any());
         verify(users, never()).findById(42L);
         verify(users, never()).save(any());
         verifyNoInteractions(reports);

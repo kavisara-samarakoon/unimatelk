@@ -1,5 +1,7 @@
 package com.unimatelk.api;
 
+import com.unimatelk.audit.PrivilegedAudit;
+
 import com.unimatelk.config.AppProps;
 import com.unimatelk.config.SecurityConfig;
 import com.unimatelk.domain.*;
@@ -62,6 +64,7 @@ class SafetyAndAdminSecurityTest {
     }
 
     @Autowired WebApplicationContext context;
+    @MockitoBean PrivilegedAudit audit;
     @MockitoBean AppUserRepository users;
     @MockitoBean BlockRepository blocks;
     @MockitoBean ReportRepository reports;
@@ -82,7 +85,13 @@ class SafetyAndAdminSecurityTest {
         stubLockAndFind(student);
         stubLockAndFind(peer);
         stubLockAndFind(admin);
-        when(users.findAll()).thenReturn(List.of(student, peer, admin));
+        when(users.searchForAdministration(eq("peer22"), eq("BANNED"), isNull(), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(peer)));
+        when(cases.save(any(ModerationCase.class))).thenAnswer(call -> {
+            ModerationCase saved = call.getArgument(0);
+            org.springframework.test.util.ReflectionTestUtils.setField(saved, "id", 61L);
+            return saved;
+        });
     }
 
     private void stubLockAndFind(AppUser u) {
@@ -166,14 +175,15 @@ class SafetyAndAdminSecurityTest {
             return r;
         });
         when(reports.countReportsSince(eq(peer), any(Instant.class))).thenReturn(5L);
-        when(cases.findFirstByReportedUserAndStatusOrderByCreatedAtDesc(peer, "OPEN")).thenReturn(Optional.empty());
+        when(cases.lockLatestOpenId(22L)).thenReturn(Optional.empty());
+        when(users.changeLockedStatus(22L, "ACTIVE", 0, "TEMP_BLOCKED", 1)).thenReturn(1);
 
         mvc.perform(post("/api/reports/22").with(studentAuth()).with(csrf())
                         .contentType(APPLICATION_JSON).content("{\"reason\":\"Harassment\",\"details\":\"Sent abusive texts\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reportId").value(91));
 
-        assertEquals("TEMP_BLOCKED", peer.getStatus());
+        verify(users).changeLockedStatus(22L, "ACTIVE", 0, "TEMP_BLOCKED", 1);
         verify(cases).save(argThat(c -> "OPEN".equals(c.getStatus()) && "TEMP_BLOCK".equals(c.getAction())));
 
         // Duplicate report rejected
@@ -193,22 +203,18 @@ class SafetyAndAdminSecurityTest {
         r.setStatus(ReportStatus.OPEN);
         when(reports.findByIdForUpdate(7L)).thenReturn(Optional.of(r));
 
-        ModerationCase openCase = new ModerationCase();
-        ReflectionTestUtils.setField(openCase, "id", 33L);
-        openCase.setReportedUser(peer);
-        openCase.setStatus("OPEN");
-        openCase.setAction("TEMP_BLOCK");
-        when(cases.findFirstByReportedUserAndStatusOrderByCreatedAtDesc(peer, "OPEN")).thenReturn(Optional.of(openCase));
+        when(reports.findReportedAccountId(7L)).thenReturn(Optional.of(22L));
+        when(cases.lockLatestOpenId(22L)).thenReturn(Optional.of(33L));
+        when(cases.resolveOpen(eq(33L), eq("TEMP_BLOCK"), eq("Verified violation"), any(), eq(41L))).thenReturn(1);
+        when(users.changeLockedStatus(22L, "ACTIVE", 0, "TEMP_BLOCKED", 1)).thenReturn(1);
 
         // TEMP_BLOCK must persist "TEMP_BLOCKED" (not "TEMP_BLOCK")
         mvc.perform(post("/api/admin/reports/7/resolve").with(adminAuth()).with(csrf())
                         .contentType(APPLICATION_JSON).content("{\"action\":\"TEMP_BLOCK\",\"note\":\"Verified violation\"}"))
                 .andExpect(status().isOk());
-        assertEquals("TEMP_BLOCKED", peer.getStatus());
+        verify(users).changeLockedStatus(22L, "ACTIVE", 0, "TEMP_BLOCKED", 1);
         assertEquals(ReportStatus.RESOLVED, r.getStatus());
-        assertEquals("RESOLVED", openCase.getStatus());
-        assertEquals("Verified violation", openCase.getResolutionNote());
-        assertSame(admin, openCase.getResolvedBy());
+        verify(cases).resolveOpen(eq(33L), eq("TEMP_BLOCK"), eq("Verified violation"), any(), eq(41L));
 
         // Re-resolving already resolved report rejected
         mvc.perform(post("/api/admin/reports/7/resolve").with(adminAuth()).with(csrf())
@@ -241,8 +247,12 @@ class SafetyAndAdminSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("BANNED"));
 
+        ModerationCase resolvedCase = new ModerationCase();
+        ReflectionTestUtils.setField(resolvedCase, "id", 33L);
+        resolvedCase.setReportedUser(peer);
+        resolvedCase.setStatus("RESOLVED");
         when(cases.findByStatusOrderByCreatedAtDesc(eq("RESOLVED"), any(Pageable.class)))
-                .thenReturn(new PageImpl<>(List.of(openCase)));
+                .thenReturn(new PageImpl<>(List.of(resolvedCase)));
         mvc.perform(get("/api/admin/cases?status=RESOLVED").with(adminAuth()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].reportedUserId").value(22))

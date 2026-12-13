@@ -1,6 +1,6 @@
 package com.unimatelk.service;
 
-import com.unimatelk.domain.AppUser;
+import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.AccountRevocation;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -10,8 +10,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.util.Locale;
 import org.springframework.security.core.Authentication;
+
+import static com.unimatelk.audit.AuditEvent.*;
 
 @Service
 public class AdminService {
@@ -19,8 +20,11 @@ public class AdminService {
     private final AppUserRepository userRepo;
     @Autowired private ApplicationEventPublisher events;
 
-    public AdminService(AppUserRepository userRepo) {
+    private final PrivilegedAudit audit;
+
+    public AdminService(AppUserRepository userRepo, PrivilegedAudit audit) {
         this.userRepo = userRepo;
+        this.audit = audit;
     }
 
     public void lockResolutionAccounts(AdminAuthorization authorization, Authentication auth, long target) {
@@ -32,32 +36,33 @@ public class AdminService {
      * Supported actions: NO_ACTION, TEMP_BLOCK, TEMP_BLOCKED, BAN, UNBLOCK.
      */
     @Transactional
-    public void applyModerationAction(Long userId, String action, String note) {
+    public void applyModerationAction(long staffId, Long userId, Reason decision) {
         if (userId == null) return;
-        String normalized = (action == null || action.isBlank())
-                ? "NO_ACTION"
-                : action.trim().toUpperCase(Locale.ROOT);
-
-        String targetStatus = switch (normalized) {
-            case "TEMP_BLOCK", "TEMP_BLOCKED" -> "TEMP_BLOCKED";
-            case "BAN" -> "BANNED";
-            case "UNBLOCK" -> "ACTIVE";
-            case "NO_ACTION" -> null;
-            default -> throw new IllegalArgumentException("Unsupported moderation action: " + normalized);
+        String targetStatus = switch (decision) {
+            case TEMP_BLOCK -> "TEMP_BLOCKED";
+            case BAN -> "BANNED";
+            case UNBLOCK -> "ACTIVE";
+            case NO_ACTION -> null;
+            default -> throw new IllegalArgumentException("Unsupported moderation decision");
         };
 
-        if (targetStatus != null) {
-            AppUser user = userRepo.lockById(userId)
-                    .or(() -> userRepo.findById(userId))
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
-            long previous = user.getCredentialVersion();
-            if ("DELETED".equals(user.getStatus())) {
-                throw new org.springframework.web.server.ResponseStatusException(
-                        org.springframework.http.HttpStatus.CONFLICT, "Account is closed");
-            }
-            user.changeStatus(targetStatus);
-            userRepo.save(user);
-            if (user.getCredentialVersion() != previous) events.publishEvent(AccountRevocation.of(user));
+        if (targetStatus == null) return;
+        var locked = userRepo.lockAccountState(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        String from = locked.getStatus();
+        if ("DELETED".equals(from)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Account is closed");
         }
+        boolean changed = !targetStatus.equals(from);
+        long previous = locked.getCredentialVersion();
+        if (changed) {
+            long next = Math.incrementExact(previous);
+            if (userRepo.changeLockedStatus(userId, from, previous, targetStatus, next) != 1) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Account status changed");
+            }
+            events.publishEvent(new AccountRevocation(userId, next));
+        }
+        audit.mutation(staffId, Action.ACCOUNT_STATUS_CHANGE, userId, null,
+                State.known(from), State.known(targetStatus), decision, changed);
     }
 }

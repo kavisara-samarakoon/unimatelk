@@ -2,6 +2,8 @@ package com.unimatelk.repo;
 
 import com.unimatelk.domain.AppUser;
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -34,6 +36,14 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
                 (roommate_seeking + 0) as roommateSeeking
             from users where id = :id
             """;
+
+    @Query("""
+            select u from AppUser u
+            where (:query = '' or locate(:query, lower(u.name)) > 0 or locate(:query, lower(u.email)) > 0)
+                and (:status is null or u.status = :status)
+                and (:role is null or u.role = :role)
+            """)
+    Page<AppUser> searchForAdministration(String query, String status, String role, Pageable page);
 
     Optional<AppUser> findByEmail(String email);
 
@@ -72,6 +82,16 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
             WHERE id = :id
             """, nativeQuery = true)
     void updateRoommateSeeking(@Param("id") long id, @Param("seeking") boolean seeking);
+
+    /** The caller holds the account lock and uses the current status and version from that lock. */
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+            UPDATE users
+            SET status = :status, credential_version = :nextVersion, account_row_version = account_row_version + 1,
+                reset_token_digest = NULL, reset_digest_expires_at = NULL
+            WHERE id = :id AND BINARY status = :priorStatus AND credential_version = :priorVersion
+            """, nativeQuery = true)
+    int changeLockedStatus(long id, String priorStatus, long priorVersion, String status, long nextVersion);
 
     @Query(value = ACCOUNT_STATE + " for share", nativeQuery = true)
     Optional<AccountState> shareAccountState(@Param("id") long id);

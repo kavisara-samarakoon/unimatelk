@@ -1,5 +1,6 @@
 package com.unimatelk.identity;
 
+import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.GoogleAccountPrincipal;
 import com.unimatelk.service.AdminAuthorization;
@@ -20,6 +21,8 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 
+import static com.unimatelk.audit.AuditEvent.Action;
+
 @Service
 @ConditionalOnProperty(name = IdentityRollout.MODE, havingValue = IdentityRollout.ENFORCING)
 public class ReenrollmentHolds {
@@ -27,15 +30,17 @@ public class ReenrollmentHolds {
     private final IdentityRegistrationLock registration;
     private final AppUserRepository users;
     private final AdminAuthorization admins;
+    private final PrivilegedAudit audit;
     private final Map<Integer, SecretKeySpec> keys;
     private final int activeVersion;
 
     ReenrollmentHolds(JdbcClient jdbc, IdentityRegistrationLock registration, AppUserRepository users,
-                      AdminAuthorization admins, Environment env) {
+                      AdminAuthorization admins, Environment env, PrivilegedAudit audit) {
         this.jdbc = jdbc;
         this.registration = registration;
         this.users = users;
         this.admins = admins;
+        this.audit = audit;
         var configured = new HashMap<Integer, SecretKeySpec>();
         String ring = env.getProperty("app.identity.reenrollment.keys", "");
         activeVersion = env.getProperty("app.identity.reenrollment.active-key", Integer.class, 0);
@@ -94,6 +99,7 @@ public class ReenrollmentHolds {
         }
         insert(caseId, actor.getId(), "EMAIL", account.getSignInEmail(), justification);
         if (account.getGoogleSubject() != null) insert(caseId, actor.getId(), "GOOGLE", google(account.getGoogleSubject()), justification);
+        audit.mutation(actor.getId(), Action.HOLD_PLACE, caseId, target, null, null, null, true);
     }
 
     @Transactional(timeout = 5)
@@ -101,12 +107,14 @@ public class ReenrollmentHolds {
         var actor = admins.requireAdmin(auth);
         String justification = requireReason(reason);
         registration.lock();
-        admins.requireWriteTarget(auth, caseTarget(caseId), users);
+        long target = caseTarget(caseId);
+        admins.requireWriteTarget(auth, target, users);
         int updated = jdbc.sql("""
                 UPDATE auth_reenrollment_hold SET released_at=UTC_TIMESTAMP(3), released_by=?, release_reason=?, identifier_digest=NULL
                 WHERE case_id=? AND released_at IS NULL
                 """).params(actor.getId(), justification, caseId).update();
         if (updated == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Active reenrollment hold not found.");
+        audit.mutation(actor.getId(), Action.HOLD_RELEASE, caseId, target, null, null, null, true);
     }
 
     private long caseTarget(long caseId) {

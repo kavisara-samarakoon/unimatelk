@@ -645,11 +645,11 @@ export function createApiClient(
     reportUser: (userId: number, body: SafetyReportInput, signal?: AbortSignal) =>
       mutate<{ ok: boolean; reportId: number }>(`/api/safety/report/${encodeURIComponent(String(userId))}`, 'POST', body, signal),
     adminUsers: (
-      filters: { query?: string; status?: string; role?: string } = {},
+      filters: { query?: string; status?: string; role?: string; page?: number; size?: number } = {},
       signal?: AbortSignal,
     ) => {
-      const query = buildQuery({ query: filters.query, status: filters.status, role: filters.role })
-      return read<{ items: AdminUserItem[] }>(`/api/admin/users${query}`, signal)
+      const query = buildQuery(filters)
+      return read<AdminPagedResponse<AdminUserItem>>(`/api/admin/users${query}`, signal)
     },
     adminUser: (userId: number, signal?: AbortSignal) =>
       read<AdminUserItem>(`/api/admin/users/${encodeURIComponent(String(userId))}`, signal),

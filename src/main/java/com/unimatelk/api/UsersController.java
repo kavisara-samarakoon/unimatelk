@@ -1,5 +1,7 @@
 package com.unimatelk.api;
 
+import com.unimatelk.audit.AuditEvent.Action;
+import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.service.AdminAuthorization;
 import com.unimatelk.service.CurrentUserService;
@@ -18,13 +20,15 @@ public class UsersController {
 
     private final CurrentUserService current;
     private final AdminAuthorization authorization;
+    private final PrivilegedAudit audit;
 
     @PersistenceContext
     private EntityManager em;
 
-    public UsersController(CurrentUserService current, AdminAuthorization authorization) {
+    public UsersController(CurrentUserService current, AdminAuthorization authorization, PrivilegedAudit audit) {
         this.current = current;
         this.authorization = authorization;
+        this.audit = audit;
     }
 
     public record UserPublicDto(
@@ -66,27 +70,10 @@ public class UsersController {
         if ("DELETED".equals(status)) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
 
         boolean isMe = me.getId().equals(userId);
-        boolean isAdmin = authorization.isApprovedAdmin(auth, me);
-        if (!isMe && !isAdmin) {
-            if (!"ACTIVE".equals(status)) {
-                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
-            }
-            Number blockCount = (Number) em.createNativeQuery("""
-                    SELECT COUNT(*)
-                    FROM blocks
-                    WHERE (blocker_user_id = ? AND blocked_user_id = ?)
-                       OR (blocker_user_id = ? AND blocked_user_id = ?)
-                    """)
-                    .setParameter(1, me.getId())
-                    .setParameter(2, userId)
-                    .setParameter(3, userId)
-                    .setParameter(4, me.getId())
-                    .getSingleResult();
-            if (blockCount != null && blockCount.longValue() > 0) {
-                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
-            }
+        boolean peerCanView = isMe || ("ACTIVE".equals(status) && !blocked(me.getId(), userId));
+        if (!peerCanView && !authorization.isApprovedAdmin(auth, me)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
         }
-
         List<?> prows = em.createNativeQuery("""
                 SELECT campus, faculty, degree, year_of_study, bio
                 FROM profiles
@@ -108,6 +95,22 @@ public class UsersController {
             bio = s(p[4]);
         }
 
+        if (!peerCanView) audit.disclosure(me.getId(), Action.USER_SUMMARY_EXCEPTION_READ, userId);
         return new UserPublicDto(userId, name, pictureUrl, campus, faculty, degree, year, bio);
+    }
+
+    private boolean blocked(long viewerId, long targetId) {
+        Number blockCount = (Number) em.createNativeQuery("""
+                SELECT COUNT(*)
+                FROM blocks
+                WHERE (blocker_user_id = ? AND blocked_user_id = ?)
+                   OR (blocker_user_id = ? AND blocked_user_id = ?)
+                """)
+                .setParameter(1, viewerId)
+                .setParameter(2, targetId)
+                .setParameter(3, targetId)
+                .setParameter(4, viewerId)
+                .getSingleResult();
+        return blockCount != null && blockCount.longValue() > 0;
     }
 }

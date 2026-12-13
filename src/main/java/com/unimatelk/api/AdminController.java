@@ -1,11 +1,14 @@
 package com.unimatelk.api;
 
+import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.service.AdminAuthorization;
 import com.unimatelk.security.AccountRevocation;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,6 +17,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.*;
 
+import static com.unimatelk.audit.AuditEvent.*;
+
 @RestController
 @RequestMapping("/api/admin")
 public class AdminController {
@@ -21,11 +26,13 @@ public class AdminController {
 
     private final AppUserRepository userRepo;
     private final AdminAuthorization authorization;
+    private final PrivilegedAudit audit;
     @Autowired private ApplicationEventPublisher events;
 
-    public AdminController(AppUserRepository userRepo, AdminAuthorization authorization) {
+    public AdminController(AppUserRepository userRepo, AdminAuthorization authorization, PrivilegedAudit audit) {
         this.userRepo = userRepo;
         this.authorization = authorization;
+        this.audit = audit;
     }
 
     // ---------------- USERS ----------------
@@ -33,34 +40,34 @@ public class AdminController {
     public Map<String, Object> users(Authentication auth,
                                      @RequestParam(defaultValue = "") String query,
                                      @RequestParam(required = false) String status,
-                                     @RequestParam(required = false) String role) {
-        authorization.requireAdmin(auth);
+                                     @RequestParam(required = false) String role,
+                                     @RequestParam(defaultValue = "0") int page,
+                                     @RequestParam(defaultValue = "20") int size) {
+        AppUser admin = authorization.requireAdmin(auth);
+        if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid user page");
+        }
 
         String q = query.trim().toLowerCase(Locale.ROOT);
         String statusFilter = status == null || status.isBlank() ? null : status.trim().toUpperCase(Locale.ROOT);
         String roleFilter = role == null || role.isBlank() ? null : role.trim().toUpperCase(Locale.ROOT);
 
-        List<AppUser> all = userRepo.findAll();
-
-        var items = all.stream()
-                .filter(u -> q.isBlank()
-                        || (u.getName() != null && u.getName().toLowerCase(Locale.ROOT).contains(q))
-                        || (u.getEmail() != null && u.getEmail().toLowerCase(Locale.ROOT).contains(q)))
-                .filter(u -> statusFilter == null || statusFilter.equals(u.getStatus()))
-                .filter(u -> roleFilter == null || roleFilter.equals(u.getRole()))
-                .sorted(Comparator.comparing(AppUser::getId, Comparator.nullsLast(Comparator.naturalOrder())))
-                .map(this::toUserItem)
-                .toList();
-
-        return Map.of("items", items);
+        var result = userRepo.searchForAdministration(q, statusFilter, roleFilter,
+                PageRequest.of(page, size, Sort.by("id")));
+        var items = result.getContent().stream().map(this::toUserItem).toList();
+        audit.disclosure(admin.getId(), Action.USER_LIST_READ, null);
+        return Map.of("items", items, "page", page, "size", size,
+                "totalItems", result.getTotalElements(), "totalPages", result.getTotalPages());
     }
 
     @GetMapping("/users/{id}")
     public Map<String, Object> getUser(Authentication auth, @PathVariable Long id) {
-        authorization.requireAdmin(auth);
+        AppUser admin = authorization.requireAdmin(auth);
         AppUser u = userRepo.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
-        return toUserItem(u);
+        var item = toUserItem(u);
+        audit.disclosure(admin.getId(), Action.USER_DETAIL_READ, id);
+        return item;
     }
 
     @PatchMapping("/users/{id}/role")
@@ -80,8 +87,11 @@ public class AdminController {
         AppUser u = authorization.requireWriteTarget(auth, id, userRepo);
         if ("DELETED".equals(u.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Account is closed");
         long previous = u.getCredentialVersion();
+        String from = u.getRole();
         u.changeRole(role);
         userRepo.save(u);
+        audit.mutation(admin.getId(), Action.ACCOUNT_ROLE_CHANGE, id, null,
+                State.known(from), State.known(role), null, u.getCredentialVersion() != previous);
         if (u.getCredentialVersion() != previous) events.publishEvent(AccountRevocation.of(u));
 
         return Map.of("ok", true, "eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));
@@ -104,8 +114,11 @@ public class AdminController {
         AppUser u = authorization.requireWriteTarget(auth, id, userRepo);
         if ("DELETED".equals(u.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Account is closed");
         long previous = u.getCredentialVersion();
+        String from = u.getStatus();
         u.changeStatus(status);
         userRepo.save(u);
+        audit.mutation(admin.getId(), Action.ACCOUNT_STATUS_CHANGE, id, null,
+                State.known(from), State.known(status), null, u.getCredentialVersion() != previous);
         if (u.getCredentialVersion() != previous) events.publishEvent(AccountRevocation.of(u));
 
         return Map.of("ok", true, "eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));

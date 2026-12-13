@@ -1,18 +1,24 @@
 package com.unimatelk.service;
 
+import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.config.AppProps;
 import com.unimatelk.domain.*;
 import com.unimatelk.repo.*;
 import com.unimatelk.security.AccountRevocation;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+
+import static com.unimatelk.audit.AuditEvent.*;
 
 @Service
 public class SafetyService {
@@ -25,15 +31,17 @@ public class SafetyService {
     private final ModerationCaseRepository caseRepo;
     private final AppProps props;
     private final UserPairLocks pairs;
+    private final PrivilegedAudit audit;
     @Autowired private ApplicationEventPublisher events;
 
-    public SafetyService(AppUserRepository userRepo, BlockRepository blockRepo, ReportRepository reportRepo, ModerationCaseRepository caseRepo, AppProps props, UserPairLocks pairs) {
+    public SafetyService(AppUserRepository userRepo, BlockRepository blockRepo, ReportRepository reportRepo, ModerationCaseRepository caseRepo, AppProps props, UserPairLocks pairs, PrivilegedAudit audit) {
         this.userRepo = userRepo;
         this.blockRepo = blockRepo;
         this.reportRepo = reportRepo;
         this.caseRepo = caseRepo;
         this.props = props;
         this.pairs = pairs;
+        this.audit = audit;
     }
 
     @Transactional
@@ -74,12 +82,14 @@ public class SafetyService {
         return blockRepo.findByBlockerOrderByCreatedAtDescIdDesc(me);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Report report(AppUser reporter, Long reportedUserId, String reason) {
         return report(reporter, reportedUserId, reason, null);
     }
 
-    @Transactional
+    // The account lock serializes writers for this target. READ COMMITTED avoids a gap lock
+    // when two different accounts both need their first moderation case.
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Report report(AppUser reporter, Long reportedUserId, String reason, String details) {
         if (reportedUserId == null) throw new IllegalArgumentException("User id is required");
         if (reporter.getId().equals(reportedUserId)) throw new IllegalArgumentException("You cannot report yourself");
@@ -117,13 +127,17 @@ public class SafetyService {
         long count = reportRepo.countReportsSince(reported, since);
 
         if (count >= threshold && pair.second().active()) {
-            long previous = reported.getCredentialVersion();
-            reported.changeStatus("TEMP_BLOCKED");
-            userRepo.save(reported);
-            if (reported.getCredentialVersion() != previous) events.publishEvent(AccountRevocation.of(reported));
+            var locked = pair.second();
+            long nextVersion = Math.incrementExact(locked.credentialVersion());
+            if (userRepo.changeLockedStatus(reportedUserId, locked.status(), locked.credentialVersion(),
+                    "TEMP_BLOCKED", nextVersion) != 1) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Account status changed");
+            }
+            audit.mutation(null, Action.AUTOMATED_RESTRICTION, reportedUserId, null,
+                    State.known(locked.status()), State.TEMP_BLOCKED, Reason.REPORT_THRESHOLD, true);
+            events.publishEvent(new AccountRevocation(reportedUserId, nextVersion));
 
-            boolean hasOpen = caseRepo.findFirstByReportedUserAndStatusOrderByCreatedAtDesc(reported, "OPEN").isPresent();
-            if (!hasOpen) {
+            if (caseRepo.lockLatestOpenId(reportedUserId).isEmpty()) {
                 ModerationCase c = new ModerationCase();
                 c.setReportedUser(reported);
                 c.setStatus("OPEN");

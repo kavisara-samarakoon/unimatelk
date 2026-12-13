@@ -1,6 +1,9 @@
 package com.unimatelk.config;
 
+import com.unimatelk.audit.PrivilegedAudit;
+import com.unimatelk.audit.PrivilegedAuditFilter;
 import com.unimatelk.identity.IdentityRollout;
+import com.unimatelk.service.AdminAuthorization;
 import com.unimatelk.identity.IdentityRegistrationLock;
 import com.unimatelk.service.CurrentUserService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -28,6 +31,7 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfFilter;
+import org.springframework.security.web.context.SecurityContextHolderFilter;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.web.server.ResponseStatusException;
@@ -41,6 +45,8 @@ public class SecurityConfig {
                                                     ObjectProvider<CurrentUserService> accounts,
                                                     ObjectProvider<ChatBrokerAdmission> chatAdmission,
                                                     ObjectProvider<IdentityRegistrationLock> registrationLock,
+                                                    ObjectProvider<PrivilegedAudit> audit,
+                                                    ObjectProvider<AdminAuthorization> staff,
                                                     Environment environment) throws Exception {
 
         boolean recoveryEnabled = environment.getProperty("app.recovery.enabled", Boolean.class, false);
@@ -150,6 +156,7 @@ public class SecurityConfig {
                 new StaticHeadersWriter("Referrer-Policy", "no-referrer"))));
 
         // Force CSRF cookie generation (optional)
+        http.addFilterAfter(new PrivilegedAuditFilter(audit, staff), SecurityContextHolderFilter.class);
         http.addFilterAfter(new CsrfCookieFilter(), CsrfFilter.class);
         if (enforcing || recoveryEnabled) http.addFilterAfter(new IdentityBodyLimit(enforcing), CsrfFilter.class);
 

@@ -1,5 +1,7 @@
 package com.unimatelk.api;
 
+import com.unimatelk.audit.PrivilegedAudit;
+
 import com.unimatelk.config.AppProps;
 import com.unimatelk.config.SecurityConfig;
 import com.unimatelk.config.StaticResourceConfig;
@@ -69,6 +71,7 @@ class UploadedMediaSecurityTest {
     private static final String EMAIL = "viewer@example.invalid";
 
     @Autowired MockMvc mvc;
+    @MockitoBean PrivilegedAudit audit;
     @MockitoBean AppProps props;
     @MockitoBean AppUserRepository users;
     @MockitoBean ChatMemberRepository members;

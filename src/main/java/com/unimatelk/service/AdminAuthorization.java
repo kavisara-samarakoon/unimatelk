@@ -77,6 +77,11 @@ public class AdminAuthorization {
                 && "ADMIN".equals(user.getRole());
     }
 
+    /** Identifies a server-issued local principal for an attempted action, even after revocation. */
+    public boolean isConfiguredStaff(Long id) {
+        return id != null && approvedAccountIds.contains(id);
+    }
+
     public boolean isApprovedAccountId(Long id) {
         return id != null && (approvedAccountIds.contains(id) || approvals != null && approvals.contains(id));
     }

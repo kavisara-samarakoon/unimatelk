@@ -1,5 +1,7 @@
 package com.unimatelk.api;
 
+import com.unimatelk.audit.PrivilegedAudit;
+
 import com.jayway.jsonpath.JsonPath;
 import jakarta.persistence.EntityManagerFactory;
 import com.unimatelk.config.AppProps;
@@ -53,6 +55,7 @@ class ImageUploadSecurityTest {
 
     @Autowired MockMvc mvc;
     @Autowired UploadTestSupport.Transactions transactions;
+    @MockitoBean PrivilegedAudit audit;
     @MockitoBean AppProps props;
     @MockitoBean AppUserRepository users;
     @MockitoBean UserPairLocks pairs;

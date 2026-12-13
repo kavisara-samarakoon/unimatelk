@@ -438,7 +438,12 @@ async function setupFullMockStack(
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
       }
       if (p === '/api/admin/users') {
-        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: users }) })
+        const page = Number(url.searchParams.get('page') ?? 0)
+        const size = Number(url.searchParams.get('size') ?? 20)
+        return route.fulfill({ json: {
+          items: users.slice(page * size, (page + 1) * size),
+          page, size, totalItems: users.length, totalPages: Math.ceil(users.length / size),
+        } })
       }
       if (/^\/api\/admin\/users\/\d+$/.test(p)) {
         const id = Number(p.split('/').pop())
@@ -616,6 +621,121 @@ test('F11 safety block/unblock/report workflows and admin moderation vs student 
   await expect(page.getByText('Updated spammer@campus.invalid status to ACTIVE.')).toBeVisible()
 })
 
+test('Administrative user pagination resets to the first page when filters change', async ({ page }) => {
+  await setupFullMockStack(page, { approvedAdmin: true })
+  const seen: Array<{ page: string | null; status: string | null }> = []
+  await page.route('**/api/admin/users?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    seen.push({ page: params.get('page'), status: params.get('status') })
+    const current = Number(params.get('page'))
+    return route.fulfill({ json: {
+      items: [], page: current, size: 20, totalItems: 21, totalPages: 2,
+    } })
+  })
+  await page.goto('/welcome/admin?tab=users')
+  await expect(page.getByText('Page 1 (21 total)')).toBeVisible()
+  await page.getByRole('button', { name: 'Next' }).click()
+  await expect(page.getByText('Page 2 (21 total)')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Next' })).toBeDisabled()
+  await page.getByLabel('Filter by status').selectOption('BANNED')
+  await expect(page.getByText('Page 1 (21 total)')).toBeVisible()
+  expect(seen).toEqual([
+    { page: '0', status: null },
+    { page: '1', status: null },
+    { page: '0', status: 'BANNED' },
+  ])
+})
+
+test('Administrative directory refreshes filtered pagination after status and role changes', async ({ page }) => {
+  await setupFullMockStack(page, { approvedAdmin: true })
+  const directory = Array.from({ length: 21 }, (_, i) => ({
+    id: 100 + i, name: `Fixture account ${i + 1}`, email: `fixture${i + 1}@example.invalid`,
+    role: 'STUDENT', status: 'ACTIVE', authProvider: 'LOCAL', eligibleForAdminAccess: false,
+  }))
+  const requests: Array<[string, string, number, number]> = []
+  await page.route('**/api/admin/users?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    const status = params.get('status') ?? ''
+    const role = params.get('role') ?? ''
+    const index = Number(params.get('page'))
+    const entries = directory.filter(account => (!status || account.status === status) && (!role || account.role === role))
+    requests.push([status, role, index, entries.length])
+    return route.fulfill({ json: {
+      items: entries.slice(index * 20, (index + 1) * 20), page: index, size: 20,
+      totalItems: entries.length, totalPages: Math.ceil(entries.length / 20),
+    } })
+  })
+  await page.route('**/api/admin/users/120/*', route => {
+    const last = directory[20]
+    if (!last) throw new Error('Missing final-page fixture account')
+    const body = route.request().postDataJSON()
+    if (new URL(route.request().url()).pathname.endsWith('/status')) last.status = body.status
+    else last.role = body.role
+    return route.fulfill({ json: { ok: true, eligibleForAdminAccess: false } })
+  })
+
+  await page.goto('/welcome/admin?tab=users')
+  await page.getByLabel('Filter by status').selectOption('ACTIVE')
+  await expect(page.getByText('Page 1 (21 total)')).toBeVisible()
+  await page.getByRole('button', { name: 'Next' }).click()
+  await expect(page.getByText('Page 2 (21 total)')).toBeVisible()
+  await page.getByLabel('Status for fixture21@example.invalid').selectOption('BANNED')
+  await expect(page.getByText('Fixture account 1', { exact: true })).toBeVisible()
+  await expect(page.getByText('Fixture account 21', { exact: true })).toHaveCount(0)
+  expect(requests.slice(-2)).toEqual([['ACTIVE', '', 1, 20], ['ACTIVE', '', 0, 20]])
+  await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(0)
+
+  await page.getByLabel('Filter by status').selectOption('BANNED')
+  await page.getByLabel('Filter by role').selectOption('STUDENT')
+  await expect(page.getByText('Fixture account 21', { exact: true })).toBeVisible()
+  await page.getByLabel('Role for fixture21@example.invalid').selectOption('ADMIN')
+  await expect(page.getByRole('heading', { name: 'No matching accounts' })).toBeVisible()
+  expect(requests.at(-1)).toEqual(['BANNED', 'STUDENT', 0, 0])
+})
+
+test('Administrative mutation refresh uses the latest filters and offers retry on failure', async ({ page }) => {
+  await setupFullMockStack(page, { approvedAdmin: true })
+  const began = deferred<void>()
+  const finish = deferred<void>()
+  let committed = false
+  let failRefresh = true
+  let bannedReads = 0
+  const target = { id: 120, name: 'Original filter account', email: 'original@example.invalid',
+    role: 'STUDENT', status: 'ACTIVE', authProvider: 'LOCAL', eligibleForAdminAccess: false }
+  const other = { ...target, id: 121, name: 'Current filter account', email: 'current@example.invalid', status: 'BANNED' }
+  await page.route('**/api/admin/users?*', route => {
+    const status = new URL(route.request().url()).searchParams.get('status')
+    if (status === 'BANNED') {
+      bannedReads++
+      if (committed && failRefresh) {
+        failRefresh = false
+        return route.fulfill({ status: 503, json: { message: 'Directory temporarily unavailable' } })
+      }
+    }
+    const items = status === 'BANNED' ? [other] : [target]
+    return route.fulfill({ json: { items, page: 0, size: 20, totalItems: 1, totalPages: 1 } })
+  })
+  await page.route('**/api/admin/users/120/role', async route => {
+    began.resolve()
+    await finish.promise
+    committed = true
+    await route.fulfill({ json: { ok: true, eligibleForAdminAccess: false } })
+  })
+
+  await page.goto('/welcome/admin?tab=users')
+  await page.getByLabel('Role for original@example.invalid').selectOption('ADMIN')
+  await began.promise
+  await page.getByLabel('Filter by status').selectOption('BANNED')
+  await expect(page.getByText(other.name, { exact: true })).toBeVisible()
+  finish.resolve()
+  await expect(page.getByRole('alert')).toContainText('Directory temporarily unavailable')
+  await expect(page.getByText(target.name, { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(page.getByText(other.name, { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Filter by status')).toHaveValue('BANNED')
+  expect(bannedReads).toBe(3)
+})
+
 test('Command Nexus uses one route-backed section navigation on desktop and mobile', async ({ page }) => {
   await setupFullMockStack(page, { approvedAdmin: true })
   await page.goto('/welcome/admin?tab=reports')
@@ -673,7 +793,7 @@ test('Command Nexus retries failed reads and removes records when server access 
   await expect(page.getByRole('alert')).toContainText('Reports are temporarily unavailable.')
   await page.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(page.getByRole('table')).toBeVisible()
-  await page.route('**/api/admin/users', route => route.fulfill({
+  await page.route('**/api/admin/users?*', route => route.fulfill({
     status: 403, json: { message: 'Forbidden' },
   }), { times: 1 })
   await page.getByRole('navigation', { name: 'Workspace sections' }).getByRole('button', { name: 'Users', exact: true }).click()

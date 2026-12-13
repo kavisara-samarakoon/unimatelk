@@ -34,9 +34,9 @@ All `/api/admin/**` routes enforce `AdminAuthorization.requireAdmin`:
 - Unauthenticated callers receive `401`; non-approved students, Google accounts, inactive accounts, and unapproved `ADMIN`-role rows receive `403`. Authentication secrets are never returned.
 
 ### User Management
-- **`GET /api/admin/users?query=&status=&role=`**
-  - Filters optionally by name/email substring (`query`), `status` (`ACTIVE`, `TEMP_BLOCKED`, `BANNED`), and `role` (`STUDENT`, `ADMIN`), ordered by `id ASC`.
-  - Response (`200 OK`): `{ "items": [{ id, name, email, role, eligibleForAdminAccess, status, authProvider, createdAt, lastActiveAt }] }`. `role` is the stored role. `eligibleForAdminAccess` reflects the account-level requirements from `AdminAuthorization`. A requesting administrator must also have a valid current local session.
+- **`GET /api/admin/users?query=&status=&role=&page=0&size=20`**
+  - Filters optionally by name/email substring (`query`), `status` (`ACTIVE`, `TEMP_BLOCKED`, `BANNED`), and `role` (`STUDENT`, `ADMIN`), ordered by `id ASC`. `page` is zero-based and `size` is 1 through 100.
+  - Response (`200 OK`): `{ "items": [{ id, name, email, role, eligibleForAdminAccess, status, authProvider, createdAt, lastActiveAt }], page, size, totalItems, totalPages }`. `role` is the stored role. `eligibleForAdminAccess` reflects the account-level requirements from `AdminAuthorization`. A requesting administrator must also have a valid current local session.
 - **`GET /api/admin/users/{id}`**
   - Returns a single user object (`404` if not found).
 - **`PATCH /api/admin/users/{id}/role`**
@@ -55,3 +55,5 @@ All `/api/admin/**` routes enforce `AdminAuthorization.requireAdmin`:
 - **`GET /api/admin/cases?status=OPEN&page=0&size=20`**
   - `status`: `OPEN` | `RESOLVED`.
   - Response (`200 OK`): `{ items: [{ id, reportedUserId, reportedEmail, reportedName, userStatus, caseStatus, action, resolutionNote, createdAt, resolvedAt, resolvedBy }], page, size, totalItems, totalPages }`.
+
+Privileged mutations and sensitive reads use the [privileged audit contract](../operations/sec02b-privileged-audit.md). A required audit write that fails returns `503` and prevents the associated mutation or disclosure.

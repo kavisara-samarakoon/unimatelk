@@ -427,6 +427,8 @@ class B04B05MySqlIntegrationTest {
                 return intercept(bean, ReportRepository.class, call -> {
                     Side actor = side.get();
                     String method = call.getMethod().getName();
+                    // A competing resolution can now wait on the account before reaching the report read.
+                    if (actor == Side.SECOND && "findReportedAccountId".equals(method)) secondStarted.countDown();
                     if (actor == null || !Set.of("findById", "findByIdForUpdate").contains(method)) return call.proceed();
                     if (actor == Side.SECOND) secondStarted.countDown();
                     Object result = call.proceed();

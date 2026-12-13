@@ -1,5 +1,7 @@
 package com.unimatelk.api;
 
+import com.unimatelk.audit.AuditEvent.Action;
+import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.Profile;
 import com.unimatelk.repo.ProfileRepository;
@@ -19,15 +21,17 @@ public class PublicProfileController {
     private final MatchRequestService matchRequestService;
     private final AdminAuthorization authorization;
     private final ProfileVisibility visibility;
+    private final PrivilegedAudit audit;
 
     public PublicProfileController(CurrentUserService current, ProfileRepository profileRepo,
                                    MatchRequestService matchRequestService, AdminAuthorization authorization,
-                                   ProfileVisibility visibility) {
+                                   ProfileVisibility visibility, PrivilegedAudit audit) {
         this.current = current;
         this.profileRepo = profileRepo;
         this.matchRequestService = matchRequestService;
         this.authorization = authorization;
         this.visibility = visibility;
+        this.audit = audit;
     }
 
     /**
@@ -48,7 +52,8 @@ public class PublicProfileController {
 
         boolean isMe = me.getId().equals(userId);
         boolean isAdmin = authorization.isApprovedAdmin(auth, me);
-        if (!isMe && !isAdmin && !visibility.canViewPeer(me, p.getUser())) {
+        boolean peerCanView = isMe || visibility.canViewPeer(me, p.getUser());
+        if (!peerCanView && !isAdmin) {
             throw new IllegalArgumentException("Profile not found");
         }
 
@@ -57,7 +62,14 @@ public class PublicProfileController {
         boolean sharedWithMatch = matched && p.isContactVisible();
         boolean showContact = isMe || isAdmin || sharedWithMatch;
         // The legacy moderation bypass does not grant access to newly introduced contact values.
-        boolean showNewContacts = sharedWithMatch && (!isAdmin || visibility.canViewPeer(me, p.getUser()));
+        boolean showNewContacts = sharedWithMatch && peerCanView;
+        String phone = showContact ? p.getPhone() : null;
+        String facebook = showContact ? ProfileContactValues.facebookUrl(p.getFacebookUrl()) : null;
+        String instagram = showContact ? ProfileContactValues.instagramUrl(p.getInstagramUrl()) : null;
+        if (isAdmin && !isMe && (!peerCanView || (!sharedWithMatch
+                && (phone != null || facebook != null || instagram != null)))) {
+            audit.disclosure(me.getId(), Action.PROFILE_EXCEPTION_READ, userId);
+        }
 
         return new ProfileDtos.PublicProfile(
                 p.getUser().getId(),
@@ -72,9 +84,9 @@ public class PublicProfileController {
                 p.getProfilePhotoPath(),
                 p.getCoverPhotoPath(),
                 showContact,
-                showContact ? p.getPhone() : null,
-                showContact ? ProfileContactValues.facebookUrl(p.getFacebookUrl()) : null,
-                showContact ? ProfileContactValues.instagramUrl(p.getInstagramUrl()) : null,
+                phone,
+                facebook,
+                instagram,
                 isMe || (showNewContacts && p.isShareWhatsapp()) ? p.getWhatsappNumber() : null,
                 isMe || (showNewContacts && p.isShareContactEmail()) ? p.getContactEmail() : null,
                 isMe || (showNewContacts && p.isShareX()) ? p.getXUrl() : null
