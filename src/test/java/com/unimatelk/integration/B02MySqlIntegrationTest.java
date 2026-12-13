@@ -159,7 +159,10 @@ public class B02MySqlIntegrationTest {
     @AfterEach
     void cleanup() {
         for (String email : createdEmails) {
-            users.findByEmail(email).ifPresent(users::delete);
+            users.findByEmail(email).ifPresent(account -> {
+                jdbc.update("DELETE FROM user_notification WHERE recipient_id=? OR peer_id=?", account.getId(), account.getId());
+                users.delete(account);
+            });
         }
         createdEmails.clear();
     }

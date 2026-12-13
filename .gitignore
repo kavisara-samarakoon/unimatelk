@@ -31,6 +31,7 @@ build/
 
 ### VS Code ###
 .vscode/
+.DS_Store
 
 ### Private uploads and local secrets ###
 /uploads/

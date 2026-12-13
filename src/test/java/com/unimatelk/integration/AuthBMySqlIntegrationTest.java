@@ -1440,6 +1440,34 @@ class AuthBMySqlIntegrationTest {
     }
 
     @Test
+    void deepAdminDirectoryPreservesLiteralSubstringOrderAndTotals() throws Exception {
+        String fixture = "perf-directory-regression";
+        jdbc.update("""
+                INSERT INTO users(email,name,status,role,auth_provider)
+                WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM numbers WHERE n<501)
+                SELECT CONCAT(?, '-', n, '-', copies.copy, '@example.invalid'),
+                       CONCAT('Synthetic literal %_ ', n), 'TEMP_BLOCKED', 'STUDENT', 'LOCAL'
+                FROM numbers CROSS JOIN (SELECT 0 AS copy UNION ALL SELECT 1) copies
+                """, fixture);
+        try (var staff = new Browser()) {
+            staff.login(STAFF, PASSWORD);
+            var page = staff.get("/api/admin/users?query=%25_&status=TEMP_BLOCKED&role=STUDENT&page=200&size=5");
+            var expected = jdbc.queryForList("""
+                    SELECT id FROM users WHERE email LIKE ? ORDER BY id LIMIT 5 OFFSET 1000
+                    """, Long.class, fixture + "%");
+            assertEquals(1002, page.path("totalItems").asInt());
+            assertEquals(201, page.path("totalPages").asInt());
+            assertEquals(2, page.path("items").size());
+            assertEquals(expected.get(0), page.path("items").get(0).path("id").asLong());
+            assertEquals(expected.get(1), page.path("items").get(1).path("id").asLong());
+            assertEquals(0, staff.get("/api/admin/users?query=%25_&status=TEMP_BLOCKED&role=STUDENT&page=201&size=5")
+                    .path("items").size());
+        } finally {
+            jdbc.update("DELETE FROM users WHERE email LIKE ?", fixture + "%");
+        }
+    }
+
+    @Test
     void privilegedAuditRecordsRoleStatusAndDenialAndSurvivesClosure() throws Exception {
         String address = email();
         long studentId = seed(address, true);

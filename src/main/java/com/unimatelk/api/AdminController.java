@@ -10,6 +10,7 @@ import com.unimatelk.security.AccountRevocation;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
@@ -24,6 +25,7 @@ import static com.unimatelk.audit.AuditEvent.*;
 @RestController
 @RequestMapping("/api/admin")
 public class AdminController {
+    private static final long DIRECTORY_WINDOW_OFFSET = 1_000;
     private static final Set<String> ALLOWED_STATUSES = Set.of("ACTIVE", "TEMP_BLOCKED", "BANNED");
 
     private final AppUserRepository userRepo;
@@ -54,8 +56,11 @@ public class AdminController {
         String statusFilter = status == null || status.isBlank() ? null : status.trim().toUpperCase(Locale.ROOT);
         String roleFilter = role == null || role.isBlank() ? null : role.trim().toUpperCase(Locale.ROOT);
 
-        var result = userRepo.searchForAdministration(q, statusFilter, roleFilter,
-                PageRequest.of(page, size, Sort.by("id")));
+        var pageable = PageRequest.of(page, size, Sort.by("id"));
+        var result = pageable.getOffset() < DIRECTORY_WINDOW_OFFSET
+                ? userRepo.searchForAdministration(q, statusFilter, roleFilter, pageable)
+                : new PageImpl<>(userRepo.administrationWindow(q, statusFilter, roleFilter, size, pageable.getOffset()),
+                        pageable, userRepo.administrationCount(q, statusFilter, roleFilter));
         var items = result.getContent().stream().map(this::toUserItem).toList();
         audit.disclosure(admin.getId(), Action.USER_LIST_READ, null);
         return Map.of("items", items, "page", page, "size", size,

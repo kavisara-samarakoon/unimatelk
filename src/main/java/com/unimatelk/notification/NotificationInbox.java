@@ -13,6 +13,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.sql.Types;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 
 @Repository
@@ -83,7 +85,7 @@ public class NotificationInbox {
                 """ + VISIBLE + " AND n.id<:before ORDER BY n.id DESC LIMIT :size")
                 .param("owner", owner).param("before", before).param("size", limit + 1)
                 .query((row,index) -> new Item(Long.toString(row.getLong(1)), InboxEvent.Kind.valueOf(row.getString(2)),
-                        row.getTimestamp(3).toInstant(), row.getBoolean(4))).list();
+                        row.getObject(3, LocalDateTime.class).toInstant(ZoneOffset.UTC), row.getBoolean(4))).list();
         var page = List.copyOf(results.subList(0, Math.min(results.size(), limit)));
         return new Page(page, results.size()>limit ? page.getLast().id() : null, unread(owner));
     }

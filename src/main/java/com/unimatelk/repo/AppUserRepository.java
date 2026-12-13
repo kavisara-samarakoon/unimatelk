@@ -12,6 +12,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 public interface AppUserRepository extends JpaRepository<AppUser, Long> {
@@ -37,13 +38,33 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
             from users where id = :id
             """;
 
-    @Query("""
-            select u from AppUser u
+    String DIRECTORY_FILTER = """
             where (:query = '' or locate(:query, lower(u.name)) > 0 or locate(:query, lower(u.email)) > 0)
                 and (:status is null or u.status = :status)
                 and (:role is null or u.role = :role)
-            """)
+            """;
+
+    @Query("select u from AppUser u " + DIRECTORY_FILTER)
     Page<AppUser> searchForAdministration(String query, String status, String role, Pageable page);
+
+    @Query(value = """
+            select account.id, account.email, account.sign_in_email, account.verified_email, account.email_verified_at,
+                account.email_verification_method, account.identity_hold, account.name, account.picture_url,
+                account.role, account.status, account.roommate_seeking, account.created_at, account.last_active_at,
+                account.password_hash, account.auth_provider, account.google_issuer, account.google_subject,
+                account.reset_token_digest, account.reset_digest_expires_at, account.credential_version,
+                account.credentials_changed_at, account.account_row_version
+            from users account join (
+                select u.id from users u
+            """ + DIRECTORY_FILTER + """
+                order by u.id limit :size offset :offset
+            ) page_ids on page_ids.id = account.id
+            order by account.id
+            """, nativeQuery = true)
+    List<AppUser> administrationWindow(String query, String status, String role, int size, long offset);
+
+    @Query("select count(u) from AppUser u " + DIRECTORY_FILTER)
+    long administrationCount(String query, String status, String role);
 
     Optional<AppUser> findByEmail(String email);
 
