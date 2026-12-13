@@ -1,5 +1,6 @@
 package com.unimatelk.api;
 
+import com.unimatelk.support.StaffMfaTestFixtures;
 import com.unimatelk.audit.PrivilegedAudit;
 
 import com.unimatelk.config.SecurityConfig;
@@ -59,7 +60,8 @@ class PreferenceAndProfileValidationTest {
     @EnableWebSecurity
     @Import({SecurityConfig.class, GlobalExceptionHandler.class, CurrentUserService.class,
             AdminAuthorization.class, PreferenceService.class, ProfileService.class, ProfileVisibility.class,
-            PreferenceController.class, ProfileController.class, PublicProfileController.class})
+            PreferenceController.class, ProfileController.class, PublicProfileController.class,
+            StaffMfaTestFixtures.VerifiedFactors.class, StaffMfaTestFixtures.DisposableApprovals.class})
     static class Fixture {
         @Bean
         MyPreferencesController myPreferencesController(CurrentUserService current) {
@@ -118,6 +120,7 @@ class PreferenceAndProfileValidationTest {
         u.setRole(role);
         u.setStatus(status);
         u.setAuthProvider("LOCAL");
+        StaffMfaTestFixtures.verifiedMailbox(u);
         u.setCreatedAt(Instant.EPOCH);
         u.setLastActiveAt(Instant.EPOCH);
         return u;

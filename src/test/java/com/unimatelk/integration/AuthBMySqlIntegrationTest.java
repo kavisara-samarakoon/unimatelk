@@ -1,5 +1,6 @@
 package com.unimatelk.integration;
 
+import com.unimatelk.support.StaffMfaTestFixtures;
 import com.unimatelk.api.AdminReportController;
 import com.unimatelk.config.AppProps;
 import com.unimatelk.domain.AppUser;
@@ -109,7 +110,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 @ContextConfiguration(initializers = B02MySqlIntegrationTest.DisposableDatabaseGuard.class)
 @EnabledIfEnvironmentVariable(named = "UNIMATELK_DISPOSABLE_MYSQL_TEST", matches = "true")
 @EnabledIfEnvironmentVariable(named = "UNIMATELK_AUTHB_ENFORCING_TEST", matches = "true")
-@Import(AuthBMySqlIntegrationTest.CutoverFixture.class)
+@Import({AuthBMySqlIntegrationTest.CutoverFixture.class, StaffMfaTestFixtures.VerifiedFactors.class})
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class AuthBMySqlIntegrationTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();

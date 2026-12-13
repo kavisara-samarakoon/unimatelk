@@ -8,7 +8,7 @@ import type { ServerResponse } from 'node:http'
 import { fileURLToPath } from 'node:url'
 
 const APP_ROUTE_PATTERN =
-  /^\/welcome\/(?:signin|forgot-password|reset-password|register|onboarding|dashboard|profile|preferences|discover|friends|requests|messages(?:\/[1-9]\d*)?|safety|admin|people\/[1-9]\d*)\/?$/
+  /^\/welcome\/(?:signin|forgot-password|reset-password|register|onboarding|dashboard|profile|preferences|discover|friends|requests|messages(?:\/[1-9]\d*)?|safety|staff-security|admin|people\/[1-9]\d*)\/?$/
 const CEREMONY_ROUTE_PATTERN = /^\/welcome\/(?:(?:verify-email|migrate-account|confirm-email-change|confirm-account-deletion)\/?|verification\.html)$/
 const verificationDocument = new URL('./verification.html', import.meta.url)
 

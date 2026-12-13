@@ -1,5 +1,6 @@
 package com.unimatelk.api;
 
+import com.unimatelk.support.StaffMfaTestFixtures;
 import com.unimatelk.config.SecurityConfig;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
@@ -51,7 +52,8 @@ class CurrentUserSecurityTest {
     @EnableWebMvc
     @EnableWebSecurity
     @Import({SecurityConfig.class, AuthController.class, FriendController.class, ReportController.class,
-            CurrentUserService.class, AdminAuthorization.class, GlobalExceptionHandler.class})
+            CurrentUserService.class, AdminAuthorization.class, GlobalExceptionHandler.class,
+            StaffMfaTestFixtures.VerifiedFactors.class, StaffMfaTestFixtures.DisposableApprovals.class})
     static class Fixture {}
 
     @Autowired WebApplicationContext context;
@@ -71,6 +73,7 @@ class CurrentUserSecurityTest {
         account.setName("Saved profile name");
         account.setPictureUrl("/uploads/saved-profile.png");
         account.setRole("STUDENT");
+        StaffMfaTestFixtures.verifiedMailbox(account);
         account.setStatus("ACTIVE");
         account.setLastActiveAt(Instant.EPOCH);
         account.setPasswordHash("synthetic-internal-hash");

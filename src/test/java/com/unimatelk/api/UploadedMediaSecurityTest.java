@@ -1,5 +1,6 @@
 package com.unimatelk.api;
 
+import com.unimatelk.support.StaffMfaTestFixtures;
 import com.unimatelk.audit.PrivilegedAudit;
 
 import com.unimatelk.config.AppProps;
@@ -63,7 +64,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(controllers = UploadedMediaController.class)
 @Import({SecurityConfig.class, StaticResourceConfig.class, WebConfig.class,
         UploadedMediaService.class, PrivateImageStorage.class, CurrentUserService.class,
-        ProfileVisibility.class, AdminAuthorization.class})
+        ProfileVisibility.class, AdminAuthorization.class,
+        StaffMfaTestFixtures.VerifiedFactors.class, StaffMfaTestFixtures.DisposableApprovals.class})
 @TestPropertySource(properties = "app.approved-admin-account-ids=11")
 class UploadedMediaSecurityTest {
     private static final String NAME = "u11-1772437528169.jpg";
@@ -93,6 +95,7 @@ class UploadedMediaSecurityTest {
         viewer.setName("Synthetic viewer");
         viewer.setStatus("ACTIVE");
         viewer.setRole("STUDENT");
+        StaffMfaTestFixtures.verifiedMailbox(viewer);
         viewer.setLastActiveAt(Instant.EPOCH);
         when(users.findById(11L)).thenReturn(Optional.of(viewer));
         when(members.countAccessiblePeers(1L, 11L)).thenReturn(1L);

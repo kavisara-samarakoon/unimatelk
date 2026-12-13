@@ -10,6 +10,7 @@ export type CurrentUser = {
   role: string
   status: 'ACTIVE'
   approvedAdmin: boolean
+  staffMfa?: boolean
   accountSecurity?: 'LOCAL' | 'GOOGLE'
 }
 export type EmailChangeSettings = {

@@ -1,5 +1,6 @@
 package com.unimatelk.integration;
 
+import com.unimatelk.support.StaffMfaTestFixtures;
 import com.nimbusds.jose.JOSEObjectType;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
@@ -87,7 +88,7 @@ import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppC
 @ContextConfiguration(initializers = B02MySqlIntegrationTest.DisposableDatabaseGuard.class)
 @EnabledIfEnvironmentVariable(named = "UNIMATELK_DISPOSABLE_MYSQL_TEST", matches = "true")
 @EnabledIfEnvironmentVariable(named = "UNIMATELK_AUTHE_GOOGLE_TEST", matches = "true")
-@Import(AuthEGoogleMySqlIntegrationTest.Fixture.class)
+@Import({AuthEGoogleMySqlIntegrationTest.Fixture.class, StaffMfaTestFixtures.VerifiedFactors.class})
 @DirtiesContext
 class AuthEGoogleMySqlIntegrationTest {
     private static final String START = "/oauth2/authorization/google";

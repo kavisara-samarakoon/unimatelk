@@ -93,6 +93,14 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
             """, nativeQuery = true)
     int changeLockedStatus(long id, String priorStatus, long priorVersion, String status, long nextVersion);
 
+    @Modifying(flushAutomatically = true)
+    @Query(value = """
+            UPDATE users SET credential_version=:nextVersion, account_row_version=account_row_version+1,
+                reset_token_digest=NULL, reset_digest_expires_at=NULL
+            WHERE id=:id AND credential_version=:previousVersion
+            """, nativeQuery = true)
+    int advanceStaffVersion(long id, long previousVersion, long nextVersion);
+
     @Query(value = ACCOUNT_STATE + " for share", nativeQuery = true)
     Optional<AccountState> shareAccountState(@Param("id") long id);
 

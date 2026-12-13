@@ -140,6 +140,7 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
         <div id={menuId} className="flow-menu" ref={menu} role="group" aria-label="Account options" inert={!open} data-open={open}>
           {account.map(({ to, label }) => <NavLink key={to} to={to} onClick={() => setOpen(false)}>{label}</NavLink>)}
           {user?.approvedAdmin && <NavLink to="/admin" onClick={() => setOpen(false)}>Administration</NavLink>}
+          {user?.staffMfa && <NavLink to="/staff-security" onClick={() => setOpen(false)}>Staff security</NavLink>}
           <Link to="/" onClick={() => setOpen(false)}>Landing page</Link>
           <InterfaceMotionSwitch />
           <button type="button" onClick={() => { setOpen(false); returnFocus.current?.focus(); void session.logout() }}>Sign out</button>

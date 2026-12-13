@@ -12,6 +12,7 @@ import '../styles/motion-accessibility.css'
 import { MessageComposerProvider } from '../lib/messageComposer'
 import { RequireAuth, SessionProvider } from '../lib/session'
 import { AdminPage } from '../pages/AdminPage'
+import { StaffSecurityPage } from '../pages/StaffSecurityPage'
 import { DashboardPage } from '../pages/DashboardPage'
 import { DiscoverPage } from '../pages/DiscoverPage'
 import { FriendsPage } from '../pages/FriendsPage'
@@ -68,6 +69,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/messages" element={<RequireAuth><MessagesPage /></RequireAuth>} />
               <Route path="/messages/:roomId" element={<RequireAuth><MessagesPage /></RequireAuth>} />
               <Route path="/safety" element={<RequireAuth><SafetyPage /></RequireAuth>} />
+              <Route path="/staff-security" element={<RequireAuth><StaffSecurityPage /></RequireAuth>} />
               <Route path="/admin" element={<RequireAuth><AdminPage /></RequireAuth>} />
               <Route path="/people/:userId" element={<RequireAuth><PublicProfilePage /></RequireAuth>} />
               <Route path="*" element={<NotFoundPage />} />

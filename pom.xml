@@ -51,6 +51,12 @@
             <artifactId>spring-boot-starter-oauth2-client</artifactId>
         </dependency>
 
+        <dependency>
+            <groupId>com.webauthn4j</groupId>
+            <artifactId>webauthn4j-core</artifactId>
+            <version>0.31.6.RELEASE</version>
+        </dependency>
+
         <!-- WebSocket / STOMP (THIS provides SimpMessagingTemplate) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

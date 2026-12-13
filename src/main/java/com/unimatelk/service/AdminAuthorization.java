@@ -2,6 +2,8 @@ package com.unimatelk.service;
 
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.identity.StaffApprovals;
+import com.unimatelk.staff.StaffCredentialStore;
+import com.unimatelk.staff.StaffSession;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.AccountEvidence;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +24,8 @@ public class AdminAuthorization {
     private final CurrentUserService current;
     private final Set<Long> approvedAccountIds;
     private StaffApprovals approvals;
+    private StaffSession staffSession;
+    private StaffCredentialStore staffCredentials;
 
     public AdminAuthorization(CurrentUserService current, @Value("${app.approved-admin-account-ids:}") String accountIds) {
         this.current = current;
@@ -37,21 +41,30 @@ public class AdminAuthorization {
     @Autowired(required = false)
     void useDurableApprovals(StaffApprovals approvals) { this.approvals = approvals; }
 
+    @Autowired(required = false)
+    void useStaffMfa(StaffSession sessions, StaffCredentialStore credentials) {
+        staffSession = sessions;
+        staffCredentials = credentials;
+    }
+
     public void verifyStaffConfiguration() { approvals.verifyConfiguration(approvedAccountIds); }
 
     /** Lock actor and target by ID before dependent writes, then resolve staff authority again. */
     public AppUser requireWriteTarget(Authentication authentication, long targetId, AppUserRepository users) {
         var actor = requireAdmin(authentication);
-        if (approvals == null) return users.lockById(targetId).or(() -> users.findById(targetId))
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+
         var evidence = current.evidence(authentication);
         var target = targetId < evidence.accountId() ? lockTarget(users, targetId) : null;
         var state = users.lockAccountState(evidence.accountId()).orElseThrow(AccountEvidence::unauthorized);
         evidence.checkLocked(state);
+        if (target == null) target = lockTarget(users, targetId);
         if (!"ADMIN".equals(state.getRole()) || !isApprovedAdmin(authentication, actor)) {
             throw new AccessDeniedException("Admin only");
         }
-        return target == null ? lockTarget(users, targetId) : target;
+        if (!staffSession.authorized(actor.getId(), state.getCredentialVersion(), true)) {
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_REQUIRED, "Fresh staff verification required");
+        }
+        return target;
     }
 
     private static AppUser lockTarget(AppUserRepository users, long id) {
@@ -60,6 +73,12 @@ public class AdminAuthorization {
 
     /** The account must come from the current-user resolver for this authentication. */
     public boolean isApprovedAdmin(Authentication authentication, AppUser user) {
+        return isStaffIdentity(authentication, user) && staffSession != null
+                && staffSession.authorized(user.getId(), user.getCredentialVersion(), false)
+                && staffCredentials.verifiedCount(user.getId()) >= 2;
+    }
+
+    public boolean isStaffIdentity(Authentication authentication, AppUser user) {
         return authentication instanceof OAuth2AuthenticationToken token && token.isAuthenticated()
                 && "local".equals(token.getAuthorizedClientRegistrationId())
                 && token.getPrincipal() instanceof LocalAccountPrincipal principal
@@ -72,7 +91,7 @@ public class AdminAuthorization {
     /** Account-level requirements only. Each administrative request still requires a valid local principal. */
     public boolean eligibleForAdminAccess(AppUser user) {
         return user.getId() != null && approvedAccountIds.contains(user.getId())
-                && (approvals == null || approvals.contains(user.getId()))
+                && approvals != null && approvals.contains(user.getId()) && user.isEmailVerified()
                 && "LOCAL".equals(user.getAuthProvider()) && "ACTIVE".equals(user.getStatus())
                 && "ADMIN".equals(user.getRole());
     }

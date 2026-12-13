@@ -1,5 +1,6 @@
 package com.unimatelk.api;
 
+import com.unimatelk.support.StaffMfaTestFixtures;
 import com.unimatelk.audit.PrivilegedAudit;
 
 import com.unimatelk.config.AppProps;
@@ -72,7 +73,8 @@ class AdminAuthorizationSecurityTest {
     @EnableWebSecurity
     @Import({SecurityConfig.class, LocalAuthController.class, AdminController.class, AdminReportController.class,
             PublicProfileController.class, CurrentUserService.class, ProfileVisibility.class,
-            GlobalExceptionHandler.class, AdminService.class, AppProps.class})
+            GlobalExceptionHandler.class, AdminService.class, AppProps.class, StaffMfaTestFixtures.VerifiedFactors.class,
+            StaffMfaTestFixtures.DisposableApprovals.class})
     @ComponentScan(basePackageClasses = CurrentUserService.class, useDefaultFilters = false,
             includeFilters = @ComponentScan.Filter(type = FilterType.REGEX,
                     pattern = "com[.]unimatelk[.]service[.]AdminAuthorization"))
@@ -140,6 +142,7 @@ class AdminAuthorizationSecurityTest {
 
         var target = account(42L, "STUDENT");
         when(users.findById(42L)).thenReturn(Optional.of(target));
+        when(users.lockById(42L)).thenReturn(Optional.of(target));
         mvc.perform(get("/api/admin/users/42").session(session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("STUDENT"))
                 .andExpect(jsonPath("$.eligibleForAdminAccess").value(false));
@@ -246,6 +249,12 @@ class AdminAuthorizationSecurityTest {
     private MockHttpSession login(AppUser user) throws Exception {
         when(users.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
         when(users.findById(user.getId())).thenReturn(Optional.of(user));
+        var state = mock(AppUserRepository.AccountState.class);
+        when(state.getStatus()).thenAnswer(call -> user.getStatus());
+        when(state.getRole()).thenAnswer(call -> user.getRole());
+        when(state.getCredentialVersion()).thenAnswer(call -> user.getCredentialVersion());
+        when(users.lockAccountState(user.getId())).thenReturn(Optional.of(state));
+        when(users.lockById(user.getId())).thenReturn(Optional.of(user));
         var result = mvc.perform(post("/api/auth/login").with(csrf()).contentType(APPLICATION_JSON)
                         .content("{\"email\":\"%s\",\"password\":\"%s\"}".formatted(user.getEmail(), PASSWORD)))
                 .andExpect(status().isOk()).andReturn();
@@ -270,6 +279,7 @@ class AdminAuthorizationSecurityTest {
         user.setStatus("ACTIVE");
         user.setAuthProvider("LOCAL");
         user.setPasswordHash(HASH);
+        StaffMfaTestFixtures.verifiedMailbox(user);
         return user;
     }
 }

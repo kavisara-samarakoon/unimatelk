@@ -27,6 +27,8 @@ import org.springframework.security.oauth2.client.authentication.OAuth2Authentic
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfAuthenticationStrategy;
+import com.unimatelk.service.AdminAuthorization;
+import com.unimatelk.staff.StaffSession;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.WebUtils;
@@ -42,6 +44,14 @@ public class LocalAuthController {
     private final AppUserRepository userRepo;
     private EmailVerification verification;
     private IdentityAttempts attempts;
+    private AdminAuthorization admins;
+    private StaffSession staffSession;
+
+    @Autowired(required = false)
+    void configureStaffSessions(AdminAuthorization admins, StaffSession staffSession) {
+        this.admins = admins;
+        this.staffSession = staffSession;
+    }
     private final PasswordEncoder encoder = new BCryptPasswordEncoder();
     private final AuthenticationTrustResolver trustResolver = new AuthenticationTrustResolverImpl();
     private final HttpSessionSecurityContextRepository securityContexts = new HttpSessionSecurityContextRepository();
@@ -106,8 +116,8 @@ public class LocalAuthController {
             if (existingSession != null) {
                 request.changeSessionId();
             }
-            // Build a principal that looks like an OAuth2User so your existing controllers keep working
-            List<GrantedAuthority> auths = List.of(new SimpleGrantedAuthority("ROLE_" + (u.getRole() == null ? "STUDENT" : u.getRole())));
+            // The password establishes local identity. Staff authority lives in AdminAuthorization.
+            List<GrantedAuthority> auths = List.of(new SimpleGrantedAuthority("ROLE_STUDENT"));
 
             Map<String, Object> attrs = new HashMap<>();
             attrs.put("email", u.getEmail());
@@ -117,6 +127,9 @@ public class LocalAuthController {
             LocalAccountPrincipal principal = new LocalAccountPrincipal(auths, attrs, u.getId(), authenticatedVersion, attempts != null);
             OAuth2AuthenticationToken authentication = new OAuth2AuthenticationToken(principal, auths, "local");
 
+            if (admins != null && admins.isStaffIdentity(authentication, u)) {
+                staffSession.begin(session, u.getId(), authenticatedVersion);
+            }
             csrfAuthentication.onAuthentication(authentication, request, response);
 
             SecurityContext ctx = SecurityContextHolder.createEmptyContext();

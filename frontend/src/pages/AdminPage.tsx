@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 import { FlowIcon } from '../components/FlowIcon'
 import { AppShell } from '../components/AppShell'
 import { Button, EmptyState, Field, ModalDialog, SkeletonCard, StatusBanner } from '../components/ui'
@@ -59,7 +59,7 @@ function statusBadgeClass(status: string): string {
 }
 
 function adminAccessLabel(eligible?: boolean): string {
-  if (eligible === true) return 'Eligible for admin access with a valid local sign-in'
+  if (eligible === true) return 'Eligible for admin access after staff verification'
   if (eligible === false) return 'Ineligible for admin access'
   return 'Admin access eligibility unavailable'
 }
@@ -72,6 +72,8 @@ export function AdminPage() {
   if (user?.approvedAdmin && user.userId !== deniedUserId) {
     return <AdminWorkspace key={user.userId} userId={user.userId} onForbidden={setDeniedUserId} />
   }
+
+  if (user?.staffMfa) return <Navigate to="/staff-security" replace />
 
   return (
     <AppShell title="Administrator access required" hidePageHeading>
@@ -152,6 +154,10 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
     if (err instanceof DOMException && err.name === 'AbortError') return
     if (err instanceof ApiError && err.status === 401) {
       navigate('/signin?next=%2Fadmin', { replace: true })
+      return
+    }
+    if (err instanceof ApiError && err.status === 428) {
+      navigate('/staff-security')
       return
     }
     if (err instanceof ApiError && err.status === 403) {

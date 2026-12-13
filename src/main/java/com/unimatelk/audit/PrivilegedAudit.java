@@ -78,6 +78,13 @@ public class PrivilegedAudit {
         }
     }
 
+    public void staffVerificationFailure(long accountId, Action action, int status) {
+        HttpServletRequest request = request();
+        if (request == null || request.getAttribute(WRITE_FAILED) == null) {
+            failed(correlation(), accountId, action, accountId, status);
+        }
+    }
+
     void failed(UUID correlation, Long staffId, Action action, Long targetId, int status) {
         if (!failureWriter.tryAcquire()) return;
         try {

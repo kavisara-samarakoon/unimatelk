@@ -1,5 +1,6 @@
 package com.unimatelk.api;
 
+import com.unimatelk.support.StaffMfaTestFixtures;
 import com.unimatelk.audit.PrivilegedAudit;
 
 import com.unimatelk.config.AppProps;
@@ -54,7 +55,8 @@ class SafetyAndAdminSecurityTest {
     @Import({SecurityConfig.class, GlobalExceptionHandler.class, CurrentUserService.class,
             AdminAuthorization.class, UserPairLocks.class, SafetyService.class, AdminService.class,
             SafetyController.class, ReportController.class, AdminController.class, AdminReportController.class,
-            AppProps.class, ActuatorProbeStub.class})
+            AppProps.class, ActuatorProbeStub.class,
+            StaffMfaTestFixtures.VerifiedFactors.class, StaffMfaTestFixtures.DisposableApprovals.class})
     static class Fixture {}
 
     @RestController
@@ -99,6 +101,7 @@ class SafetyAndAdminSecurityTest {
         when(users.lockById(u.getId())).thenReturn(Optional.of(u));
         AppUserRepository.AccountState state = mock(AppUserRepository.AccountState.class);
         when(state.getStatus()).thenAnswer(inv -> u.getStatus());
+        when(state.getRole()).thenAnswer(inv -> u.getRole());
         when(state.getCredentialVersion()).thenAnswer(inv -> u.getCredentialVersion());
         when(users.lockAccountState(u.getId())).thenReturn(Optional.of(state));
     }
@@ -111,6 +114,7 @@ class SafetyAndAdminSecurityTest {
         u.setRole(role);
         u.setStatus(status);
         u.setAuthProvider("LOCAL");
+        StaffMfaTestFixtures.verifiedMailbox(u);
         u.setCreatedAt(Instant.EPOCH);
         u.setLastActiveAt(Instant.EPOCH);
         return u;

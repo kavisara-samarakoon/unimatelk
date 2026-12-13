@@ -1,5 +1,6 @@
 package com.unimatelk.integration;
 
+import com.unimatelk.support.StaffMfaTestFixtures;
 import com.jayway.jsonpath.JsonPath;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.Report;
@@ -54,7 +55,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup;
 
 @SpringBootTest
-@Import(B04B05MySqlIntegrationTest.ProbeConfiguration.class)
+@Import({B04B05MySqlIntegrationTest.ProbeConfiguration.class, StaffMfaTestFixtures.VerifiedFactors.class,
+        StaffMfaTestFixtures.DisposableApprovals.class})
 @ContextConfiguration(initializers = B04B05MySqlIntegrationTest.DisposableDatabaseGuard.class)
 @EnabledIfEnvironmentVariable(named = "UNIMATELK_DISPOSABLE_MYSQL_TEST", matches = "true")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -370,9 +372,10 @@ class B04B05MySqlIntegrationTest {
         String hash = new BCryptPasswordEncoder(4).encode(PASSWORD);
         Timestamp now = Timestamp.from(Instant.now());
         jdbc.update("""
-                INSERT INTO users (id, email, name, role, status, auth_provider, password_hash, created_at, last_active_at)
-                VALUES (?, ?, 'Approved Admin', 'ADMIN', 'ACTIVE', 'LOCAL', ?, ?, ?)
-                """, id, email, hash, now, now);
+                INSERT INTO users (id, email, name, role, status, auth_provider, password_hash, created_at, last_active_at,
+                    verified_email, email_verified_at, email_verification_method)
+                VALUES (?, ?, 'Approved Admin', 'ADMIN', 'ACTIVE', 'LOCAL', ?, ?, ?, ?, ?, 'MAILBOX')
+                """, id, email, hash, now, now, email, now);
         createdUserIds.add(id);
         return login(mvc, email);
     }
