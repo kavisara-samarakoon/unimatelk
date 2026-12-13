@@ -1,5 +1,16 @@
 type WriteMethod = 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 type Csrf = { headerName: string; token: string; parameterName?: string }
+export const notificationChanged = 'unimatelk:notifications-changed'
+
+export type NotificationItem = {
+  id: string
+  kind: 'ROOMMATE_REQUEST' | 'SOCIAL_REQUEST' | 'ROOMMATE_REOPENED' | 'SOCIAL_REOPENED' |
+    'REQUEST_ACCEPTED' | 'REQUEST_DECLINED' | 'REPORT_RESOLVED' | 'ACCOUNT_RESTRICTED' | 'ACCOUNT_RESTORED'
+  createdAt: string
+  read: boolean
+}
+
+type NotificationPage = { items: NotificationItem[]; nextBefore: string | null; unreadCount: number }
 export type CurrentUser = {
   authenticated: true
   id: number
@@ -477,6 +488,9 @@ export function createApiClient(
   async function mutate<T>(path: string, method: WriteMethod, body?: object, signal?: AbortSignal): Promise<T | undefined> {
     checkPath(path)
     const response = await send(path, method, body, signal, captureOwner())
+    if (typeof window !== 'undefined' && /^\/api\/(?:requests\/|safety\/|reports\/|my\/roommate-availability$)/.test(path)) {
+      window.dispatchEvent(new Event(notificationChanged))
+    }
     return response.status === 204 ? undefined : response.json()
   }
 
@@ -505,6 +519,12 @@ export function createApiClient(
     csrf,
     read,
     mutate,
+    notifications: (before: string | null, signal?: AbortSignal) =>
+      read<NotificationPage>('/api/notifications' + (before ? '?before=' + encodeURIComponent(before) : ''), signal),
+    unreadNotifications: (signal?: AbortSignal) =>
+      read<{ unreadCount: number }>('/api/notifications/unread', signal),
+    markNotificationRead: (id: string) =>
+      mutate(`/api/notifications/${encodeURIComponent(id)}/read`, 'POST'),
     currentUser: (signal?: AbortSignal) => read<CurrentUser>('/api/me', signal, false),
     identitySession: async (signal?: AbortSignal): Promise<IdentitySessionState | null> => {
       try {

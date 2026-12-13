@@ -1,6 +1,7 @@
 package com.unimatelk.api;
 
 import com.unimatelk.notice.SecurityNotice;
+import com.unimatelk.notification.InboxEvent;
 import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
@@ -126,6 +127,7 @@ public class AdminController {
         if (u.getCredentialVersion() != previous) {
             SecurityNotice.status(events, id, u.getCredentialVersion(), from, status,
                     u.isEmailVerified() ? u.getSignInEmail() : null);
+            InboxEvent.status(events, id, u.getCredentialVersion(), from, status);
             events.publishEvent(AccountRevocation.of(u));
         }
 

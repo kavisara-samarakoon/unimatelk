@@ -5,10 +5,13 @@ import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.ModerationCase;
 import com.unimatelk.domain.Report;
 import com.unimatelk.domain.ReportStatus;
+import com.unimatelk.notification.InboxEvent;
 import com.unimatelk.repo.ModerationCaseRepository;
 import com.unimatelk.repo.ReportRepository;
 import com.unimatelk.service.AdminAuthorization;
 import com.unimatelk.service.AdminService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.*;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -35,6 +38,7 @@ public class AdminReportController {
     private final AdminService adminService;
     private final ModerationCaseRepository caseRepo;
     private final PrivilegedAudit audit;
+    @Autowired private ApplicationEventPublisher events;
 
     public AdminReportController(AdminAuthorization authorization, ReportRepository reportRepo,
                                  AdminService adminService, ModerationCaseRepository caseRepo, PrivilegedAudit audit) {
@@ -178,6 +182,10 @@ public class AdminReportController {
         Reason decision = Reason.valueOf(canonicalAction);
         audit.mutation(admin.getId(), Action.REPORT_RESOLVE, id,
                 reported == null ? null : reported.getId(), reportBefore, State.RESOLVED, decision, true);
+        if (events != null && report.getReporter() != null) {
+            events.publishEvent(new InboxEvent(InboxEvent.Kind.REPORT_RESOLVED, report.getReporter().getId(),
+                    null, null, id.toString()));
+        }
         if (reported != null) {
             if (!"NO_ACTION".equals(canonicalAction)) {
                 adminService.applyModerationAction(admin.getId(), reported.getId(), decision);

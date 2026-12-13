@@ -2,6 +2,7 @@ package com.unimatelk.service;
 
 import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.notice.SecurityNotice;
+import com.unimatelk.notification.InboxEvent;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.AccountRevocation;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -64,6 +65,7 @@ public class AdminService {
             var verified = locked.getEmailVerified();
             SecurityNotice.status(events, userId, next, from, targetStatus,
                     verified != null && verified.intValue() != 0 ? locked.getEmail() : null);
+            InboxEvent.status(events, userId, next, from, targetStatus);
             events.publishEvent(new AccountRevocation(userId, next));
         }
         audit.mutation(staffId, Action.ACCOUNT_STATUS_CHANGE, userId, null,

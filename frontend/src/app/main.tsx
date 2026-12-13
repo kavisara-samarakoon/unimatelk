@@ -18,6 +18,7 @@ import { DiscoverPage } from '../pages/DiscoverPage'
 import { FriendsPage } from '../pages/FriendsPage'
 import { LandingPage } from '../pages/LandingPage'
 import { MessagesPage } from '../pages/MessagesPage'
+import { NotificationsPage } from '../pages/NotificationsPage'
 import { OnboardingPage } from '../pages/OnboardingPage'
 import { PreferencesPage } from '../pages/PreferencesPage'
 import { ProfileDraftProvider } from '../lib/profileDraft'
@@ -68,6 +69,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="/requests" element={<RequireAuth><RequestsPage /></RequireAuth>} />
               <Route path="/messages" element={<RequireAuth><MessagesPage /></RequireAuth>} />
               <Route path="/messages/:roomId" element={<RequireAuth><MessagesPage /></RequireAuth>} />
+              <Route path="/notifications" element={<RequireAuth><NotificationsPage /></RequireAuth>} />
               <Route path="/safety" element={<RequireAuth><SafetyPage /></RequireAuth>} />
               <Route path="/staff-security" element={<RequireAuth><StaffSecurityPage /></RequireAuth>} />
               <Route path="/admin" element={<RequireAuth><AdminPage /></RequireAuth>} />

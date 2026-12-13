@@ -308,3 +308,31 @@
     }
   }
 }
+
+.flow-notifications {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  border-radius: 999px;
+  color: inherit;
+}
+
+.flow-notifications:is(:hover, [aria-current]) { background: var(--flow-active); }
+.flow-notifications:focus-visible { box-shadow: 0 0 0 2px var(--flow-focus-halo); }
+.flow-notifications > span {
+  position: absolute;
+  inset: .12rem -.04rem auto auto;
+  padding: .1rem .3rem;
+  background: var(--flow-ink);
+  color: var(--flow-nav-solid);
+  border-radius: 999px;
+  font-size: .68rem;
+  font-weight: 700;
+}
+
+.notification-list { list-style: none; margin: 0; padding: 0; }
+.notification-item { padding-block: .9rem; border-block-end: 1px solid var(--flow-line); }
+.notification-item:last-child { border: 0; }
+.notification-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem; }

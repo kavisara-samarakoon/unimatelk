@@ -1482,7 +1482,12 @@ class AuthBMySqlIntegrationTest {
             long before = count("SELECT COUNT(*) FROM privileged_audit_event WHERE target_id=? AND target_kind='ACCOUNT'", studentId);
             student.expect(401, "GET", "/api/me", null);
             restored.login(address, PASSWORD);
+            var notices = restored.get("/api/notifications");
+            assertEquals(2, notices.path("unreadCount").asInt());
+            assertEquals("ACCOUNT_RESTORED", notices.path("items").get(0).path("kind").asText());
+            assertEquals("ACCOUNT_RESTRICTED", notices.path("items").get(1).path("kind").asText());
             restored.expect(204, "POST", DELETE_ACCOUNT, deletion(PASSWORD));
+            assertEquals(0, count("SELECT COUNT(*) FROM user_notification WHERE recipient_id=?", studentId));
             restored.expect(401, "GET", user, null);
             assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND status='DELETED' AND email IS NULL", studentId));
             assertEquals(before, count("""
@@ -1524,7 +1529,8 @@ class AuthBMySqlIntegrationTest {
     void privilegedAuditRecordsOneConcurrentResolutionAndAttributesHoldActions() throws Exception {
         String address = email();
         long target = seed(address, true);
-        long reporter = seed(email(), true);
+        String reporterAddress = email();
+        long reporter = seed(reporterAddress, true);
         jdbc.update("INSERT INTO reports (reporter_user_id,reported_user_id,reason,status) VALUES (?,?,'Synthetic private narrative','OPEN')",
                 reporter, target);
         long reportId = count("SELECT id FROM reports WHERE reported_user_id=?", target);
@@ -1561,6 +1567,17 @@ class AuthBMySqlIntegrationTest {
             assertFalse(recorded.contains(privateNote));
             assertFalse(recorded.contains(address));
             assertFalse(recorded.contains("Synthetic private narrative"));
+            try (var reporterBrowser = new Browser(); var reportedBrowser = new Browser()) {
+                reporterBrowser.login(reporterAddress, PASSWORD);
+                var notices = reporterBrowser.get("/api/notifications");
+                assertEquals(1, notices.path("unreadCount").asInt());
+                assertEquals("REPORT_RESOLVED", notices.path("items").get(0).path("kind").asText());
+                assertFalse(notices.toString().contains(privateNote));
+                assertFalse(notices.toString().contains("Synthetic private narrative"));
+                assertFalse(notices.toString().contains(address));
+                reportedBrowser.login(address, PASSWORD);
+                assertEquals(0, reportedBrowser.get("/api/notifications").path("unreadCount").asInt());
+            }
         }
     }
 

@@ -100,6 +100,7 @@ class B04B05MySqlIntegrationTest {
     void cleanup() {
         createdRoomIds.forEach(id -> jdbc.update("delete from chat_rooms where id = ?", id));
         createdRoomIds.clear();
+        createdUserIds.forEach(id -> jdbc.update("DELETE FROM user_notification WHERE recipient_id=? OR peer_id=?", id, id));
         createdUserIds.forEach(id -> jdbc.update("delete from users where id = ?", id));
         createdUserIds.clear();
     }

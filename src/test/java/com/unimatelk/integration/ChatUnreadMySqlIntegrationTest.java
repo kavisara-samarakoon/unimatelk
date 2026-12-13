@@ -54,6 +54,7 @@ class ChatUnreadMySqlIntegrationTest {
     @AfterEach
     void cleanup() {
         roomIds.forEach(id -> jdbc.update("DELETE FROM chat_rooms WHERE id=?", id));
+        userIds.forEach(id -> jdbc.update("DELETE FROM user_notification WHERE recipient_id=? OR peer_id=?", id, id));
         userIds.forEach(id -> jdbc.update("DELETE FROM users WHERE id=?", id));
     }
 

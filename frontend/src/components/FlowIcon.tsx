@@ -7,6 +7,7 @@ const paths = {
   chat: <path d="M8 19.2 4 21l.7-4A5.4 5.4 0 0 1 3 13V9a5 5 0 0 1 5-5h8a5 5 0 0 1 5 5v4a5 5 0 0 1-5 5h-5z"/>,
   person: <><circle cx="12" cy="8" r="3.5"/><path d="M5 21v-1.7a4.5 4.5 0 0 1 4.5-4.5h5a4.5 4.5 0 0 1 4.5 4.5V21"/></>,
   activity: <path d="M2 13h4l3-6 5 10 4-7 2 3h2"/>,
+  bell: <path d="M10 20a2.5 2.5 0 0 0 4 0M5 17h14l-2-3V9a5 5 0 0 0-10 0v5z"/>,
   arrow: <path d="M4 12h15m-6-6 6 6-6 6"/>,
   chevron: <path d="m9 6 6 6-6 6"/>,
   down: <path d="m6 9 6 6 6-6"/>,

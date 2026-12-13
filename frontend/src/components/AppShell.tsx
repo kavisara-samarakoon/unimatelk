@@ -3,6 +3,7 @@ import { AuroraReflection } from './PremiumMotion'
 import { InterfaceMotionSwitch } from './InterfaceMotionSwitch'
 import { Link, NavLink, useLocation } from 'react-router'
 import { LogoutFeedback, useSession } from '../lib/session'
+import { api, notificationChanged } from '../lib/api'
 import { safeAvatarUrl } from '../lib/media'
 import { playLivingMotion } from '../motion/livingInterface'
 import { ThemeToggle } from './ThemeToggle'
@@ -23,7 +24,7 @@ const account = [
   { to: '/safety', label: 'Privacy & safety' },
 ] as const
 
-export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = false, mobileThreadMode = false, dashboard = false, hidePageHeading = false, children }: {
+export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = false, mobileThreadMode = false, dashboard = false, hidePageHeading = false, notificationUnread, children }: {
   title: string
   eyebrow?: string
   subtitle?: string
@@ -32,10 +33,12 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
   mobileThreadMode?: boolean
   dashboard?: boolean
   hidePageHeading?: boolean
+  notificationUnread?: number
   children: ReactNode
 }) {
   const session = useSession()
   const user = session.status === 'authenticated' ? session.user : null
+  const userId = user?.userId
   const { pathname, key } = useLocation()
   const path = pathname.split('/')[1] ?? ''
   const index = path === 'dashboard' ? 0 : path === 'discover' || path === 'people' ? 1
@@ -55,8 +58,32 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
   const you = useRef<HTMLButtonElement>(null)
   const returnFocus = useRef<HTMLButtonElement | null>(null)
   const menuId = useId()
+  const [noticeCount, setNoticeCount] = useState<{ owner: number; value: number }>()
+  const unread = notificationUnread ?? (noticeCount?.owner === userId ? noticeCount?.value : undefined)
 
   useEffect(() => { document.title = `${title} — UniMateLK` }, [title])
+
+  useEffect(() => {
+    if (userId === undefined || path === 'notifications') return
+    let controller: AbortController | undefined
+    function refresh() {
+      if (userId === undefined) return
+      controller?.abort()
+      const request = new AbortController()
+      controller = request
+      void api.unreadNotifications(request.signal).then(result => {
+        if (!request.signal.aborted) setNoticeCount({ owner: userId, value: result.unreadCount })
+      }, () => {})
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    window.addEventListener(notificationChanged, refresh)
+    return () => {
+      controller?.abort()
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener(notificationChanged, refresh)
+    }
+  }, [userId, path])
 
   useEffect(() => {
     const panel = menu.current
@@ -131,6 +158,12 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
             onClick={(event) => toggleAccount(event.currentTarget)}><FlowIcon name="person"/><span>You</span></button>
         </nav>
         <div className="flow-tools">
+          <Link to="/notifications" className="flow-notifications"
+            aria-current={path === 'notifications' ? 'page' : undefined}
+            aria-label={unread ? `Notifications (${unread} unread)` : 'Notifications'}>
+            <FlowIcon name="bell" />
+            {!!unread && <span aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
+          </Link>
           <ThemeToggle className="flow-theme" />
           <button ref={trigger} type="button" className="flow-account" aria-label="Account menu"
             aria-expanded={open} aria-controls={menuId} onClick={(event) => toggleAccount(event.currentTarget)}>
@@ -139,6 +172,7 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
         </div>
         <div id={menuId} className="flow-menu" ref={menu} role="group" aria-label="Account options" inert={!open} data-open={open}>
           {account.map(({ to, label }) => <NavLink key={to} to={to} onClick={() => setOpen(false)}>{label}</NavLink>)}
+          <NavLink to="/notifications" onClick={() => setOpen(false)}>Notifications{unread ? ` (${unread} unread)` : ''}</NavLink>
           {user?.approvedAdmin && <NavLink to="/admin" onClick={() => setOpen(false)}>Administration</NavLink>}
           {user?.staffMfa && <NavLink to="/staff-security" onClick={() => setOpen(false)}>Staff security</NavLink>}
           <Link to="/" onClick={() => setOpen(false)}>Landing page</Link>

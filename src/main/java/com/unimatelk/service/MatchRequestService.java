@@ -3,10 +3,13 @@ package com.unimatelk.service;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.domain.ConnectionPurpose;
 import com.unimatelk.domain.MatchRequest;
+import com.unimatelk.notification.InboxEvent;
 import com.unimatelk.repo.BlockRepository;
 import com.unimatelk.repo.MatchRequestRepository;
 import com.unimatelk.repo.ProfileRepository;
 import org.springframework.http.HttpStatus;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +25,8 @@ public class MatchRequestService {
     private final ChatService chat;
     private final UserPairLocks pairs;
     private final ProfileRepository profiles;
+    @Autowired private ApplicationEventPublisher events;
+    @Autowired(required = false) private SubmissionLimits limits;
 
     public MatchRequestService(MatchRequestRepository requests, BlockRepository blocks, ChatService chat,
                                UserPairLocks pairs, ProfileRepository profiles) {
@@ -59,10 +64,17 @@ public class MatchRequestService {
             if (!List.of("CANCELLED", "REJECTED").contains(row.getStatus())) {
                 throw new IllegalArgumentException("Request cannot be reopened");
             }
-            return update(row, "PENDING");
+            if (limits != null) limits.request(from.getId());
+            var updated = update(row, "PENDING");
+            if (events != null) events.publishEvent(new InboxEvent.RetirePending(row.getId()));
+            InboxEvent.incoming(events, updated, true);
+            return updated;
         }
 
-        return requests.save(new MatchRequest(pair.first().user(), pair.second().user(), purpose));
+        if (limits != null) limits.request(from.getId());
+        var created = requests.save(new MatchRequest(pair.first().user(), pair.second().user(), purpose));
+        InboxEvent.incoming(events, created, false);
+        return created;
     }
 
     public List<MatchRequest> incoming(AppUser me) {
@@ -128,7 +140,9 @@ public class MatchRequestService {
     private MatchRequest update(MatchRequest row, String status) {
         row.setStatus(status);
         row.setUpdatedAt(Instant.now());
-        return requests.save(row);
+        var saved = requests.save(row);
+        if (!"PENDING".equals(status)) InboxEvent.requestEnded(events, saved);
+        return saved;
     }
 
     private void requireRoommateEligibility(long first, long second) {

@@ -2,6 +2,7 @@ package com.unimatelk.identity;
 
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.notice.SecurityNotice;
+import com.unimatelk.notification.InboxEvent;
 import com.unimatelk.security.AccountRevocation;
 import com.unimatelk.service.CurrentUserService;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -108,6 +109,7 @@ public class AccountClosure {
                 WHERE id=? AND BINARY status='ACTIVE' AND BINARY role='STUDENT'
                 """).params(version, id).update();
         if (changed != 1) throw new IllegalStateException("Account closure state changed under lock");
+        events.publishEvent(new InboxEvent.CloseAccount(id));
         if (mailbox != null) {
             events.publishEvent(new SecurityNotice(SecurityNotice.Template.ACCOUNT_CLOSED, id, Long.toString(version), mailbox));
         }

@@ -4,6 +4,7 @@ import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.config.AppProps;
 import com.unimatelk.domain.*;
 import com.unimatelk.notice.SecurityNotice;
+import com.unimatelk.notification.InboxEvent;
 import com.unimatelk.repo.*;
 import com.unimatelk.security.AccountRevocation;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,6 +35,7 @@ public class SafetyService {
     private final UserPairLocks pairs;
     private final PrivilegedAudit audit;
     @Autowired private ApplicationEventPublisher events;
+    @Autowired(required = false) private SubmissionLimits limits;
 
     public SafetyService(AppUserRepository userRepo, BlockRepository blockRepo, ReportRepository reportRepo, ModerationCaseRepository caseRepo, AppProps props, UserPairLocks pairs, PrivilegedAudit audit) {
         this.userRepo = userRepo;
@@ -112,6 +114,7 @@ public class SafetyService {
         if (reportRepo.findByReporterAndReported(lockedReporter, reported).isPresent()) {
             throw new IllegalArgumentException("You already reported this user");
         }
+        if (limits != null) limits.report(reporter.getId());
 
         Report r = new Report();
         r.setReporter(lockedReporter);
@@ -140,6 +143,7 @@ public class SafetyService {
             var verified = live == null ? null : live.getEmailVerified();
             SecurityNotice.status(events, reportedUserId, nextVersion, locked.status(), "TEMP_BLOCKED",
                     verified != null && verified.intValue() != 0 ? live.getEmail() : null);
+            InboxEvent.status(events, reportedUserId, nextVersion, locked.status(), "TEMP_BLOCKED");
             events.publishEvent(new AccountRevocation(reportedUserId, nextVersion));
 
             if (caseRepo.lockLatestOpenId(reportedUserId).isEmpty()) {
