@@ -1,6 +1,7 @@
 package com.unimatelk.identity;
 
 import com.unimatelk.domain.AppUser;
+import com.unimatelk.notice.SecurityNotice;
 import com.unimatelk.security.AccountRevocation;
 import com.unimatelk.service.CurrentUserService;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -65,6 +66,7 @@ public class AccountClosure {
 
     private void close(AppUser account) {
         long id = account.getId();
+        String mailbox = account.isEmailVerified() ? account.getSignInEmail() : null;
         // Account writers take user locks before dependent rows. The final chat handoff
         // takes shared room locks, so no queued live frame crosses the archive commit.
         List<Long> rooms = jdbc.sql("""
@@ -106,6 +108,9 @@ public class AccountClosure {
                 WHERE id=? AND BINARY status='ACTIVE' AND BINARY role='STUDENT'
                 """).params(version, id).update();
         if (changed != 1) throw new IllegalStateException("Account closure state changed under lock");
+        if (mailbox != null) {
+            events.publishEvent(new SecurityNotice(SecurityNotice.Template.ACCOUNT_CLOSED, id, Long.toString(version), mailbox));
+        }
         events.publishEvent(new AccountRevocation(id, version));
         if (!rooms.isEmpty()) events.publishEvent(new ArchivedRooms(List.copyOf(rooms)));
     }

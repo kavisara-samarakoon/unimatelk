@@ -3,6 +3,7 @@ package com.unimatelk.service;
 import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.config.AppProps;
 import com.unimatelk.domain.*;
+import com.unimatelk.notice.SecurityNotice;
 import com.unimatelk.repo.*;
 import com.unimatelk.security.AccountRevocation;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -135,6 +136,10 @@ public class SafetyService {
             }
             audit.mutation(null, Action.AUTOMATED_RESTRICTION, reportedUserId, null,
                     State.known(locked.status()), State.TEMP_BLOCKED, Reason.REPORT_THRESHOLD, true);
+            var live = locked.state();
+            var verified = live == null ? null : live.getEmailVerified();
+            SecurityNotice.status(events, reportedUserId, nextVersion, locked.status(), "TEMP_BLOCKED",
+                    verified != null && verified.intValue() != 0 ? live.getEmail() : null);
             events.publishEvent(new AccountRevocation(reportedUserId, nextVersion));
 
             if (caseRepo.lockLatestOpenId(reportedUserId).isEmpty()) {

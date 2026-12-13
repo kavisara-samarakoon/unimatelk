@@ -28,6 +28,7 @@ class EmailChangeMail {
     private final URI origin;
     private final RecoveryLimits links;
     private final RecoveryLimits notices;
+    private final boolean durableNotices;
 
     EmailChangeMail(VerificationMailer mailer, EmailChangeIntents intents,
                     @Qualifier("emailChangeExecutor") Executor executor, Environment env) {
@@ -37,6 +38,7 @@ class EmailChangeMail {
         origin = RecoveryConfiguration.trustedOrigin(env.getProperty("app.identity.base-url", ""));
         links = limits(env, "email-change-link");
         notices = limits(env, "email-change-notice");
+        durableNotices = env.getProperty("app.security-notice.enabled", Boolean.class, false);
     }
 
     void admitLink(String source, String destination, long accountId) {
@@ -62,6 +64,7 @@ class EmailChangeMail {
 
     @TransactionalEventListener
     void afterChangeCommit(Notice event) {
+        if (durableNotices) return;
         if (!notices.admit(event.source(), event.destination(), event.accountId())) {
             LOG.warn("Email-change security notification was not admitted");
             return;

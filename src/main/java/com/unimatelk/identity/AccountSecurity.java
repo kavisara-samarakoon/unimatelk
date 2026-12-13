@@ -1,6 +1,7 @@
 package com.unimatelk.identity;
 
 import com.unimatelk.domain.AppUser;
+import com.unimatelk.notice.SecurityNotice;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.AccountEvidence;
 import com.unimatelk.security.AccountRevocation;
@@ -60,6 +61,7 @@ public class AccountSecurity {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Choose a different password.");
             }
             account.replacePassword(attempts.encode(replacement), Instant.now().truncatedTo(ChronoUnit.MILLIS));
+            SecurityNotice.publish(events, SecurityNotice.Template.PASSWORD_CHANGED, account);
             events.publishEvent(AccountRevocation.of(account));
             return null;
         });
@@ -69,6 +71,7 @@ public class AccountSecurity {
     public void signOutAll(Authentication auth) {
         var account = lockStudent(current.evidence(auth));
         account.revokeCredentials();
+        SecurityNotice.publish(events, SecurityNotice.Template.SESSIONS_REVOKED, account);
         events.publishEvent(AccountRevocation.of(account));
     }
 

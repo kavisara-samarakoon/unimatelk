@@ -1,6 +1,7 @@
 package com.unimatelk.service;
 
 import com.unimatelk.audit.PrivilegedAudit;
+import com.unimatelk.notice.SecurityNotice;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.AccountRevocation;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -60,6 +61,9 @@ public class AdminService {
             if (userRepo.changeLockedStatus(userId, from, previous, targetStatus, next) != 1) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Account status changed");
             }
+            var verified = locked.getEmailVerified();
+            SecurityNotice.status(events, userId, next, from, targetStatus,
+                    verified != null && verified.intValue() != 0 ? locked.getEmail() : null);
             events.publishEvent(new AccountRevocation(userId, next));
         }
         audit.mutation(staffId, Action.ACCOUNT_STATUS_CHANGE, userId, null,

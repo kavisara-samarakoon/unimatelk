@@ -2,6 +2,7 @@ package com.unimatelk.recovery;
 
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.identity.IdentityRegistrationLock;
+import com.unimatelk.notice.SecurityNotice;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.LocalPasswordPolicy;
 import com.unimatelk.security.AccountRevocation;
@@ -108,6 +109,7 @@ public class RecoveryTokens {
         String passwordHash = encoder.encode(password);
         account.replacePassword(passwordHash, clock.instant().truncatedTo(ChronoUnit.MILLIS));
         users.flush();
+        SecurityNotice.publish(events, SecurityNotice.Template.PASSWORD_RESET, account);
         if (events != null) events.publishEvent(AccountRevocation.of(account));
         return account.getId();
     }

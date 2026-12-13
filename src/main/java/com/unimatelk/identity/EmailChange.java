@@ -1,6 +1,7 @@
 package com.unimatelk.identity;
 
 import com.unimatelk.domain.AppUser;
+import com.unimatelk.notice.SecurityNotice;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.AccountRevocation;
 import com.unimatelk.security.SignInEmail;
@@ -93,6 +94,10 @@ public class EmailChange {
             var next = new EmailChangeIntents.Intent(account.getSignInEmail(), destination, account.getCredentialVersion(),
                     account.persistedRowVersion(), VerificationTokens.digest(token), now, now.plus(24, ChronoUnit.HOURS), null, null);
             intents.issue(account.getId(), next, prior != null);
+            if (expected == null) {
+                events.publishEvent(new SecurityNotice(SecurityNotice.Template.EMAIL_CHANGE_STARTED, account.getId(),
+                        next.issuedAt().toString(), account.getSignInEmail()));
+            }
             events.publishEvent(new EmailChangeMail.Link(account.getId(), destination, token));
             return settings(account, next, now);
         });
@@ -135,6 +140,9 @@ public class EmailChange {
                 throw conflict;
             }
             intents.consume(account.getId(), now);
+            String version = Long.toString(account.getCredentialVersion());
+            events.publishEvent(new SecurityNotice(SecurityNotice.Template.EMAIL_CHANGE_PREVIOUS, account.getId(), version, intent.oldEmail()));
+            events.publishEvent(new SecurityNotice(SecurityNotice.Template.EMAIL_CHANGE_REPLACEMENT, account.getId(), version, intent.newEmail()));
             events.publishEvent(AccountRevocation.of(account));
             events.publishEvent(new EmailChangeMail.Notice(account.getId(), source, intent.oldEmail()));
             return null;

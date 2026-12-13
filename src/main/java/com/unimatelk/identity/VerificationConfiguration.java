@@ -2,9 +2,14 @@ package com.unimatelk.identity;
 
 import com.unimatelk.recovery.SmtpRecoveryMailer;
 import jakarta.mail.Message;
+import jakarta.mail.SendFailedException;
 import jakarta.mail.Session;
+import jakarta.mail.Transport;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
+import org.eclipse.angus.mail.smtp.SMTPAddressFailedException;
+import org.eclipse.angus.mail.smtp.SMTPSendFailedException;
+import org.eclipse.angus.mail.smtp.SMTPSenderFailedException;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -91,15 +96,33 @@ class VerificationConfiguration {
                         + " If you did not request deletion, ignore this email.");
             }
 
+            @Override public Submission submitSecurityNotice(String recipient, String subject, String body) {
+                Transport transport = null;
+                boolean submissionStarted = false;
+                try {
+                    var message = message(recipient, subject, body);
+                    transport = session.getTransport("smtp");
+                    transport.connect(host, port, username.isEmpty() ? null : username,
+                            password.isEmpty() ? null : password);
+                    submissionStarted = true;
+                    transport.sendMessage(message, message.getAllRecipients());
+                    return Submission.ACCEPTED;
+                } catch (Exception failed) {
+                    return submissionStarted ? rejection(failed) : Submission.RETRYABLE;
+                } finally {
+                    if (transport != null) {
+                        try { transport.close(); }
+                        catch (Exception ignored) {
+                            // A QUIT failure cannot undo an already accepted SMTP submission.
+                        }
+                    }
+                }
+            }
+
             private void submit(String recipient, String subject, String body) throws Exception {
                 boolean submissionStarted = false;
                 try (var transport = session.getTransport("smtp")) {
-                    var message = new MimeMessage(session);
-                    message.setFrom(sender);
-                    message.setRecipient(Message.RecipientType.TO, new InternetAddress(recipient, true));
-                    message.setSubject(subject, "UTF-8");
-                    message.setText(body, "UTF-8");
-                    message.saveChanges();
+                    var message = message(recipient, subject, body);
                     transport.connect(host, port, username.isEmpty() ? null : username,
                             password.isEmpty() ? null : password);
                     submissionStarted = true;
@@ -109,7 +132,36 @@ class VerificationConfiguration {
                     throw failed;
                 }
             }
+
+            private MimeMessage message(String recipient, String subject, String body) throws Exception {
+                var message = new MimeMessage(session);
+                message.setFrom(sender);
+                message.setRecipient(Message.RecipientType.TO, new InternetAddress(recipient, true));
+                message.setSubject(subject, "UTF-8");
+                message.setText(body, "UTF-8");
+                message.saveChanges();
+                return message;
+            }
         };
+    }
+
+    private static VerificationMailer.Submission rejection(Exception failure) {
+        int reply = -1;
+        if (failure instanceof SMTPSendFailedException rejected) {
+            String command = rejected.getCommand();
+            if (".".equals(command) || "DATA".equals(command) || command != null && command.startsWith("MAIL FROM:")) {
+                reply = rejected.getReturnCode();
+            }
+        } else if (failure instanceof SMTPSenderFailedException rejected) {
+            reply = rejected.getReturnCode();
+        } else if (failure instanceof SendFailedException rejected
+                && (rejected.getValidSentAddresses() == null || rejected.getValidSentAddresses().length == 0)
+                && rejected.getNextException() instanceof SMTPAddressFailedException recipient) {
+            reply = recipient.getReturnCode();
+        }
+        if (reply >= 400 && reply < 500) return VerificationMailer.Submission.RETRYABLE;
+        if (reply >= 500 && reply < 600) return VerificationMailer.Submission.REFUSED;
+        return VerificationMailer.Submission.UNCERTAIN;
     }
 
     static int setting(Environment env, String name, int fallback, int max) {

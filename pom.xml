@@ -108,7 +108,6 @@
         <dependency>
             <groupId>org.eclipse.angus</groupId>
             <artifactId>angus-mail</artifactId>
-            <scope>runtime</scope>
         </dependency>
 
         <!-- Tests -->

@@ -2,6 +2,7 @@ package com.unimatelk.staff;
 
 import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.domain.AppUser;
+import com.unimatelk.notice.SecurityNotice;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.AccountRevocation;
 import com.unimatelk.service.AdminAuthorization;
@@ -13,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 
 import static com.unimatelk.audit.AuditEvent.Action;
@@ -58,6 +60,8 @@ class StaffMfaOperations {
             throw StaffSession.denied();
         }
         audit.mutation(account.getId(), Action.STAFF_AUTHENTICATOR_REGISTER, account.getId(), null, null, null, null, true);
+        events.publishEvent(new SecurityNotice(SecurityNotice.Template.STAFF_KEY_REGISTERED, account.getId(),
+                HexFormat.of().formatHex(enrollment), account.getSignInEmail()));
     }
 
     @Transactional(timeout = 5)
@@ -92,6 +96,8 @@ class StaffMfaOperations {
         if (accounts.advanceStaffVersion(account.getId(), locked.getCredentialVersion(), version) != 1) throw StaffSession.denied();
         audit.mutation(account.getId(), Action.STAFF_AUTHENTICATOR_REMOVE, account.getId(), null, null, null, null, true);
         audit.mutation(account.getId(), Action.STAFF_SESSION_REVOKE, account.getId(), null, null, null, null, true);
+        events.publishEvent(new SecurityNotice(SecurityNotice.Template.STAFF_KEY_REMOVED, account.getId(),
+                Long.toString(version), account.getSignInEmail()));
         events.publishEvent(new AccountRevocation(account.getId(), version));
     }
 

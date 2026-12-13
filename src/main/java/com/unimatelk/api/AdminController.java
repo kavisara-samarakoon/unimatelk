@@ -1,5 +1,6 @@
 package com.unimatelk.api;
 
+import com.unimatelk.notice.SecurityNotice;
 import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.repo.AppUserRepository;
@@ -92,7 +93,10 @@ public class AdminController {
         userRepo.save(u);
         audit.mutation(admin.getId(), Action.ACCOUNT_ROLE_CHANGE, id, null,
                 State.known(from), State.known(role), null, u.getCredentialVersion() != previous);
-        if (u.getCredentialVersion() != previous) events.publishEvent(AccountRevocation.of(u));
+        if (u.getCredentialVersion() != previous) {
+            SecurityNotice.publish(events, SecurityNotice.Template.STAFF_ROLE_CHANGED, u);
+            events.publishEvent(AccountRevocation.of(u));
+        }
 
         return Map.of("ok", true, "eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));
     }
@@ -119,7 +123,11 @@ public class AdminController {
         userRepo.save(u);
         audit.mutation(admin.getId(), Action.ACCOUNT_STATUS_CHANGE, id, null,
                 State.known(from), State.known(status), null, u.getCredentialVersion() != previous);
-        if (u.getCredentialVersion() != previous) events.publishEvent(AccountRevocation.of(u));
+        if (u.getCredentialVersion() != previous) {
+            SecurityNotice.status(events, id, u.getCredentialVersion(), from, status,
+                    u.isEmailVerified() ? u.getSignInEmail() : null);
+            events.publishEvent(AccountRevocation.of(u));
+        }
 
         return Map.of("ok", true, "eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));
     }
