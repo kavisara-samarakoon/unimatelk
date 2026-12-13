@@ -91,6 +91,7 @@ class B03MySqlIntegrationTest {
         @Override
         public void initialize(ConfigurableApplicationContext context) {
             var properties = new HashMap<>(B02MySqlIntegrationTest.validateDisposableConfig(System.getenv()));
+            context.getEnvironment().addActiveProfile("local-migrate");
             String url = (String) properties.get("spring.datasource.url");
             if (!url.matches("jdbc:mysql://(?:127\\.0\\.0\\.1|localhost):[0-9]+/[A-Za-z0-9_]+")) {
                 throw new IllegalStateException("A plain disposable loopback JDBC URL is required");

@@ -8,9 +8,11 @@ import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.MessageHandler;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
+import org.springframework.messaging.simp.broker.SimpleBrokerMessageHandler;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ExecutorChannelInterceptor;
+import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 
@@ -133,12 +135,47 @@ public class ChatChannelInterceptor implements ExecutorChannelInterceptor {
 
     @Override
     public void afterMessageHandled(Message<?> message, MessageChannel channel, MessageHandler handler, Exception failure) {
-        if (admission == null || !protectedCommand(StompHeaderAccessor.getCommand(message.getHeaders()))) return;
-        admission.release();
-        if (failure != null) {
-            admission.subscriptions.cancel(message);
-            outbound.overloaded(SimpMessageHeaderAccessor.getSessionId(message.getHeaders()));
+        var command = StompHeaderAccessor.getCommand(message.getHeaders());
+        if (!protectedCommand(command)) return;
+        try {
+            if (failure == null && command == StompCommand.SUBSCRIBE && handler instanceof SimpleBrokerMessageHandler broker) {
+                confirmRegistration(message, broker);
+            } else if (failure != null && admission != null) {
+                admission.subscriptions.cancel(message);
+                outbound.overloaded(SimpMessageHeaderAccessor.getSessionId(message.getHeaders()));
+            }
+        } catch (RuntimeException unavailable) {
+            if (admission != null) outbound.overloaded(SimpMessageHeaderAccessor.getSessionId(message.getHeaders()));
+        } finally {
+            if (admission != null) admission.release();
         }
+    }
+
+    // The simple broker has no native SUBSCRIBE receipt. A reservation or an inbound
+    // channel event can precede registration, so check the broker's actual routing table.
+    private void confirmRegistration(Message<?> message, SimpleBrokerMessageHandler broker) {
+        var headers = SimpMessageHeaderAccessor.wrap(message);
+        var receipts = headers.getNativeHeader("receipt");
+        String id = headers.getSubscriptionId();
+        String session = headers.getSessionId();
+        if (receipts == null || receipts.size() != 1 || id == null || !id.equals(receipts.getFirst())
+                || !id.matches("room-[1-9][0-9]{0,18}-[1-9][0-9]{0,15}")) return;
+        var room = ROOM_SUBSCRIPTION.matcher(headers.getDestination());
+        if (!room.matches() || !id.startsWith("room-" + room.group(1) + "-")) return;
+        requireSession(headers);
+        var user = current.requireExistingActiveSessionUser(headers.getUser());
+        if (!chatService.canAccessRoom(Long.parseLong(room.group(1)), user.getId())) throw denied();
+        var probe = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
+        probe.setDestination(headers.getDestination());
+        var routes = broker.getSubscriptionRegistry().findSubscriptions(
+                MessageBuilder.createMessage(new byte[0], probe.getMessageHeaders()));
+        var registered = routes.get(session);
+        if (registered == null || !registered.contains(id)) return;
+        requireSession(headers);
+        var receipt = StompHeaderAccessor.create(StompCommand.RECEIPT);
+        receipt.setSessionId(session);
+        receipt.setReceiptId(id);
+        broker.getClientOutboundChannel().send(MessageBuilder.createMessage(new byte[0], receipt.getMessageHeaders()));
     }
 
     private static boolean protectedCommand(StompCommand command) {

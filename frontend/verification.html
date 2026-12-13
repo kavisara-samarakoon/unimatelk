@@ -8,6 +8,12 @@
         const readFragment = () => {
           const { pathname, hash, search } = window.location
           if (hash || search) window.history.replaceState(null, '', pathname)
+          if (/^\/welcome\/confirm-email-change\/?$/.test(pathname)) {
+            return /^#token=(ec1\.[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])$/.exec(hash)?.[1] ?? null
+          }
+          if (/^\/welcome\/confirm-account-deletion\/?$/.test(pathname)) {
+            return /^#token=(dc1\.[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])$/.exec(hash)?.[1] ?? null
+          }
           if (!/^\/welcome\/verify-email\/?$/.test(pathname)) return null
           return /^#token=([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])$/.exec(hash)?.[1] ?? null
         }

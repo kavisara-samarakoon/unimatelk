@@ -238,6 +238,11 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
       return
     }
 
+    if (path === '/api/my/roommate-availability') {
+      await route.fulfill({ json: { state: 'SEEKING' } })
+      return
+    }
+
     if (path === '/api/my/prefs') {
       if (req.method() === 'GET') {
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(prefs) })
@@ -657,6 +662,74 @@ test('F06 profile edit, safe URL validation, and PNG photo uploads', async ({ pa
   await assertPhoto(cover, '/uploads/profiles/11/cover-11.png')
 })
 
+test.describe('F02 compact availability feedback', () => {
+  test.use({ hasTouch: true, isMobile: true, reducedMotion: 'reduce' })
+  for (const [width, height] of [[320, 568], [375, 667], [390, 664]] as const) {
+    for (const theme of ['light', 'dark'] as const) {
+      test(`${width}x${height} ${theme} keeps save feedback above the dock`, async ({ page }) => {
+        await page.setViewportSize({ width, height })
+        await page.addInitScript(value => localStorage.setItem('unimatelk-theme', value), theme)
+        await setupMockBackend(page, { authenticated: true })
+        const writes: string[] = []
+        await page.route('**/api/my/roommate-availability', route => {
+          if (route.request().method() !== 'PUT') return route.fallback()
+          const { state } = route.request().postDataJSON()
+          writes.push(state)
+          return writes.length === 2 ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: { state } })
+        })
+        await page.goto('/welcome/preferences')
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+        const form = page.getByRole('form', { name: 'Roommate availability' })
+        const save = form.getByRole('button', { name: 'Save availability' })
+        const status = form.getByRole('status')
+        const alert = form.getByRole('alert')
+        const paused = form.getByRole('radio', { name: 'Paused' })
+        const dock = page.getByRole('navigation', { name: 'Application navigation' })
+
+        async function checkFeedback(kind: 'paused' | 'error' | 'resumed') {
+          const feedback = kind === 'error' ? alert : status
+          if (kind === 'error') await expect(alert).toContainText('Couldn’t confirm the change')
+          else await expect(status).toHaveText(`Roommate search ${kind}.`)
+          const directory = process.env.ACC_D_SCREENSHOTS
+          if (directory) await page.screenshot({ path: `${directory}/${width}x${height}-${theme}-${kind}.png` })
+          const dockTop = (await dock.boundingBox())!.y
+          for (const control of [save, feedback]) {
+            await expect(control).toBeInViewport({ ratio: 1 })
+            const box = (await control.boundingBox())!
+            expect(box.y + box.height).toBeLessThanOrEqual(dockTop)
+            expect(await control.evaluate(el => {
+              const { left, top, width, height } = el.getBoundingClientRect()
+              return el.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+            })).toBe(true)
+          }
+        }
+
+        await form.getByText('Paused', { exact: true }).tap()
+        await save.tap()
+        await checkFeedback('paused')
+        await expect(save).toBeDisabled()
+        await paused.press('ArrowLeft')
+        await expect(form.getByRole('radio', { name: 'Seeking roommate' })).toBeChecked()
+        await page.keyboard.press('Tab')
+        await expect(save).toBeFocused()
+        await page.keyboard.press('Enter')
+        await checkFeedback('error')
+        await expect(save).toBeFocused()
+        await expect(status).toBeEmpty()
+        await page.keyboard.press('Space')
+        await checkFeedback('resumed')
+        await expect(save).toBeFocused()
+        await expect(alert).toHaveCount(0)
+        await expect(status).toHaveAttribute('aria-live', 'polite')
+        expect(writes).toEqual(['PAUSED', 'SEEKING', 'SEEKING'])
+        const axe = await new AxeBuilder({ page }).include('.living-availability')
+          .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()
+        expect(axe.violations).toEqual([])
+      })
+    }
+  }
+})
+
 test('Living preferences opens from the account menu and saves a new rating', async ({ page }) => {
   await setupMockBackend(page, { authenticated: true })
   await page.goto('/welcome/dashboard')
@@ -760,7 +833,7 @@ test('UNI-QA-01-F011 keeps the editor and count unavailable until an in-page ret
   })
   try {
     await page.goto('/welcome/preferences')
-    const choices = page.getByRole('radiogroup')
+    const choices = page.getByRole('form', { name: 'Habits & household norms' }).getByRole('radiogroup')
     const count = page.getByText('Preferences configured', { exact: true })
     const save = page.getByRole('button', { name: 'Save preferences' })
     await expect(page.getByRole('status').filter({ hasText: 'Loading preferences' })).toBeVisible()
@@ -832,7 +905,9 @@ test('Living preferences passes focused accessibility checks in both themes', as
         await page.getByRole('button', { name: `Switch to ${mode} theme` }).click()
       }
       await expect(html).toHaveAttribute('data-theme', mode)
-      await expect(page.getByRole('radiogroup')).toHaveCount(7)
+      await expect(page.getByRole('form', { name: 'Habits & household norms' }).getByRole('radiogroup')).toHaveCount(7)
+      await expect(page.getByRole('form', { name: 'Roommate availability' })
+        .getByRole('radio', { name: 'Seeking roommate' })).toBeChecked()
       expect(await html.evaluate(element => element.scrollWidth)).toBe(width)
       const axe = await new AxeBuilder({ page }).include('.living-preferences')
         .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze()

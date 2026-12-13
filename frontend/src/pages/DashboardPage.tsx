@@ -47,6 +47,7 @@ function profileCompletion(profile: MyProfile) {
 type Summary = {
   profile?: MyProfile
   matches?: MatchCard[]
+  roommateSearchPaused?: boolean
   incoming?: number
   outgoing?: number
   rooms?: ChatRoomCard[]
@@ -305,6 +306,7 @@ function Dashboard({ firstName }: { firstName?: string }) {
       setSummary({
         profile: profile.status === 'fulfilled' ? profile.value : undefined,
         matches: matches.status === 'fulfilled' ? matches.value.items.slice(0, RECOMMENDATION_LIMIT) : undefined,
+        roommateSearchPaused: matches.status === 'fulfilled' && matches.value.roommateSearchPaused,
         incoming: incoming.status === 'fulfilled' ? incoming.value.length : undefined,
         outgoing: outgoing.status === 'fulfilled' ? outgoing.value.length : undefined,
         rooms: rooms.status === 'fulfilled' ? rooms.value : undefined,
@@ -434,6 +436,7 @@ function Dashboard({ firstName }: { firstName?: string }) {
               </ul> : <div className="flow-suggestion-state">
                 {!summary ? <p role="status">Loading roommate suggestions…</p>
                   : !summary.matches ? <p>Suggestions are unavailable right now.</p>
+                  : summary.roommateSearchPaused ? <p>Roommate search is paused. <Link to="/preferences#roommate-availability">Manage availability</Link></p>
                   : summary.profile && !hasMatchingGender ? <p>Roommate suggestions require a supported declared gender. <Link to="/profile">Review your profile</Link></p>
                   : <p>No roommate suggestions yet.</p>}
               </div>}

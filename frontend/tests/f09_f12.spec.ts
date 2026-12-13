@@ -15,6 +15,21 @@ function stompFrame(command: string, headers: Record<string, string>, body = '')
   return `${lines.join('\n')}\u0000`
 }
 
+function mockMessagePage<T extends { id: number }>(url: URL, newestFirst: readonly T[]) {
+  const page = Number(url.searchParams.get('page') ?? '0')
+  const size = Number(url.searchParams.get('size') ?? '30')
+  const afterId = url.searchParams.get('afterId')
+  if (afterId === null) {
+    return { items: newestFirst.slice(page * size, (page + 1) * size), page, size, total: newestFirst.length }
+  }
+  const throughId = Number(url.searchParams.get('throughId') ?? Math.max(0, ...newestFirst.map(row => row.id)))
+  const snapshot = newestFirst.filter(row => row.id <= throughId)
+  return {
+    items: snapshot.slice(page * size, (page + 1) * size), page, size, total: snapshot.length,
+    throughId, newerCount: snapshot.filter(row => row.id > Number(afterId)).length,
+  }
+}
+
 async function setupFullMockStack(
   page: Page,
   opts: {
@@ -23,6 +38,7 @@ async function setupFullMockStack(
     rejectNextWs?: boolean
     holdMessagesFetch?: Promise<void>
     holdConnected?: Promise<void>
+    manualReceipts?: boolean
     loseTextConfirmation?: boolean
     holdTextConfirmation?: Promise<void>
   } = {},
@@ -233,6 +249,10 @@ async function setupFullMockStack(
         const idMatch = /id:([^\n]+)/.exec(text)
         if (idMatch?.[1] && destMatch?.[1]) subscriptions.set(destMatch[1], idMatch[1])
         if (destMatch?.[1]) subscribedDestinations.push(destMatch[1])
+        const receipt = /^receipt:([^\n]+)/m.exec(text)?.[1]
+        if (!opts.manualReceipts && receipt && receipt === idMatch?.[1]) {
+          ws.send(stompFrame('RECEIPT', { 'receipt-id': receipt }))
+        }
       } else if (text.startsWith('UNSUBSCRIBE')) {
         const id = /id:([^\n]+)/.exec(text)?.[1]
         if (id) {
@@ -321,14 +341,11 @@ async function setupFullMockStack(
         await opts.holdMessagesFetch
       }
       const roomId = Number(p.split('/')[4])
-      const pg = Number(url.searchParams.get('page') ?? '0')
-      const sz = Number(url.searchParams.get('size') ?? '30')
       const allDesc = [...(messagesByRoom[roomId] ?? [])].reverse()
-      const start = pg * sz
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ items: allDesc.slice(start, start + sz), page: pg, size: sz, total: allDesc.length }),
+        body: JSON.stringify(mockMessagePage(url, allDesc)),
       })
     }
 
@@ -471,6 +488,9 @@ async function setupFullMockStack(
       if (!saved) throw new Error('Expected a fixture message to rebroadcast')
       broadcast(saved)
     },
+    isSubscribed: (roomId: number) => subscriptions.has('/topic/rooms/' + roomId),
+    subscription: (roomId: number) => subscriptions.get('/topic/rooms/' + roomId),
+    receipt: (id: string) => activeWs?.send(stompFrame('RECEIPT', { 'receipt-id': id })),
     getWsStats: () => ({ wsConnections, wsClosedCleanly, subscribedDestinations, unsubscribedIds }),
     getTextWrites: () => [...textWrites],
   }
@@ -836,6 +856,379 @@ for (const [width, height] of MOBILE_THREAD_VIEWPORTS) {
   })
 }
 
+test('F01 retry restores live delivery after a subscribed history read fails', async ({ page }) => {
+  const stack = await setupFullMockStack(page)
+  const failure = deferred<void>()
+  await page.route('**/api/chat/rooms/501/messages?*', async route => {
+    await failure.promise
+    await route.fulfill({ status: 503, json: {} })
+  }, { times: 1 })
+  try {
+    await page.goto('/welcome/messages/501')
+    await expect.poll(() => stack.isSubscribed(501)).toBe(true)
+    failure.resolve()
+    const retry = page.getByRole('button', { name: 'Retry history' })
+    await expect(retry).toBeVisible()
+    await expect.poll(() => stack.isSubscribed(501)).toBe(false)
+    await retry.click()
+    const log = page.getByRole('log')
+    await expect(log.getByText('Older message one')).toBeVisible()
+    await expect.poll(() => stack.isSubscribed(501)).toBe(true)
+    stack.pushServerMessage(501, 'Live after retry', 101, 30)
+    await expect(log.getByText('Live after retry')).toBeVisible()
+    expect(stack.getWsStats().wsConnections).toBe(1)
+  } finally {
+    failure.resolve()
+  }
+})
+
+for (const failCatchUp of [false, true]) {
+  test(`F01 delayed room list reconciles missed messages ${failCatchUp ? 'after a failed catch-up' : 'with concurrent delivery'}`, async ({ page }) => {
+    const stack = await setupFullMockStack(page)
+    const list = deferred<void>()
+    const catchUp = deferred<void>()
+    const createdAt = '2026-12-12T09:00:00Z'
+    const peer = { roomId: 501, senderUserId: 30, senderName: 'Nimali Fernando', type: 'TEXT', createdAt }
+    const items = [{ ...peer, id: 1, content: 'First' }]
+    let reads = 0
+    await page.route('**/api/chat/rooms', async route => {
+      await list.promise
+      await route.fallback()
+    })
+    await page.route('**/api/chat/rooms/501/messages?*', async route => {
+      if (++reads === 2) {
+        await catchUp.promise
+        if (failCatchUp) return route.fulfill({ status: 503, json: {} })
+      }
+      await route.fulfill({ json: mockMessagePage(new URL(route.request().url()), [...items].reverse()) })
+    })
+    try {
+      const initial = page.waitForResponse('**/api/chat/rooms/501/messages?*')
+      await page.goto('/welcome/messages/501')
+      await (await initial).finished()
+      expect(stack.isSubscribed(501)).toBe(false)
+      items.push({ ...peer, id: 2, content: 'Before subscription' })
+      list.resolve()
+      await expect.poll(() => stack.isSubscribed(501)).toBe(true)
+      await expect.poll(() => reads).toBe(2)
+      stack.pushServerMessage(501, 'Live only', 4, 30, createdAt)
+      items.push({ ...peer, id: 3, content: 'Concurrent' })
+      stack.pushServerMessage(501, 'Concurrent', 3, 30, createdAt)
+      stack.pushServerMessage(501, 'Concurrent', 3, 30, createdAt)
+      const log = page.getByRole('log')
+      await expect(log.getByText('Concurrent')).toBeVisible()
+      catchUp.resolve()
+      if (failCatchUp) {
+        const retry = page.getByRole('button', { name: 'Retry history' })
+        await expect(retry).toBeVisible()
+        await expect(page.getByLabel('Message text')).toBeDisabled()
+        await retry.click()
+      }
+      await expect(log.locator('.chat-bubble-text')).toHaveText(['First', 'Before subscription', 'Concurrent', 'Live only'])
+      expect(stack.getWsStats().wsConnections).toBe(1)
+    } finally {
+      list.resolve()
+      catchUp.resolve()
+    }
+  })
+}
+
+test('F01 only the current room receipt starts recovery once per connection', async ({ page }) => {
+  const stack = await setupFullMockStack(page, { manualReceipts: true })
+  const live = page.getByText('Live', { exact: true })
+  let reads = 0
+  await page.route('**/api/chat/rooms/501/messages?*', route => {
+    reads++
+    return route.fallback()
+  })
+  await page.goto('/welcome/messages/501')
+  await expect(page.getByText('Older message one')).toBeVisible()
+  await expect.poll(() => stack.isSubscribed(501)).toBe(true)
+  const first = stack.subscription(501)!
+  stack.receipt('room-502-1')
+  stack.pushServerMessage(501, 'Before registration', 20)
+  await expect(page.getByRole('log').getByText('Before registration')).toBeVisible()
+  await expect(live).toHaveCount(0)
+  expect(reads).toBe(1)
+  stack.receipt(first)
+  await expect(live).toBeVisible()
+  stack.closeActiveWs()
+  await expect.poll(() => stack.getWsStats().subscribedDestinations.length).toBe(2)
+  const second = stack.subscription(501)!
+  expect(second).not.toBe(first)
+  stack.receipt(first)
+  stack.pushServerMessage(501, 'Stale receipt', 21)
+  await expect(page.getByRole('log').getByText('Stale receipt')).toBeVisible()
+  await expect(live).toHaveCount(0)
+  expect(reads).toBe(2)
+  stack.receipt(second)
+  stack.receipt(second)
+  await expect(live).toBeVisible()
+  expect(reads).toBe(3)
+})
+
+test('F01 switching rooms cancels the pending recovery page', async ({ page }) => {
+  await setupFullMockStack(page)
+  await page.route('**/api/chat/rooms', route => route.fulfill({ json: REMEDIATION_ROOMS }))
+  const started = deferred<void>()
+  const release = deferred<void>()
+  const settled = deferred<void>()
+  let reads = 0
+  await page.route('**/api/chat/rooms/501/messages?*', async route => {
+    if (++reads === 1) return route.fallback()
+    const url = new URL(route.request().url())
+    const index = Number(url.searchParams.get('page'))
+    const items = Array.from({ length: 61 }, (_, i) => ({
+      roomId: 501, id: 61 - i, senderUserId: 30, senderName: 'Nimali Fernando',
+      createdAt: '2026-12-12T09:00:00Z', type: 'TEXT', content: 'First room page ' + index,
+    }))
+    if (index === 1) {
+      started.resolve()
+      await release.promise
+    }
+    try {
+      await route.fulfill({ json: mockMessagePage(url, items) })
+    } finally {
+      if (index === 1) settled.resolve()
+    }
+  })
+  try {
+    await page.goto('/welcome/messages/501')
+    await started.promise
+    await page.locator('.chat-room-list').getByRole('link', { name: /Avery Silva/ }).click()
+    await expect(page).toHaveURL(/messages\/502$/)
+    await expect(page.getByText('Live', { exact: true })).toBeVisible()
+    release.resolve()
+    await settled.promise
+    await expect(page.getByRole('log').getByText(/No messages yet/)).toBeVisible()
+    await expect(page.getByRole('log').getByText(/First room/)).toHaveCount(0)
+    expect(reads).toBe(3)
+  } finally { release.resolve() }
+})
+
+test('F01-R03-A a delayed oldest publication already belongs to the history total', async ({ page }) => {
+  const stack = await setupFullMockStack(page)
+  const rows = Array.from({ length: 31 }, (_, i) => ({
+    id: (i + 1) * 7, content: 'R03 row ' + (i + 1), roomId: 501, senderUserId: 30,
+    senderName: 'Nimali Fernando', createdAt: '2026-12-12T09:00:00Z', type: 'TEXT',
+  }))
+  const reads: number[] = []
+  await page.route('**/api/chat/rooms/501/messages?*', route => {
+    const url = new URL(route.request().url())
+    const index = Number(url.searchParams.get('page'))
+    reads.push(index)
+    return route.fulfill({ json: mockMessagePage(url, [...rows].reverse()) })
+  })
+  await page.goto('/welcome/messages/501')
+  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  const older = page.getByRole('button', { name: 'Load older messages' })
+  const log = page.getByRole('log')
+  await expect(older).toBeVisible()
+  const oldest = rows[0]!
+  stack.pushServerMessage(501, oldest.content, oldest.id, 30, oldest.createdAt)
+  await expect(log.locator('.chat-bubble-text')).toHaveText(rows.map(row => row.content))
+  await expect(older).toHaveCount(0)
+  expect(reads).toEqual([0, 0, 0])
+})
+
+async function paginationFixture(page: Page, count: number) {
+  const stack = await setupFullMockStack(page)
+  const rows = Array.from({ length: count }, (_, i) => ({
+    // Higher IDs can sort below lower IDs when their persisted seconds differ.
+    id: (count - Math.floor(i / 3) * 3 + (i % 3)) * 7,
+    content: 'Pagination row ' + (i + 1), roomId: 501, senderUserId: 30,
+    senderName: 'Nimali Fernando', createdAt: new Date(Date.UTC(2026, 11, 12, 9, 0, Math.floor(i / 3))).toISOString(),
+    type: 'TEXT',
+  }))
+  const reads: [number, number][] = []
+  const responses: [number, number, number][] = []
+  let hold: { index: number; started: ReturnType<typeof deferred<void>>; release: ReturnType<typeof deferred<void>> } | null = null
+  await page.route('**/api/chat/rooms/501/messages?*', async route => {
+    const url = new URL(route.request().url())
+    const index = Number(url.searchParams.get('page'))
+    const size = Number(url.searchParams.get('size'))
+    reads.push([index, size])
+    const snapshot = mockMessagePage(url, [...rows].reverse())
+    responses.push([index, snapshot.total, snapshot.items.length])
+    if (index === hold?.index && size === 30) {
+      hold.started.resolve()
+      await hold.release.promise
+    }
+    return route.fulfill({ json: snapshot })
+  })
+  const older = page.getByRole('button', { name: 'Load older messages' })
+  const bubbles = page.getByRole('log').locator('.chat-bubble-text')
+  await page.goto('/welcome/messages/501')
+  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  const publish = (row: typeof rows[number]) => stack.pushServerMessage(501, row.content, row.id, 30, row.createdAt)
+  const append = (number: number) => {
+    const row = {
+      ...rows.at(-1)!, id: 4001 + 13 * number, content: 'New pagination row ' + number,
+      createdAt: '2026-12-12T09:01:00Z',
+    }
+    rows.push(row)
+    publish(row)
+    return row
+  }
+  return {
+    rows, reads, responses, older, bubbles, append, publish,
+    holdPage: (index: number) => (hold = { index, started: deferred<void>(), release: deferred<void>() }),
+    assertComplete: async () => {
+      await expect(bubbles).toHaveText(rows.map(row => row.content))
+      await expect(older).toHaveCount(0)
+    },
+  }
+}
+
+test('F01-R03-B new commits and duplicate deliveries preserve older history', async ({ page }) => {
+  const fixture = await paginationFixture(page, 31)
+  const first = fixture.append(1)
+  fixture.append(2)
+  fixture.publish(first)
+  await expect.poll(() => fixture.responses).toEqual([[0, 31, 30], [0, 31, 30], [0, 33, 1]])
+  await expect(fixture.bubbles).toHaveCount(32)
+  await fixture.older.click()
+  await fixture.assertComplete()
+  expect(fixture.reads).toEqual([[0, 30], [0, 30], [0, 1], [1, 30]])
+})
+
+test('F01-R03-C out-of-order old messages do not advance the history cursor', async ({ page }) => {
+  const fixture = await paginationFixture(page, 126)
+  for (const i of [64, ...Array.from({ length: 31 }, (_, j) => 31 - j), 95, 1]) {
+    fixture.publish(fixture.rows[i]!)
+  }
+  await expect(fixture.bubbles).toHaveCount(63)
+  for (const count of [92, 121, 125, 126]) {
+    await fixture.older.click()
+    await expect(fixture.bubbles).toHaveCount(count)
+  }
+  await fixture.assertComplete()
+  expect(fixture.reads).toEqual([[0, 30], [0, 30], [1, 30], [2, 30], [3, 30], [4, 30]])
+})
+
+test('F01-R03-D live arrivals while an older page is pending preserve its cursor', async ({ page }) => {
+  const fixture = await paginationFixture(page, 83)
+  const hold = fixture.holdPage(1)
+  try {
+    await fixture.older.click()
+    await hold.started.promise
+    for (let n = 1; n <= 5; n++) fixture.append(n)
+    await expect(fixture.bubbles).toHaveCount(35)
+  } finally { hold.release.resolve() }
+  await expect(fixture.bubbles).toHaveCount(65)
+  await fixture.older.click()
+  await fixture.assertComplete()
+  expect(fixture.responses).toEqual([[0, 83, 30], [0, 83, 30], [1, 83, 30], [2, 88, 28]])
+})
+
+for (const empty of [false, true]) {
+  test(`F01-R03-E retires the older-history action on a ${empty ? 'terminal empty' : 'final short'} page`, async ({ page }) => {
+    const fixture = await paginationFixture(page, 61)
+    await fixture.older.click()
+    await expect(fixture.bubbles).toHaveCount(60)
+    if (empty) fixture.rows.shift()
+    await fixture.older.click()
+    await fixture.assertComplete()
+    expect(fixture.responses.at(-1)).toEqual(empty ? [2, 60, 0] : [2, 61, 1])
+    expect(fixture.reads).toEqual([[0, 30], [0, 30], [1, 30], [2, 30]])
+  })
+}
+
+test('F01 manual history still reaches the oldest row after recovery and a live echo', async ({ page }) => {
+  const stack = await setupFullMockStack(page)
+  const createdAt = '2026-12-12T09:00:00Z'
+  const recoveryPages: [number, number, number, number | null][] = []
+  const countChecks: [number, number][] = []
+  const manualPages: [number, number][] = []
+  let total = 31
+  let failOlder = true
+  await page.route('**/api/chat/rooms/501/messages?*', route => {
+    const url = new URL(route.request().url())
+    const { searchParams } = url
+    const rows = Array.from({ length: total }, (_, i) => ({
+      id: total - i, roomId: 501, senderUserId: 30, senderName: 'Nimali Fernando',
+      createdAt, type: 'TEXT', content: 'Stored ' + (total - i),
+    }))
+    const result = mockMessagePage(url, rows)
+    if (searchParams.has('afterId')) {
+      recoveryPages.push([result.page, result.size, Number(searchParams.get('afterId')),
+        searchParams.has('throughId') ? Number(searchParams.get('throughId')) : null])
+    } else if (result.size === 1) {
+      countChecks.push([result.page, result.size])
+    } else {
+      manualPages.push([result.page, result.size])
+      if (failOlder) {
+        failOlder = false
+        return route.fulfill({ status: 503, json: {} })
+      }
+    }
+    return route.fulfill({ json: result })
+  })
+  const waitForHistory = (matches: (query: URLSearchParams) => boolean) => page.waitForResponse(response => {
+    const url = new URL(response.url())
+    return url.pathname === '/api/chat/rooms/501/messages' && response.request().method() === 'GET' && matches(url.searchParams)
+  })
+  await page.goto('/welcome/messages/501')
+  const live = page.getByText('Live', { exact: true })
+  await expect(live).toBeVisible()
+  const lastRecovery = waitForHistory(query => query.get('page') === '1' &&
+    query.get('size') === '30' && query.get('throughId') === '66')
+  total += 35
+  stack.closeActiveWs()
+  const recovered = await (await lastRecovery).json()
+  expect(recovered.newerCount).toBe(35)
+  await expect(live).toBeVisible()
+  expect(recoveryPages).toEqual([[0, 30, 0, null], [0, 30, 31, null], [0, 30, 31, null], [1, 30, 31, 66]])
+
+  const countCheck = waitForHistory(query => query.get('page') === '0' && query.get('size') === '1')
+  total++
+  stack.pushServerMessage(501, 'Stored 67', 67, 30, createdAt)
+  stack.pushServerMessage(501, 'Stored 67', 67, 30, createdAt)
+  const log = page.getByRole('log')
+  await expect(log.getByText('Stored 67')).toHaveCount(1)
+  expect(await (await countCheck).json()).toMatchObject({ page: 0, size: 1, total: 67 })
+  expect(countChecks).toEqual([[0, 1]])
+
+  const older = log.getByRole('button', { name: 'Load older messages' })
+  await expect(older).toBeEnabled()
+  const failed = waitForHistory(query => query.get('page') === '2' && query.get('size') === '30')
+  await older.click()
+  expect((await failed).status()).toBe(503)
+  await expect(page.getByText('Could not load older messages.')).toBeVisible()
+  await expect(older).toBeEnabled()
+  const retry = waitForHistory(query => query.get('page') === '2' && query.get('size') === '30')
+  await older.click()
+  expect((await retry).ok()).toBe(true)
+  await expect(log.locator('.chat-bubble-text')).toHaveText(Array.from({ length: total }, (_, i) => 'Stored ' + (i + 1)))
+  await expect(older).toHaveCount(0)
+  expect(manualPages).toEqual([[2, 30], [2, 30]])
+})
+
+test('F01 archived history stays read-only and never subscribes', async ({ page }) => {
+  const stack = await setupFullMockStack(page)
+  await page.route('**/api/chat/rooms', route => route.fulfill({ json: [
+    { ...REMEDIATION_ROOMS[0], archived: true, unreadCount: 0 },
+    { ...REMEDIATION_ROOMS[1], unreadCount: 0 },
+  ] }))
+  await page.goto('/welcome/messages/501')
+  await expect(page.getByText('Read-only conversation')).toBeVisible()
+  await expect(page.getByRole('log').getByText('Older message one')).toBeVisible()
+  await expect(page.getByLabel('Message text')).toHaveCount(0)
+  await expect.poll(() => stack.getWsStats().subscribedDestinations).toEqual(['/topic/rooms/502'])
+})
+
+test('F01 blocking the active peer detaches the room despite stale inbox data', async ({ page }) => {
+  const stack = await setupFullMockStack(page)
+  await page.route('**/api/chat/rooms', route => route.fulfill({ json: [{ ...REMEDIATION_ROOMS[0], unreadCount: 0 }] }))
+  await page.goto('/welcome/messages/501')
+  await expect.poll(() => stack.isSubscribed(501)).toBe(true)
+  await page.getByRole('button', { name: 'Block', exact: true }).click()
+  await page.getByRole('button', { name: 'Confirm block' }).click()
+  await expect.poll(() => stack.isSubscribed(501)).toBe(false)
+  await expect(page.getByRole('log')).toHaveCount(0)
+  await expect(page.getByLabel('Message text')).toHaveCount(0)
+})
+
 test('T05-01 buffers and merges STOMP frames arriving during delayed initial room history load', async ({ page }) => {
   let releaseHistory!: () => void
   const holdMessagesFetch = new Promise<void>((resolve) => {
@@ -1037,7 +1430,7 @@ test('Messages separates a failed history read from an empty history and fails c
   let status = 503
   await page.route('**/api/chat/rooms/501/messages?*', route => route.fulfill({
     status,
-    json: status === 200 ? { items: [], page: 0, size: 30, total: 0 } : {},
+    json: status === 200 ? mockMessagePage(new URL(route.request().url()), []) : {},
   }))
   await page.goto('/welcome/messages/501')
   const composer = page.getByRole('textbox', { name: 'Message text' })
@@ -1287,6 +1680,29 @@ for (const navigation of ['stay', 'return before failure', 'return after failure
   })
 }
 
+test('F03 mobile inbox recovers automatically on connection without a retry click', async ({ page }) => {
+  const connected = deferred<void>()
+  await setupFullMockStack(page, { holdConnected: connected.promise })
+  let requests = 0
+  await page.route('**/api/chat/rooms', route => ++requests === 1
+    ? route.fulfill({ status: 503, json: {} })
+    : route.fallback())
+  try {
+    await page.setViewportSize({ width: 320, height: 568 })
+    await page.goto('/welcome/messages/501')
+    const retry = page.getByRole('button', { name: 'Retry conversations' })
+    await expect(retry).toBeVisible()
+    expect(requests).toBe(1)
+    connected.resolve()
+    await expect(page.getByRole('log').getByText('Older message one')).toBeVisible()
+    await expect(retry).toHaveCount(0)
+    await expect(page.getByLabel('Message text')).toBeEnabled()
+    expect(requests).toBe(2)
+  } finally {
+    connected.resolve()
+  }
+})
+
 for (const initial of ['success', 'delay', 'failure', 'denied'] as const) {
   test(`R03 mobile deep link can reach and recover the inbox after ${initial}`, async ({ page }) => {
     const stack = await setupFullMockStack(page)
@@ -1294,12 +1710,14 @@ for (const initial of ['success', 'delay', 'failure', 'denied'] as const) {
     const historyRelease = deferred<void>()
     const staleHistorySettled = deferred<void>()
     const [room, otherRoom] = REMEDIATION_ROOMS
+    let listRequests = 0
     let listStatus = initial === 'failure' ? 503 : 200
     let unread = 1
     let failHistory = initial === 'failure'
     let holdHistory = initial === 'delay'
     const reads: unknown[] = []
     await page.route('**/api/chat/rooms', async route => {
+      listRequests++
       if (initial === 'delay') await roomsRelease.promise
       await route.fulfill({ status: listStatus, json: listStatus === 200
         ? [{ ...room, unreadCount: unread }, otherRoom] : {} })
@@ -1343,6 +1761,11 @@ for (const initial of ['success', 'delay', 'failure', 'denied'] as const) {
 
     try {
       await page.setViewportSize(initial === 'success' ? { width: 390, height: 844 } : { width: 320, height: 568 })
+      if (initial === 'failure') {
+        // The connection schedules an inbox refresh after 120 ms. Only the click may retry here.
+        await page.clock.install({ time: new Date('2026-12-12T09:00:00Z') })
+        await page.clock.pauseAt(new Date('2026-12-12T09:00:01Z'))
+      }
       await page.goto('/welcome/messages/501')
       await expect(dock).toBeInViewport({ ratio: 1 })
       await expect(messages).toHaveAttribute('aria-current', 'page')
@@ -1386,10 +1809,16 @@ for (const initial of ['success', 'delay', 'failure', 'denied'] as const) {
       if (initial === 'failure') {
         await expect(page.getByText('Could not load conversations')).toBeVisible()
         const retryInbox = page.getByRole('button', { name: 'Retry conversations' })
+        await expect(retryInbox).toBeVisible()
+        await expect(retryInbox).toBeEnabled()
         await aboveDock(retryInbox)
+        expect(listRequests).toBe(1)
         listStatus = 200
         await retryInbox.click()
         await expect(page.getByText('Could not load message history')).toBeVisible()
+        await expect(retryInbox).toHaveCount(0)
+        expect(listRequests).toBe(2)
+        await page.clock.resume()
         await expect(composer).toBeDisabled()
         const retry = page.getByRole('button', { name: 'Retry history' })
         await aboveDock(retry)
@@ -1433,7 +1862,9 @@ test('R04 delayed image dimensions cannot shift nearby history rows', async ({ p
   const image = { id: 300, roomId: 501, senderUserId: 11, senderName: 'Synthetic Owner', type: 'IMAGE',
     attachmentUrl: imageUrl, createdAt: '2026-11-27T08:00:00Z' }
   const text = { ...image, id: 301, type: 'TEXT', content: 'Stable neighboring row', createdAt: '2026-11-27T08:01:00Z' }
-  await page.route('**/api/chat/rooms/501/messages?*', route => route.fulfill({ json: { items: [text, image], total: 2 } }))
+  await page.route('**/api/chat/rooms/501/messages?*', route => route.fulfill({
+    json: mockMessagePage(new URL(route.request().url()), [text, image]),
+  }))
   await page.route(`**${imageUrl}`, async route => {
     await release.promise
     await route.fulfill({ contentType: 'image/png', body: PORTRAIT_PNG })

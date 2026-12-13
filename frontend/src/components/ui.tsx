@@ -181,12 +181,14 @@ export function ModalDialog({
   onClose,
   children,
   className = '',
+  dismissible = true,
 }: {
   open: boolean
   title: string
   onClose: () => void
   children: ReactNode
   className?: string
+  dismissible?: boolean
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const headingId = useId()
@@ -207,8 +209,11 @@ export function ModalDialog({
       className={`app-dialog ${className}`.trimEnd()}
       aria-labelledby={headingId}
       onClose={onClose}
+      onCancel={(event) => {
+        if (!dismissible) event.preventDefault()
+      }}
       onClick={(event) => {
-        if (event.target === dialogRef.current) onClose()
+        if (dismissible && event.target === dialogRef.current) onClose()
       }}
     >
       <div className="app-dialog-head">
@@ -217,6 +222,7 @@ export function ModalDialog({
           type="button"
           className="btn btn--ghost btn--sm"
           onClick={onClose}
+          disabled={!dismissible}
           aria-label={`Close ${title}`}
         >
           Close

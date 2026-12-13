@@ -51,6 +51,10 @@ public class AdminService {
                     .or(() -> userRepo.findById(userId))
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
             long previous = user.getCredentialVersion();
+            if ("DELETED".equals(user.getStatus())) {
+                throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.CONFLICT, "Account is closed");
+            }
             user.changeStatus(targetStatus);
             userRepo.save(user);
             if (user.getCredentialVersion() != previous) events.publishEvent(AccountRevocation.of(user));

@@ -10,6 +10,14 @@ export type CurrentUser = {
   role: string
   status: 'ACTIVE'
   approvedAdmin: boolean
+  accountSecurity?: 'LOCAL' | 'GOOGLE'
+}
+export type EmailChangeSettings = {
+  currentEmail: string
+  verified: boolean
+  changeAvailable: boolean
+  pending: { newEmail: string; issuedAt: string; expiresAt: string } | null
+  retryAt: string | null
 }
 type Login = { email: string; password: string }
 type Signup = Login & { name: string }
@@ -111,6 +119,7 @@ export type MatchFeedResponse = {
   page: number
   size: number
   total: number
+  roommateSearchPaused?: boolean
 }
 
 export type ExplainMatchResponse = MatchComparison & {
@@ -127,6 +136,7 @@ export type MatchFeedFilters = {
 }
 
 export type ConnectionPurpose = 'ROOMMATE' | 'SOCIAL'
+export type RoommateAvailability = 'SEEKING' | 'PAUSED'
 
 export type MatchRequestDto = {
   id: number
@@ -138,6 +148,7 @@ export type MatchRequestDto = {
   purpose: ConnectionPurpose | null
   status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'CANCELLED'
   createdAt: string
+  roommateAcceptancePaused?: boolean
 }
 
 export type FriendDto = {
@@ -150,7 +161,8 @@ export type FriendDto = {
 
 export type ChatRoomCard = {
   roomId: number
-  otherUserId: number
+  otherUserId: number | null
+  archived?: boolean
   otherName: string
   otherPicture?: string | null
   lastMessage?: string | null
@@ -162,7 +174,7 @@ export type ChatRoomCard = {
 export type ChatMessageDto = {
   id: number
   roomId: number
-  senderUserId: number
+  senderUserId: number | null
   senderName: string
   type: 'TEXT' | 'IMAGE' | string
   content?: string | null
@@ -175,7 +187,11 @@ export type ChatMessagePage = {
   page: number
   size: number
   total: number
+  throughId?: number
+  newerCount?: number
 }
+
+export type ChatHistoryWindow = { afterId: number; throughId?: number }
 
 export type BlockedUserCard = {
   blockedUserId: number
@@ -473,6 +489,17 @@ export function createApiClient(
     if (response.status !== expectedStatus) throw new Error('Unexpected enrollment response.')
   }
 
+  async function revokeSessions(path: string, body?: object, signal?: AbortSignal) {
+    const response = await send(path, 'POST', body, signal, captureOwner(), undefined, true)
+    if (response.status !== 204) throw new Error('Session revocation could not be confirmed.')
+  }
+
+  async function updateEmailChange(action: 'request' | 'resend' | 'cancel', body: object, signal?: AbortSignal) {
+    const response = await send('/api/auth/email-change/' + action, 'POST', body, signal, captureOwner(), undefined, true)
+    if (response.status !== (action === 'cancel' ? 200 : 202)) throw new Error('Unexpected email-change response.')
+    return response.json() as Promise<EmailChangeSettings>
+  }
+
   return {
     csrf,
     read,
@@ -528,6 +555,23 @@ export function createApiClient(
       const response = await send('/api/auth/reset', 'POST', { token, newPassword })
       if (response.status !== 204) throw new Error('The password change could not be confirmed.')
     },
+    changePassword: (body: { currentPassword: string; newPassword: string; confirmPassword: string }) =>
+      revokeSessions('/api/auth/change-password', body),
+    signOutAll: () => revokeSessions('/api/auth/logout-all'),
+    emailChangeSettings: (signal?: AbortSignal) => read<EmailChangeSettings>('/api/auth/email-change', signal),
+    requestEmailChange: (body: { newEmail: string; currentPassword: string }, signal?: AbortSignal) =>
+      updateEmailChange('request', body, signal),
+    resendEmailChange: (body: { issuedAt: string; currentPassword: string }, signal?: AbortSignal) =>
+      updateEmailChange('resend', body, signal),
+    cancelEmailChange: (issuedAt: string, signal?: AbortSignal) => updateEmailChange('cancel', { issuedAt }, signal),
+    confirmEmailChange: (token: string, currentPassword: string, signal: AbortSignal) =>
+      revokeSessions('/api/auth/email-change/confirm', { token, currentPassword }, signal),
+    deleteLocalAccount: (currentPassword: string, acknowledgement: string) =>
+      revokeSessions('/api/auth/account-deletion/local', { currentPassword, acknowledgement }),
+    requestGoogleDeletion: (acknowledgement: string) =>
+      enrollmentRequest('/api/auth/account-deletion/google/request', { acknowledgement }, 202),
+    confirmGoogleDeletion: (token: string, acknowledgement: string, signal: AbortSignal) =>
+      revokeSessions('/api/auth/account-deletion/google/confirm', { token, acknowledgement }, signal),
     logout: async () => {
       await send('/logout', 'POST')
     },
@@ -551,6 +595,10 @@ export function createApiClient(
     myPreferences: (signal?: AbortSignal) => read<PreferencesDto>('/api/my/prefs', signal),
     updateMyPreferences: (body: Partial<PreferencesDto>, signal?: AbortSignal) =>
       mutate<PreferencesDto>('/api/my/prefs', 'PUT', body, signal),
+    roommateAvailability: (signal?: AbortSignal) =>
+      read<{ state: RoommateAvailability }>('/api/my/roommate-availability', signal),
+    updateRoommateAvailability: (state: RoommateAvailability, signal?: AbortSignal) =>
+      mutate<{ state: RoommateAvailability }>('/api/my/roommate-availability', 'PUT', { state }, signal),
     matchFeed: (filters: MatchFeedFilters = {}, signal?: AbortSignal) => {
       const query = buildQuery({
         campus: filters.campus,
@@ -576,8 +624,8 @@ export function createApiClient(
       mutate<MatchRequestDto>(`/api/requests/${encodeURIComponent(String(requestId))}`, 'DELETE', undefined, signal),
     friends: (signal?: AbortSignal) => read<FriendDto[]>('/api/friends', signal),
     chatRooms: (signal?: AbortSignal) => read<ChatRoomCard[]>('/api/chat/rooms', signal),
-    chatMessages: (roomId: number, page = 0, size = 30, signal?: AbortSignal) => {
-      const query = buildQuery({ page, size })
+    chatMessages: (roomId: number, page = 0, size = 30, signal?: AbortSignal, window?: ChatHistoryWindow) => {
+      const query = buildQuery({ page, size, ...window })
       return read<ChatMessagePage>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/messages${query}`, signal)
     },
     sendChatText: (roomId: number, content: string, signal?: AbortSignal) =>

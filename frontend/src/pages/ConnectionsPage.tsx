@@ -126,6 +126,7 @@ function RequestCard({ request, view, busy, checking, onAction }: {
   onAction: (event: MouseEvent<HTMLButtonElement>, request: MatchRequestDto, action: Action) => void
 }) {
   const incoming = view === 'incoming'
+  const acceptancePaused = incoming && request.purpose === 'ROOMMATE' && request.roommateAcceptancePaused === true
   const time = Date.parse(request.createdAt)
   const locked = Boolean(busy) || checking
   const sentDate = Number.isFinite(time) ? `Sent ${new Date(time).toLocaleDateString(undefined, {
@@ -139,10 +140,11 @@ function RequestCard({ request, view, busy, checking, onAction }: {
       {!request.purpose && <p className="circle-older">{incoming
         ? 'Decline and ask for a new request.'
         : 'Cancel before sending a new request.'}</p>}
+      {acceptancePaused && <p className="circle-older">This roommate request can’t be accepted while roommate search is paused.</p>}
       {!incoming && <p className="circle-awaiting">Awaiting response</p>}
     </>}>
     {incoming ? <>
-      {request.purpose && <button type="button" className="circle-button circle-primary" aria-disabled={locked}
+      {request.purpose && <button type="button" className="circle-button circle-primary" aria-disabled={locked || acceptancePaused}
         onClick={event => onAction(event, request, 'accept')}>{busy === 'accept' ? actions.accept.busy : 'Accept'}</button>}
       <button type="button" className="circle-button" aria-disabled={locked}
         onClick={event => onAction(event, request, 'decline')}>{busy === 'decline' ? actions.decline.busy : 'Decline'}</button>
@@ -278,7 +280,8 @@ export function ConnectionsPage() {
   }
 
   async function handleAction(event: MouseEvent<HTMLButtonElement>, request: MatchRequestDto, action: Action) {
-    if (inFlight.current.has(request.id) || checking[request.id] || (action === 'accept' && !request.purpose)) return
+    if (inFlight.current.has(request.id) || checking[request.id]) return
+    if (action === 'accept' && (!request.purpose || request.roommateAcceptancePaused)) return
     const card = event.currentTarget.closest('article')
     const signal = lifetime.current?.signal
     const command = actions[action]

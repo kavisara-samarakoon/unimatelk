@@ -107,6 +107,50 @@ class ChatUnreadMySqlIntegrationTest {
     }
 
     @Test
+    void recoveryWindowKeepsChronologicalPagesStableAndCountsOnlyThisRoomsGap() throws Exception {
+        Participant viewer = signup(), peer = signup(), outsider = signup();
+        long room = connect(viewer, peer), otherRoom = connect(peer, outsider);
+        String endpoint = "/api/chat/rooms/{room}/messages";
+        mvc.perform(get(endpoint, room).param("afterId", "0").session(viewer.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.throughId").value(0))
+                .andExpect(jsonPath("$.newerCount").value(0)).andExpect(jsonPath("$.items").isEmpty());
+        long known = send(peer, room, "Known future row").getId();
+        jdbc.update("UPDATE messages SET created_at = '2036-01-01 00:00:00' WHERE id = ?", known);
+        mvc.perform(get(endpoint, room).param("afterId", "0").session(viewer.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.throughId").value(known))
+                .andExpect(jsonPath("$.newerCount").value(1));
+
+        long first = send(peer, room, "First gap row").getId();
+        long foreign = send(outsider, otherRoom, "Unrelated sequence ID").getId();
+        long second = send(peer, room, "Second gap row").getId();
+        assertTrue(first < foreign && foreign < second);
+        jdbc.update("UPDATE messages SET created_at = '2026-12-10 10:15:58' WHERE id IN (?, ?)", first, second);
+        mvc.perform(get(endpoint, room).param("afterId", Long.toString(known)).param("size", "2").session(viewer.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.throughId").value(second))
+                .andExpect(jsonPath("$.newerCount").value(2)).andExpect(jsonPath("$.total").value(3))
+                .andExpect(jsonPath("$.items[0].id").value(known))
+                .andExpect(jsonPath("$.items[1].id").value(second));
+
+        long late = send(peer, room, "Committed after the snapshot").getId();
+        mvc.perform(get(endpoint, room).param("afterId", Long.toString(known)).param("throughId", Long.toString(second))
+                        .param("page", "1").param("size", "2").session(viewer.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.throughId").value(second))
+                .andExpect(jsonPath("$.newerCount").value(2)).andExpect(jsonPath("$.total").value(3))
+                .andExpect(jsonPath("$.items.length()").value(1)).andExpect(jsonPath("$.items[0].id").value(first));
+        mvc.perform(get(endpoint, room).session(viewer.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.throughId").doesNotExist())
+                .andExpect(jsonPath("$.newerCount").doesNotExist()).andExpect(jsonPath("$.total").value(4))
+                .andExpect(jsonPath("$.items[1].id").value(late));
+        mvc.perform(get(endpoint, room).param("afterId", "0").session(outsider.session()))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(endpoint, room).param("afterId", "0")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/safety/block/{id}", peer.id()).with(csrf()).session(viewer.session()))
+                .andExpect(status().isOk());
+        mvc.perform(get(endpoint, room).param("afterId", "0").session(viewer.session()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void exactReadsPersistIndependentlyAndRejectUnauthorizedBatchesAtomically() throws Exception {
         Participant alice = signup(), bob = signup(), carol = signup();
         MockHttpSession secondAliceSession = signIn(alice.email());

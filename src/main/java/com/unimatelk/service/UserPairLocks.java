@@ -21,6 +21,10 @@ public class UserPairLocks {
             return "ACTIVE".equals(status);
         }
 
+        boolean roommateSeeking() {
+            return state == null ? user.isRoommateSeeking() : state.getRoommateSeeking().intValue() == 1;
+        }
+
         boolean authorized(AppUser actor) {
             var evidence = actor.authenticationEvidence();
             if (evidence == null) return active() && actor.getCredentialVersion() == credentialVersion;

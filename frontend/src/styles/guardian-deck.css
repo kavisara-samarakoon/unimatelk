@@ -89,7 +89,7 @@
 .guardian-tagline { font-size: clamp(1.04rem, 1.55vw, 1.4rem); font-weight: 580; }
 .guardian-copy { max-width: 29ch; margin-top: .63rem; font-size: .94rem; line-height: 1.42; }
 
-.guardian .btn {
+.guardian .btn:where(:not(.guardian-security-dialog *)) {
   min-height: 44px;
   border-radius: 999px;
   border-color: var(--guardian-action-edge);
@@ -142,6 +142,33 @@
 }
 
 .guardian-deck h2 svg { flex: none; width: 1.32rem; height: 1.32rem; color: var(--guardian-accent); }
+
+.guardian-security {
+  margin-block-start: 1rem;
+  scroll-margin-block-start: .75rem;
+  row-gap: 1rem;
+}
+
+.guardian-security > h2 { grid-column: 1 / -1; }
+.guardian-security form { max-width: 30rem; }
+.guardian-security .entry-password button { touch-action: manipulation; }
+.guardian-security .input { font-size: max(1rem, 16px); }
+.guardian-security-dialog { margin: auto; }
+
+.guardian-email-settings {
+  grid-column: 1 / -1;
+  min-width: 0;
+  border-block-start: 1px solid var(--guardian-line);
+  padding-block-start: 1rem;
+}
+
+.guardian-email-address { overflow-wrap: anywhere; }
+.guardian-email-address > span { margin-inline-start: .65rem; }
+.guardian-security-dialog:has(.account-deletion-acknowledgement) {
+  max-height: min(90dvh, 48rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 
 .guardian-count {
   display: inline-flex;
@@ -226,7 +253,7 @@
 .guardian :is(summary, button, a) { scroll-margin-block: 5.5rem; }
 
 @media (hover: hover) {
-  .guardian .btn:hover:not(:disabled) { background-color: var(--guardian-action-hover); }
+  .guardian .btn:where(:not(.guardian-security-dialog *)):hover:not(:disabled) { background-color: var(--guardian-action-hover); }
   .guardian-guidance summary:hover { text-decoration: underline; }
 }
 

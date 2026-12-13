@@ -1,12 +1,15 @@
 package com.unimatelk.config;
 
 import com.unimatelk.identity.IdentityRollout;
+import com.unimatelk.identity.IdentityRegistrationLock;
 import com.unimatelk.service.CurrentUserService;
+import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.env.Environment;
 import org.springframework.context.annotation.Bean;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -37,6 +40,7 @@ public class SecurityConfig {
                                                     ObjectProvider<GoogleOidcUserService> googleUsers,
                                                     ObjectProvider<CurrentUserService> accounts,
                                                     ObjectProvider<ChatBrokerAdmission> chatAdmission,
+                                                    ObjectProvider<IdentityRegistrationLock> registrationLock,
                                                     Environment environment) throws Exception {
 
         boolean recoveryEnabled = environment.getProperty("app.recovery.enabled", Boolean.class, false);
@@ -45,11 +49,13 @@ public class SecurityConfig {
         var registrationRepository = registrations.getIfAvailable();
         boolean googleAvailable = GoogleOidcFlow.isAvailable(registrationRepository);
         AuthorizationManager<RequestAuthorizationContext> live = (authentication, request) -> {
+            var principal = authentication.get();
             try {
-                accounts.getObject().requireUser(authentication.get());
+                accounts.getObject().requireUser(principal);
                 return new AuthorizationDecision(true);
             } catch (ResponseStatusException denied) {
                 if (denied.getStatusCode().value() == 401) {
+                    if (principal instanceof OAuth2AuthenticationToken) discardStaleSession(request.getRequest());
                     throw new InsufficientAuthenticationException("Invalid account identity");
                 }
                 return new AuthorizationDecision(false);
@@ -97,8 +103,10 @@ public class SecurityConfig {
             });
             auth.requestMatchers("/api/**").access(workspace)
                 .requestMatchers(HttpMethod.GET, "/uploads/chat/{roomId}/{filename}",
+                        "/uploads/chat-history/{roomId}/{messageId}",
                         "/uploads/profiles/{userId}/{filename}", "/uploads/{filename}").access(workspace)
                 .requestMatchers(HttpMethod.HEAD, "/uploads/chat/{roomId}/{filename}",
+                        "/uploads/chat-history/{roomId}/{messageId}",
                         "/uploads/profiles/{userId}/{filename}", "/uploads/{filename}").access(workspace)
                 .requestMatchers("/uploads", "/uploads/**").denyAll()
                 .anyRequest().permitAll();
@@ -130,8 +138,12 @@ public class SecurityConfig {
 
         var paths = PathPatternRequestMatcher.withDefaults();
         var proofRoutes = new OrRequestMatcher(paths.matcher("/reset.html"), paths.matcher("/welcome/verify-email"),
-                paths.matcher("/welcome/migrate-account"), paths.matcher("/api/auth/verification/**"),
-                paths.matcher("/api/auth/migration/**"));
+                paths.matcher("/welcome/migrate-account"), paths.matcher("/welcome/confirm-email-change"),
+                paths.matcher("/welcome/confirm-email-change/"), paths.matcher("/api/auth/verification/**"),
+                paths.matcher("/welcome/confirm-account-deletion"), paths.matcher("/welcome/confirm-account-deletion/"),
+                paths.matcher("/api/auth/account-deletion/**"),
+                paths.matcher("/api/auth/migration/**"), paths.matcher("/api/auth/email-change"),
+                paths.matcher("/api/auth/email-change/**"));
         var privateAuthRoutes = new OrRequestMatcher(proofRoutes, paths.matcher(GoogleOidcFlow.START),
                 paths.matcher(GoogleOidcFlow.CALLBACK));
         http.headers(headers -> headers.addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(privateAuthRoutes,
@@ -142,7 +154,7 @@ public class SecurityConfig {
         if (enforcing || recoveryEnabled) http.addFilterAfter(new IdentityBodyLimit(enforcing), CsrfFilter.class);
 
         if (enforcing || registrationRepository != null) {
-            http.addFilterBefore(new OidcSignedOutFilter(enforcing, googleAvailable),
+            http.addFilterBefore(new OidcSignedOutFilter(enforcing, googleAvailable, registrationLock.getIfAvailable()),
                     OAuth2AuthorizationRequestRedirectFilter.class);
         }
         if (enforcing ? googleAvailable : registrationRepository != null) {
@@ -177,5 +189,16 @@ public class SecurityConfig {
         );
 
         return http.build();
+    }
+
+    private static void discardStaleSession(HttpServletRequest request) {
+        var session = request.getSession(false);
+        if (session == null) return;
+        try {
+            // Remove the stale context so the next sign-in can proceed in this browser.
+            session.invalidate();
+        } catch (IllegalStateException alreadyInvalidated) {
+            // Another request can discard the same session first.
+        }
     }
 }

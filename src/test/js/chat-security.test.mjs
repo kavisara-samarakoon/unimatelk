@@ -188,7 +188,7 @@ test('room loading, reversed history, switching and incoming STOMP rendering rem
 
 test('text SEND and image upload preserve destination, form, credentials and CSRF contracts', async () => {
     const { context, state, byId } = harness();
-    await context.openRoom(1);
+    await context.openRoom({ roomId: 1 });
     byId('messageInput').value = ' Synthetic text ';
     await context.sendText();
     assert.equal(state.sent[0][0], '/app/chat.send/1');

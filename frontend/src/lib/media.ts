@@ -43,7 +43,8 @@ export function safeChatAttachmentUrl(
   const url = parseCandidateUrl(value, origin)
   if (!url || url.origin !== origin || url.search || url.hash) return null
   if (/%|(?:^|\/)\.{1,2}(?:\/|$)/.test(value)) return null
-  if (!CHAT_IMAGE_PATH.test(url.pathname)) return null
+  const archived = /^\/uploads\/chat-history\/[1-9]\d{0,18}\/[1-9]\d{0,18}$/.test(url.pathname)
+  if (!archived && !CHAT_IMAGE_PATH.test(url.pathname)) return null
   const numericSegments = url.pathname.match(/\d+/g) ?? []
   if (numericSegments.slice(0, 2).some((segment) => BigInt(segment) > MAX_SIGNED_LONG)) {
     return null

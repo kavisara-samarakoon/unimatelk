@@ -41,10 +41,11 @@ public class MatchingService {
 
         if (page < 0) page = 0;
         if (size <= 0 || size > 50) size = 10;
+        if (!me.isRoommateSeeking()) return new MatchDtos.FeedResponse(List.of(), page, size, 0, true);
 
         Profile myProfile = profileRepo.findByUser(me).orElse(null);
         String gender = roommateGender(myProfile);
-        if (gender == null) return new MatchDtos.FeedResponse(List.of(), page, size, 0);
+        if (gender == null) return new MatchDtos.FeedResponse(List.of(), page, size, 0, false);
 
         // block filtering: users I blocked + users who blocked me
         Set<Long> blockedIds = new HashSet<>();
@@ -60,6 +61,7 @@ public class MatchingService {
                 .filter(p -> p.getUser() != null)
                 .filter(p -> !Objects.equals(p.getUser().getId(), me.getId()))
                 .filter(p -> "ACTIVE".equals(p.getUser().getStatus()))
+                .filter(p -> p.getUser().isRoommateSeeking())
                 .filter(p -> !blockedIds.contains(p.getUser().getId()))
                 .filter(p -> effectiveCampus == null || effectiveCampus.isBlank() ||
                         (p.getCampus() != null && p.getCampus().trim().equalsIgnoreCase(effectiveCampus.trim())))
@@ -80,18 +82,21 @@ public class MatchingService {
         int to = (int) Math.min((long) from + size, total);
         List<MatchDtos.MatchCard> items = all.subList(from, to);
 
-        return new MatchDtos.FeedResponse(items, page, size, total);
+        return new MatchDtos.FeedResponse(items, page, size, total, false);
     }
 
     @Transactional(readOnly = true)
     public MatchDtos.ExplainResponse explain(AppUser me, Long userId) {
-        if (Objects.equals(userId, me.getId())) throw new IllegalArgumentException("Profile not found");
+        if (!me.isRoommateSeeking() || Objects.equals(userId, me.getId())) {
+            throw new IllegalArgumentException("Profile not found");
+        }
 
         String gender = roommateGender(profileRepo.findByUser(me).orElse(null));
         Profile otherProfile = profileRepo.findByUserId(userId).orElse(null);
         if (!RoommateEligibility.allows(gender, roommateGender(otherProfile))
                 || otherProfile.getUser() == null
                 || !"ACTIVE".equals(otherProfile.getUser().getStatus())
+                || !otherProfile.getUser().isRoommateSeeking()
                 || blockRepo.existsEitherDirection(me, otherProfile.getUser())) {
             throw new IllegalArgumentException("Profile not found");
         }

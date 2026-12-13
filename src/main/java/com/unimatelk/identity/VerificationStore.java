@@ -21,16 +21,24 @@ public class VerificationStore {
     private static final int MAX_ADDRESSES = 20_000;
     private final JdbcClient jdbc;
     private final AppUserRepository users;
+    private final IdentityRegistrationLock registration;
+    private final ReenrollmentHolds holds;
 
-    public VerificationStore(JdbcClient jdbc, AppUserRepository users) {
+    public VerificationStore(JdbcClient jdbc, AppUserRepository users, IdentityRegistrationLock registration,
+                             ReenrollmentHolds holds) {
         this.jdbc = jdbc;
         this.users = users;
+        this.registration = registration;
+        this.holds = holds;
     }
+
+    long issuanceGeneration() { return registration.generation(); }
 
     /** Worker only. The transaction has committed when the worker receives an issued link. */
     @Transactional(timeout = 5)
-    public Optional<Delivery> issue(String email, Purpose purpose) {
-        jdbc.sql("SELECT id FROM auth_mail_admission WHERE id = 1 FOR UPDATE").query(Integer.class).single();
+    public Optional<Delivery> issue(String email, Purpose purpose, long generation) {
+        if (registration.lock() != generation) return Optional.empty();
+        if (purpose == Purpose.ENROLL && holds.blocks(email, null)) return Optional.empty();
         jdbc.sql("""
                 DELETE FROM auth_verification_address WHERE last_issued_at IS NULL
                     OR last_issued_at < UTC_TIMESTAMP(3) - INTERVAL 25 HOUR
@@ -78,7 +86,8 @@ public class VerificationStore {
 
     @Transactional(timeout = 5)
     public void releaseUnsubmitted(Delivery delivery) {
-        lockAddress(delivery.email()).orElseThrow();
+        registration.lock();
+        if (lockAddress(delivery.email()).isEmpty()) return;
         lockAccount(delivery.email());
         var family = lockFamily(delivery.email(), delivery.purpose());
         family.ifPresent(value -> jdbc.sql("""
@@ -89,7 +98,7 @@ public class VerificationStore {
     @Transactional(timeout = 5)
     public void enroll(String token, String name, String passwordHash) {
         var challenge = lockChallenge(token, Purpose.ENROLL);
-        if (challenge.account() != null) throw invalid();
+        if (challenge.account() != null || holds.blocks(challenge.email(), null)) throw invalid();
         Instant now = Instant.now();
         var account = new AppUser();
         account.setEmail(challenge.email());
@@ -125,6 +134,7 @@ public class VerificationStore {
 
     Challenge lockChallenge(String token, Purpose purpose) {
         if (!VerificationTokens.valid(token)) throw invalid();
+        registration.lock();
         byte[] digest = VerificationTokens.digest(token);
         String email = jdbc.sql("""
                 SELECT f.email FROM auth_verification_challenge c JOIN auth_verification_family f ON c.family_id = f.id

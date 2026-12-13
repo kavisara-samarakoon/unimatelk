@@ -8,6 +8,8 @@ import '../styles/living-interface.css'
 import '../styles/motion-accessibility.css'
 import { EnrollmentPanel } from '../components/EnrollmentPanel'
 import { VerifyEmailPage, type EnrollmentGrant } from '../pages/VerifyEmailPage'
+import { ConfirmEmailChangePage } from '../pages/ConfirmEmailChangePage'
+import { ConfirmAccountDeletionPage } from '../pages/ConfirmAccountDeletionPage'
 
 declare global {
   interface Window {
@@ -17,6 +19,8 @@ declare global {
 
 const root = createRoot(document.getElementById('root')!)
 const verificationPath = /^\/welcome\/verify-email\/?$/.test(window.location.pathname)
+const emailChangePath = /^\/welcome\/confirm-email-change\/?$/.test(window.location.pathname)
+const accountDeletionPath = /^\/welcome\/confirm-account-deletion\/?$/.test(window.location.pathname)
 let grant: EnrollmentGrant | undefined
 let ceremony = 0
 
@@ -34,7 +38,9 @@ function show(token: string | null) {
 
   root.render(
     <BrowserRouter basename={import.meta.env.BASE_URL}>
-      {verificationPath ? <VerifyEmailPage key={++ceremony} grant={grant} /> : (
+      {verificationPath ? <VerifyEmailPage key={++ceremony} grant={grant} />
+        : emailChangePath ? <ConfirmEmailChangePage key={++ceremony} grant={grant} />
+          : accountDeletionPath ? <ConfirmAccountDeletionPage key={++ceremony} grant={grant} /> : (
         <EnrollmentPanel title="Account migration unavailable" standalone>
           <p className="entry-muted">Account migration is currently unavailable. Older accounts may require additional help to restore access.</p>
           <p className="entry-switch"><Link to="/signin" reloadDocument>Back to sign in</Link></p>

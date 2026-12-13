@@ -1,6 +1,7 @@
 package com.unimatelk.config;
 
 import com.unimatelk.security.AccountRevocation;
+import com.unimatelk.identity.AccountClosure.ArchivedRooms;
 import com.unimatelk.service.ChatService;
 import com.unimatelk.service.CurrentUserService;
 import jakarta.annotation.PreDestroy;
@@ -87,6 +88,13 @@ public class ChatOutboundAuthorization implements ExecutorChannelInterceptor, We
                 // Failure to read a transport's evidence cannot authorize a write.
             }
         });
+    }
+
+    @TransactionalEventListener
+    void archiveAfterCommit(ArchivedRooms event) {
+        if (admission != null) admission.subscriptions.archive(event.roomIds().stream()
+                .map(id -> "/topic/rooms/" + id).collect(java.util.stream.Collectors.toUnmodifiableSet()))
+                .forEach(this::overloaded);
     }
 
     @Override

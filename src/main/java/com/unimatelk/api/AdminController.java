@@ -78,6 +78,7 @@ public class AdminController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot remove your own administrator role");
         }
         AppUser u = authorization.requireWriteTarget(auth, id, userRepo);
+        if ("DELETED".equals(u.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Account is closed");
         long previous = u.getCredentialVersion();
         u.changeRole(role);
         userRepo.save(u);
@@ -101,6 +102,7 @@ public class AdminController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot restrict your own administrator account");
         }
         AppUser u = authorization.requireWriteTarget(auth, id, userRepo);
+        if ("DELETED".equals(u.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Account is closed");
         long previous = u.getCredentialVersion();
         u.changeStatus(status);
         userRepo.save(u);

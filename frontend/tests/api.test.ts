@@ -41,6 +41,53 @@ test('401 and 403 remain distinguishable and unsafe requests are never replayed'
   }
 })
 
+test('account security posts once with fresh CSRF and requires an explicit 204', async () => {
+  const seen: { path: string; options?: RequestInit }[] = []
+  let status = 204
+  const client = createApiClient(async (path, options) => {
+    seen.push({ path: String(path), options })
+    return path === '/api/csrf'
+      ? Response.json({ headerName: 'X-XSRF-TOKEN', token: `synthetic-${seen.length}` })
+      : new Response(null, { status })
+  })
+  const change = { currentPassword: 'Synthetic-1', newPassword: 'Synthetic-2', confirmPassword: 'Synthetic-2' }
+  await client.changePassword(change)
+  await client.signOutAll()
+  assert.deepEqual(seen.map(({ path }) => path), ['/api/csrf', '/api/auth/change-password', '/api/csrf', '/api/auth/logout-all'])
+  assert.deepEqual(JSON.parse(String(seen[1]?.options?.body)), change)
+  assert.equal(seen[3]?.options?.body, undefined)
+  assert.equal(new Headers(seen[1]?.options?.headers).get('X-XSRF-TOKEN'), 'synthetic-1')
+  assert.equal(new Headers(seen[3]?.options?.headers).get('X-XSRF-TOKEN'), 'synthetic-3')
+  assert.ok(seen.every(({ options }) => options?.credentials === 'same-origin'))
+  status = 200
+  await assert.rejects(client.signOutAll(), /could not be confirmed/)
+  status = 422
+  await assert.rejects(client.changePassword(change), (error) => error instanceof ApiError && error.status === 422)
+  assert.equal(seen.length, 8)
+})
+
+test('email change confirms with fresh CSRF and private errors', async () => {
+  const seen: { path: string; options?: RequestInit }[] = []
+  let accepted = false
+  const client = createApiClient(async (path, options) => {
+    seen.push({ path: String(path), options })
+    if (path === '/api/csrf') return Response.json({ headerName: 'X-XSRF-TOKEN', token: 'synthetic' })
+    return accepted ? new Response(null, { status: 204 }) : Response.json({ message: 'private response' }, { status: 422 })
+  })
+  const signal = new AbortController().signal
+  const token = 'ec1.' + 'A'.repeat(43)
+  await assert.rejects(client.confirmEmailChange(token, 'wrong-password', signal),
+    (error) => error instanceof ApiError && error.status === 422 && !error.serverMessage)
+  accepted = true
+  await client.confirmEmailChange(token, 'current-password', signal)
+  assert.deepEqual(seen.map(({ path }) => path), ['/api/csrf', '/api/auth/email-change/confirm', '/api/csrf', '/api/auth/email-change/confirm'])
+  assert.deepEqual(JSON.parse(String(seen[3]?.options?.body)), { token, currentPassword: 'current-password' })
+  assert.equal(new Headers(seen[3]?.options?.headers).get('X-XSRF-TOKEN'), 'synthetic')
+  assert.equal(seen[3]?.options?.referrerPolicy, 'no-referrer')
+  assert.equal(seen[3]?.options?.cache, 'no-store')
+  assert.equal(seen[3]?.options?.signal, signal)
+})
+
 test('rejects cross-origin and normalized paths outside the API', async () => {
   const { client, seen } = scenario()
   await assert.rejects(client.read('//elsewhere.invalid/api/me'), TypeError)
@@ -138,6 +185,15 @@ test('mergeChatMessages deduplicates by ID and orders chronologically', () => {
   assert.deepEqual(merged.map((m) => m.id), [1, 2])
   assert.equal(computeReconnectDelay(1), 1500)
   assert.equal(computeReconnectDelay(3), 6000)
+})
+
+test('F01 live and persisted copies keep the same order across a rounded second', () => {
+  const saved = { id: 5, roomId: 1, senderUserId: 12, senderName: 'Peer', type: 'TEXT', createdAt: '2026-12-12T09:00:01Z' }
+  const live = { ...saved, id: 6, createdAt: '2026-12-12T09:00:00.830Z' }
+  const earlier = { ...saved, id: 4, createdAt: '2026-12-12T09:00:00.710Z' }
+  const merged = mergeChatMessages([saved], [live, earlier])
+  assert.deepEqual(merged.map(m => m.id), [4, 5, 6])
+  assert.deepEqual(mergeChatMessages(merged, [{ ...saved, id: 6 }]).map(m => m.id), [4, 5, 6])
 })
 
 test('request, safety, and admin API client helpers encode CSRF and payloads accurately', async () => {

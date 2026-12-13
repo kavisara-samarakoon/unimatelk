@@ -25,7 +25,7 @@ public class IdentityAttempts {
     private final Semaphore proofWork;
     final RecoveryLimits mail;
     final RecoveryLimits redemption;
-    final RecoveryLimits migrationProof;
+    private final RecoveryLimits proof;
     final RecoveryLimits login;
 
     IdentityAttempts(Environment env) {
@@ -33,7 +33,7 @@ public class IdentityAttempts {
                 .toMillis();
         mail = limits(env, window, "mail", 120, 12, 8);
         redemption = limits(env, window, "confirm", 120, 15, 12);
-        migrationProof = limits(env, window, "proof", 120, 12, 8);
+        proof = limits(env, window, "proof", 120, 12, 8);
         login = limits(env, window, "login", 180, 20, 12);
         int workers = VerificationConfiguration.setting(env, "hash-workers-per-pool", 2, 4);
         loginWork = new Semaphore(workers);
@@ -49,6 +49,10 @@ public class IdentityAttempts {
 
     public void admitLogin(String source, String email) {
         if (!login.admit(source, email)) throw limited();
+    }
+
+    void admitProof(String source, String key) {
+        if (!proof.admit(source, key)) throw limited();
     }
 
     public boolean loginMatches(String password, String hash) {

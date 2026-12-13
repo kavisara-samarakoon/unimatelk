@@ -50,7 +50,8 @@ public class PasswordRecovery {
         if (normalized == null || !requestLimits.admit(remoteAddress, RecoveryTokens.digest(normalized))) return;
         try {
             Boolean generation = cutover == null ? null : cutover.active();
-            executor.execute(() -> deliver(normalized, requestedAt, modern, generation));
+            Long closureEpoch = Boolean.TRUE.equals(generation) ? tokens.closureEpoch() : null;
+            executor.execute(() -> deliver(normalized, requestedAt, modern, generation, closureEpoch));
         } catch (RejectedExecutionException full) {
             // The bounded queue sheds work without disclosing anything about the account.
         } catch (RuntimeException unavailable) {
@@ -58,9 +59,10 @@ public class PasswordRecovery {
         }
     }
 
-    private void deliver(String email, Instant requestedAt, boolean modern, Boolean generation) {
+    private void deliver(String email, Instant requestedAt, boolean modern, Boolean generation, Long closureEpoch) {
         try {
             var delivery = generation == null ? tokens.issue(email, requestedAt)
+                    : closureEpoch != null ? tokens.issue(email, requestedAt, generation, closureEpoch)
                     : tokens.issue(email, requestedAt, generation);
             if (delivery.isPresent()) {
                 var message = delivery.get();

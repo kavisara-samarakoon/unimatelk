@@ -2,16 +2,20 @@ package com.unimatelk.config;
 
 import com.unimatelk.domain.AppUser;
 import com.unimatelk.identity.IdentityRollout;
+import com.unimatelk.identity.IdentityRegistrationLock;
+import com.unimatelk.identity.ReenrollmentHolds;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.GoogleAccountPrincipal;
 import com.unimatelk.security.SignInEmail;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.oauth2.client.oidc.userinfo.OidcUserRequest;
 import org.springframework.security.oauth2.client.userinfo.OAuth2UserService;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URL;
 import java.time.Instant;
@@ -22,6 +26,8 @@ public class GoogleOidcUserService implements OAuth2UserService<OidcUserRequest,
     private static final Pattern SUBJECT = Pattern.compile("[!-~]{1,255}");
     private final AppUserRepository users;
     private boolean enforcing;
+    private IdentityRegistrationLock registration;
+    private ReenrollmentHolds holds;
 
     public GoogleOidcUserService(AppUserRepository users) {
         this.users = users;
@@ -32,7 +38,14 @@ public class GoogleOidcUserService implements OAuth2UserService<OidcUserRequest,
         enforcing = IdentityRollout.ENFORCING.equals(mode);
     }
 
+    @Autowired(required = false)
+    void registrationPolicy(IdentityRegistrationLock registration, ReenrollmentHolds holds) {
+        this.registration = registration;
+        this.holds = holds;
+    }
+
     @Override
+    @Transactional(timeout = 5)
     public OidcUser loadUser(OidcUserRequest request) {
         // The OIDC authentication provider has already validated the token and nonce.
         var token = request.getIdToken();
@@ -51,11 +64,14 @@ public class GoogleOidcUserService implements OAuth2UserService<OidcUserRequest,
         boolean authoritativeMailbox = email.endsWith("@gmail.com")
                 || claims.get("hd") instanceof String hostedDomain
                 && SignInEmail.normalize("host@" + hostedDomain) != null;
+        long generation = registration == null ? -1 : registration.lock();
         var bound = users.findByGoogleIssuerAndGoogleSubject(GoogleAccountPrincipal.ISSUER, subject);
         if (bound.isEmpty()) {
+            if (registration != null && !Long.valueOf(generation).equals(OidcSignedOutFilter.callbackGeneration())) throw denied();
             if (enforcing && !authoritativeMailbox) {
                 throw new OAuth2AuthenticationException("google_mailbox_required");
             }
+            if (holds != null && holds.blocks(email, subject)) throw denied();
             var created = onboard(subject, email, claims.get("name"));
             if (!validBinding(created, subject)) throw denied();
             return new GoogleAccountPrincipal(created.getId(), token, created.getCredentialVersion(), enforcing);

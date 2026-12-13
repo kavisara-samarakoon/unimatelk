@@ -8,7 +8,9 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.socket.WebSocketSession;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 /** Owns both pending admission and Spring's retained subscription state. */
 final class ChatSubscriptions extends DefaultSubscriptionRegistry {
@@ -36,7 +38,7 @@ final class ChatSubscriptions extends DefaultSubscriptionRegistry {
                 || ids == null || ids.size() != 1 || !id.equals(ids.getFirst())
                 || connection == null || count >= aggregate || connection.entries.size() >= perSession
                 || connection.entries.containsKey(id)) throw new AccessDeniedException("Chat subscription denied");
-        connection.entries.put(id, new Entry(message));
+        connection.entries.put(id, new Entry(headers.getDestination(), message));
         count++;
     }
 
@@ -54,6 +56,23 @@ final class ChatSubscriptions extends DefaultSubscriptionRegistry {
         if (connection == null || connection.session != session) return false;
         unregisterAllSubscriptions(session.getId());
         return true;
+    }
+
+    synchronized Set<WebSocketSession> archive(Set<String> destinations) {
+        var affected = new HashSet<WebSocketSession>();
+        connections.forEach((session, connection) -> {
+            var iterator = connection.entries.entrySet().iterator();
+            while (iterator.hasNext()) {
+                var entry = iterator.next();
+                if (destinations.contains(entry.getValue().destination)) {
+                    if (entry.getValue().retained) super.removeSubscriptionInternal(session, entry.getKey(), null);
+                    iterator.remove();
+                    count--;
+                    affected.add(connection.session);
+                }
+            }
+        });
+        return affected;
     }
 
     @Override
@@ -85,8 +104,12 @@ final class ChatSubscriptions extends DefaultSubscriptionRegistry {
     private record Connection(WebSocketSession session, Map<String, Entry> entries) {}
 
     private static final class Entry {
+        final String destination;
         Message<?> message;
         boolean retained;
-        Entry(Message<?> message) { this.message = message; }
+        Entry(String destination, Message<?> message) {
+            this.destination = destination;
+            this.message = message;
+        }
     }
 }

@@ -333,7 +333,12 @@ export function DiscoverPage() {
             : `Roommate request sent to ${candidate.name}.`,
       })
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Unable to send roommate request.')
+      if (err instanceof ApiError && err.status === 409) {
+        setActionError('This roommate request is currently unavailable.')
+        setRetry(n => n + 1)
+      } else {
+        setActionError(err instanceof Error ? err.message : 'Unable to send roommate request.')
+      }
     } finally {
       inFlight.current.delete(candidate.userId)
       setSendingIds((prev) => ({ ...prev, [candidate.userId]: false }))
@@ -385,15 +390,15 @@ export function DiscoverPage() {
             <Link to="/preferences" className="gallery-preferences"><GalleryIcon name="filters" />Adjust preferences</Link>
           </header>
 
-          <FilterBar key={queryKey} applied={applied} campus={profile?.campus?.trim() || null}
+          {!feed?.roommateSearchPaused && <FilterBar key={queryKey} applied={applied} campus={profile?.campus?.trim() || null}
             onApply={next => { applyParams({ ...next, page: 0 }); resultHeading.current?.focus() }}
-            onReset={() => { handleClearFilters(); resultHeading.current?.focus() }} />
+            onReset={() => { handleClearFilters(); resultHeading.current?.focus() }} />}
 
           <section className="gallery-results" ref={results} aria-labelledby="gallery-results-heading">
             <div className="gallery-results-heading">
               <div className="gallery-results-copy">
                 <h2 id="gallery-results-heading" ref={resultHeading} tabIndex={-1}>Potential roommates</h2>
-                <p>Roommate recommendations are limited to students of the same gender.</p>
+                {!feed?.roommateSearchPaused && <p>Roommate recommendations are limited to students of the same gender.</p>}
               </div>
               {!!feed?.items.length && <span className="gallery-order">Best match first</span>}
             </div>
@@ -413,6 +418,11 @@ export function DiscoverPage() {
               <h3>Could not load roommate recommendations.</h3>
               <p role="alert">{loadError ?? 'Please try again.'}</p>
               <button type="button" className="gallery-primary" onClick={() => setRetry(n => n + 1)}>Retry</button>
+            </div> : feed.roommateSearchPaused ? <div className="gallery-state">
+              <FlowIcon name="home" />
+              <h3>Roommate search is paused</h3>
+              <p>Set your availability to Seeking roommate to see suggestions and send roommate requests.</p>
+              <Link to="/preferences#roommate-availability" className="gallery-primary">Manage availability <FlowIcon name="arrow" /></Link>
             </div> : feed.items.length === 0 ? <div className="gallery-state" role="status">
               {eligibilityMissing ? <FlowIcon name="people" /> : <GalleryIcon name="search" />}
               <h3>{eligibilityMissing ? 'Review your profile to find roommates.'

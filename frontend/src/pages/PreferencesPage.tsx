@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { FlowIcon } from '../components/FlowIcon'
 import { AppShell } from '../components/AppShell'
+import { RoommateAvailabilitySettings } from '../components/RoommateAvailabilitySettings'
 import { Button, StatusBanner } from '../components/ui'
 import { api, ApiError, countConfiguredPreferences, type PreferencesDto } from '../lib/api'
 import {
@@ -189,11 +190,13 @@ export function PreferencesPage() {
           </div>
         </section>
 
-        <form className="living-workspace" aria-labelledby="living-workspace-title"
+        <div className="living-workspace">
+        <RoommateAvailabilitySettings />
+        <form aria-labelledby="living-workspace-title"
           onSubmit={(event) => void handleSubmit(event)} noValidate>
           <header className="living-workspace-head">
             <h2 id="living-workspace-title" ref={workspaceHeading} tabIndex={-1}>Habits &amp; household norms</h2>
-            <p>Only preferences you’ve both answered count toward a match. Saved choices stay in place until updated.</p>
+            <p>Only shared answers count toward a match. Your preferences stay saved until you update them.</p>
           </header>
           {!editor ? (
             loadError ? <div className="app-stack-sm">
@@ -209,7 +212,6 @@ export function PreferencesPage() {
           ) : (
             <>
               {errorBanner && <StatusBanner kind="danger"><p>{errorBanner}</p></StatusBanner>}
-              {successBanner && <StatusBanner kind="success" confirmed><p>{successBanner}</p></StatusBanner>}
               <div className="living-scales" ref={resolvedScales}>
                 {scaleChoices.map((item) => (
                   <PreferenceChoices key={item.key} name={item.key} label={item.label}
@@ -238,6 +240,7 @@ export function PreferencesPage() {
                   </svg>
                   Reset changes
                 </Button>
+                {successBanner && <StatusBanner kind="success" confirmed><p>{successBanner}</p></StatusBanner>}
                 <Button type="submit" loading={saving} successSweep={Boolean(successBanner)}>
                   {saving ? 'Saving preferences…' : 'Save preferences'}
                 </Button>
@@ -245,6 +248,7 @@ export function PreferencesPage() {
             </>
           )}
         </form>
+        </div>
       </div>
     </AppShell>
   )

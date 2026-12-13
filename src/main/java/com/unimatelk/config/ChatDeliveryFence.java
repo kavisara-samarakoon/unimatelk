@@ -116,7 +116,8 @@ final class ChatDeliveryFence {
             transaction.executeWithoutResult(status -> {
                 var state = users.shareAccountState(evidence.accountId()).orElseThrow();
                 evidence.checkLocked(state);
-                if (!binding.active(auth) || rooms.stream().anyMatch(room -> !chat.canAccessRoom(room, evidence.accountId()))) {
+                if (!binding.active(auth) || !chat.lockLiveRooms(rooms)
+                        || rooms.stream().anyMatch(room -> !chat.canAccessRoom(room, evidence.accountId()))) {
                     throw new UncheckedIOException(denied());
                 }
                 writeWithDeadline(socket, handoff);

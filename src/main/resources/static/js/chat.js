@@ -4,6 +4,7 @@ let me = null;
 let stompClient = null;
 let currentRoomId = null;
 let currentSub = null;
+let currentArchived = false;
 
 const $ = (id) => document.getElementById(id);
 
@@ -47,7 +48,8 @@ function remoteImageUrl(value){
 function chatAttachmentUrl(value){
     const url = remoteImageUrl(value);
     if (!url || url.origin !== window.location.origin || url.search || url.hash
-            || /%|(?:^|\/)\.{1,2}(?:\/|$)/.test(value) || !chatImagePath.test(url.pathname)) return null;
+            || /%|(?:^|\/)\.{1,2}(?:\/|$)/.test(value)
+            || (!chatImagePath.test(url.pathname) && !/^\/uploads\/chat-history\/[1-9]\d{0,18}\/[1-9]\d{0,18}$/.test(url.pathname))) return null;
     // IDs must also fit the backend's signed Long range.
     const ids = url.pathname.match(/\d+/g);
     if (ids.slice(0, 2).some(id => BigInt(id) > 9223372036854775807n)) return null;
@@ -149,20 +151,35 @@ async function subscribeRoom(roomId){
     });
 }
 
-async function openRoom(roomId){
+async function openRoom(room){
+    const roomId = room.roomId;
     currentRoomId = roomId;
-    $("roomTitle").textContent = `Room #${roomId}`;
+    currentArchived = room.archived === true;
+    if (currentSub){
+        currentSub.unsubscribe();
+        currentSub = null;
+    }
+    $("roomTitle").textContent = currentArchived ? "Deleted account" : `Room #${roomId}`;
+    for (const id of ["messageInput", "imageInput", "sendBtn", "sendImageBtn"]){
+        if ($(id)) $(id).disabled = currentArchived;
+    }
+    if (currentArchived) hideImagePreview();
     setRoomInUrl(roomId);
 
     $("chatBox").replaceChildren();
 
     // Load history (API returns newest first, so reverse to show oldest→newest)
     const page = await apiFetch(`/api/chat/rooms/${roomId}/messages?page=0&size=50`);
+    if (currentRoomId !== roomId) return;
     const items = Array.isArray(page.items) ? [...page.items].reverse() : [];
     items.forEach(renderMessage);
 
-    await subscribeRoom(roomId);
-    setToast("✅ Connected. Start chatting!", "success");
+    if (currentArchived){
+        setToast("Read-only conversation.");
+    } else {
+        await subscribeRoom(roomId);
+        setToast("✅ Connected. Start chatting!", "success");
+    }
 }
 
 function roomCard(r){
@@ -216,17 +233,18 @@ async function loadRooms(){
         div.style.cursor = "pointer";
         div.appendChild(roomCard(r));
 
-        div.addEventListener("click", () => openRoom(r.roomId));
+        div.addEventListener("click", () => openRoom(r));
         box.appendChild(div);
     });
 
     // Auto-open: room param if present, else open first room
     const qRoom = qp("room");
     const chosen = qRoom ? rooms.find(x => String(x.roomId) === String(qRoom)) : rooms[0];
-    if (chosen) await openRoom(chosen.roomId);
+    if (chosen) await openRoom(chosen);
 }
 
 async function sendText(){
+    if (currentArchived) return;
     const text = $("messageInput").value || "";
     if (!currentRoomId){
         setToast("Pick a chat room first.", "error");
@@ -247,6 +265,7 @@ function getCookie(name){
 }
 
 async function sendImage(){
+    if (currentArchived) return;
     if (!currentRoomId){
         setToast("Pick a chat room first.", "error");
         return;
@@ -282,6 +301,7 @@ async function sendImage(){
 
 /* ✅ WhatsApp one-button behavior */
 async function unifiedSend(){
+    if (currentArchived) return;
     if (!currentRoomId){
         setToast("Pick a chat room first.", "error");
         return;

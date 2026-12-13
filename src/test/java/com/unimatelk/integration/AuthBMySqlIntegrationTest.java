@@ -1,8 +1,11 @@
 package com.unimatelk.integration;
 
 import com.unimatelk.config.AppProps;
+import com.unimatelk.identity.AccountClosure;
+import com.unimatelk.identity.AccountSecurity;
 import com.unimatelk.identity.VerificationMailer;
 import com.unimatelk.recovery.RecoveryMailer;
+import com.unimatelk.support.TestAccountSessions;
 import com.unimatelk.support.UploadTestSupport;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
@@ -12,6 +15,9 @@ import jakarta.servlet.http.HttpServletResponseWrapper;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
@@ -70,8 +76,12 @@ import static org.mockito.Mockito.verifyNoInteractions;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "server.address=127.0.0.1", "app.identity.mode=enforcing",
-        "app.identity.base-url=https://synthetic.example.invalid", "app.identity.login-source=100",
-        "app.identity.confirm-source=100", "app.identity.mail-source=100", "app.identity.mail-queue=4",
+        "app.identity.base-url=https://synthetic.example.invalid", "app.identity.login-source=250",
+        "app.identity.login-global=300",
+        "app.identity.reenrollment.active-key=1",
+        "app.identity.reenrollment.keys=1:c3ludGhldGljLWFjYy1jLXRlc3Qta2V5LW9ubHktMzItYnl0ZXM=",
+        "app.identity.confirm-source=100", "app.identity.mail-source=100", "app.identity.proof-source=100", "app.identity.mail-queue=4",
+        "app.identity.email-change-link-source=100", "app.identity.email-change-notice-source=100",
         "app.identity.transport-write-ms=750", "app.identity.transport-stream-bytes=1048576",
         "app.approved-admin-account-ids=195001",
         "server.shutdown=immediate",
@@ -94,6 +104,8 @@ class AuthBMySqlIntegrationTest {
 
     @LocalServerPort int port;
     @Autowired JdbcTemplate jdbc;
+    @Autowired AccountSecurity accountSecurity;
+    @Autowired AccountClosure accountClosure;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired SimpUserRegistry subscriptions;
     @Autowired SimpMessagingTemplate broker;
@@ -168,6 +180,1044 @@ class AuthBMySqlIntegrationTest {
 
     @AfterAll
     static void cleanupMedia() throws Exception { B02MySqlIntegrationTest.cleanupUploadsDir(); }
+
+    private static final String EMAIL_CHANGE = "/api/auth/email-change";
+    private static final String DELETE_ACCOUNT = "/api/auth/account-deletion/local";
+    private static final String AVAILABILITY = "/api/my/roommate-availability";
+    private static final Map<String, String> SEEKING = Map.of("state", "SEEKING");
+    private static final Map<String, String> PAUSED = Map.of("state", "PAUSED");
+    private static final Map<String, String> ROOMMATE = Map.of("purpose", "ROOMMATE");
+
+    @Test
+    void roommatePauseGatesSearchAndPendingRequestsWhilePreservingSocialAndChat() throws Exception {
+        String campus = UUID.randomUUID().toString();
+        String address = email();
+        String peerAddress = email();
+        String friendAddress = email();
+        long id = seedRoommate(address, campus, "MALE");
+        long peerId = seedRoommate(peerAddress, campus, "MALE");
+        long friendId = seedRoommate(friendAddress, campus, "FEMALE");
+        try (var student = new Browser(); var peer = new Browser(); var friend = new Browser(); var fresh = new Browser()) {
+            student.login(address, PASSWORD);
+            peer.login(peerAddress, PASSWORD);
+            friend.login(friendAddress, PASSWORD);
+            assertEquals("SEEKING", student.get(AVAILABILITY).get("state").asString());
+            var feed = student.get("/api/matches/feed?keyword=" + campus);
+            assertEquals(1, feed.get("total").asInt());
+            assertEquals(peerId, feed.get("items").get(0).get("userId").asLong());
+            assertEquals(100, feed.get("items").get(0).get("matchPercent").asInt());
+            assertEquals(3, student.get("/api/matches/explain/" + peerId).get("comparablePreferenceCount").asInt());
+            student.expect(400, "POST", "/api/requests/" + friendId, ROOMMATE);
+
+            long version = credentialVersion(id);
+            student.expect(200, "PUT", AVAILABILITY, PAUSED);
+            assertEquals(version, credentialVersion(id));
+            assertEquals(id, student.get("/api/me").get("id").asLong());
+            assertEquals(3, student.get("/api/my/prefs").get("sleepSchedule").asInt());
+            fresh.login(address, PASSWORD);
+            assertEquals("PAUSED", fresh.get(AVAILABILITY).get("state").asString());
+            assertTrue(student.get("/api/matches/feed").get("roommateSearchPaused").asBoolean());
+            assertEquals(0, peer.get("/api/matches/feed").get("total").asInt());
+            student.expect(400, "GET", "/api/matches/explain/" + peerId, null);
+            peer.expect(400, "GET", "/api/matches/explain/" + id, null);
+            student.expect(409, "POST", "/api/requests/" + peerId, ROOMMATE);
+            peer.expect(409, "POST", "/api/requests/" + id, ROOMMATE);
+
+            friend.expect(200, "PUT", AVAILABILITY, PAUSED);
+            long social = request(student, friendId, Map.of("purpose", "SOCIAL"));
+            assertFalse(friend.get("/api/requests/incoming").get(0).get("roommateAcceptancePaused").asBoolean());
+            friend.expect(200, "POST", "/api/requests/" + social + "/accept", null);
+            long socialRoom = friend.get("/api/chat/rooms").get(0).get("roomId").asLong();
+            student.send(socialRoom, "Social chat still works");
+            assertEquals("Social chat still works", friend.get("/api/chat/rooms/" + socialRoom + "/messages").get("items").get(0).get("content").asString());
+
+            fresh.expect(200, "PUT", AVAILABILITY, SEEKING);
+            long pending = request(student, peerId, ROOMMATE);
+            student.expect(200, "PUT", AVAILABILITY, PAUSED);
+            assertTrue(peer.get("/api/requests/incoming").get(0).get("roommateAcceptancePaused").asBoolean());
+            assertEquals(pending, student.get("/api/requests/outgoing").get(0).get("id").asLong());
+            peer.expect(409, "POST", "/api/requests/" + pending + "/accept", null);
+            peer.expect(200, "POST", "/api/requests/" + pending + "/reject", null);
+            student.expect(200, "PUT", AVAILABILITY, SEEKING);
+            assertEquals(pending, request(student, peerId, ROOMMATE));
+            peer.expect(200, "PUT", AVAILABILITY, PAUSED);
+            peer.expect(409, "POST", "/api/requests/" + pending + "/accept", null);
+            student.expect(200, "DELETE", "/api/requests/" + pending, null);
+            peer.expect(200, "PUT", AVAILABILITY, SEEKING);
+            assertEquals(pending, request(student, peerId, ROOMMATE));
+            assertFalse(peer.get("/api/requests/incoming").get(0).get("roommateAcceptancePaused").asBoolean());
+            peer.expect(200, "POST", "/api/requests/" + pending + "/accept", null);
+            peer.expect(200, "PUT", AVAILABILITY, PAUSED);
+            assertEquals(pending, request(student, peerId, ROOMMATE));
+            assertEquals(1, peer.get("/api/friends").size());
+            assertEquals(1, peer.get("/api/chat/rooms").size());
+            assertEquals(1, count("SELECT COUNT(*) FROM match_requests WHERE from_user_id=? AND to_user_id=? AND status='ACCEPTED'", id, peerId));
+        }
+    }
+
+    @Test
+    void availabilityValidatesOwnershipAndSessionAndDoesNotInvalidateAnEmailChangeGrant() throws Exception {
+        String address = email();
+        long id = seed(address, true);
+        try (var student = new Browser(); var staff = new Browser(); var anonymous = new Browser(); var second = new Browser()) {
+            student.login(address, PASSWORD);
+            second.login(address, PASSWORD);
+            staff.login(STAFF, PASSWORD);
+            anonymous.expect(401, "GET", AVAILABILITY, null);
+            anonymous.expect(401, "PUT", AVAILABILITY, PAUSED);
+            staff.expect(403, "PUT", AVAILABILITY, PAUSED);
+            assertEquals(403, student.call("PUT", AVAILABILITY, PAUSED, false).statusCode());
+            for (Object invalid : List.of(Map.of(), Map.of("state", "paused"), Map.of("state", true),
+                    Map.of("state", "DELETED"), Map.of("state", "PAUSED", "accountId", STAFF_ID))) {
+                student.expect(400, "PUT", AVAILABILITY, invalid);
+            }
+            assertEquals("SEEKING", student.get(AVAILABILITY).get("state").asString());
+            var links = captureChangeLinks();
+            String destination = email();
+            student.expect(202, "POST", EMAIL_CHANGE + "/request", changeRequest(destination));
+            String token = takeChangeToken(links, destination);
+            second.expect(200, "PUT", AVAILABILITY, PAUSED);
+            student.expect(204, "POST", EMAIL_CHANGE + "/confirm", confirmChange(token, PASSWORD));
+            second.expect(401, "PUT", AVAILABILITY, SEEKING);
+            student.login(destination, PASSWORD);
+            assertEquals("PAUSED", student.get(AVAILABILITY).get("state").asString());
+            jdbc.update("UPDATE users SET status='TEMP_BLOCKED' WHERE id=?", id);
+            student.expect(403, "PUT", AVAILABILITY, SEEKING);
+            assertEquals(0, count("SELECT roommate_seeking+0 FROM users WHERE id=?", id));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void concurrentPauseAndRoommateRequestAreSerialized(boolean accepting) throws Exception {
+        String campus = UUID.randomUUID().toString();
+        String first = email();
+        String second = email();
+        long firstId = seedRoommate(first, campus, "MALE");
+        long secondId = seedRoommate(second, campus, "MALE");
+        try (var sender = new Browser(); var peer = new Browser(); var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            sender.login(first, PASSWORD);
+            peer.login(second, PASSWORD);
+            long id = accepting ? request(sender, secondId, ROOMMATE) : 0;
+            var go = new CountDownLatch(1);
+            var change = workers.submit(() -> { go.await(); return sender.call("PUT", AVAILABILITY, PAUSED, true); });
+            var operation = workers.submit(() -> {
+                go.await();
+                return accepting ? peer.call("POST", "/api/requests/" + id + "/accept", null, true)
+                        : peer.call("POST", "/api/requests/" + firstId, ROOMMATE, true);
+            });
+            go.countDown();
+            assertEquals(200, change.get(5, TimeUnit.SECONDS).statusCode());
+            int status = operation.get(5, TimeUnit.SECONDS).statusCode();
+            assertTrue(status == 200 || status == 409);
+            if (accepting) {
+                assertEquals(status == 200 ? "ACCEPTED" : "PENDING",
+                        jdbc.queryForObject("SELECT status FROM match_requests WHERE id=?", String.class, id));
+                assertEquals(status == 200 ? 1 : 0, peer.get("/api/chat/rooms").size());
+                if (status == 409) peer.expect(409, "POST", "/api/requests/" + id + "/accept", null);
+            } else {
+                assertEquals(status == 200 ? 1 : 0,
+                        count("SELECT COUNT(*) FROM match_requests WHERE from_user_id=? AND to_user_id=?", secondId, firstId));
+                if (status == 200) {
+                    long pending = sender.get("/api/requests/incoming").get(0).get("id").asLong();
+                    sender.expect(409, "POST", "/api/requests/" + pending + "/accept", null);
+                }
+            }
+            assertEquals("PAUSED", sender.get(AVAILABILITY).get("state").asString());
+        }
+    }
+
+    @Test
+    void concurrentAvailabilityWritesAndClosureLeaveOnlyAValidTerminalState() throws Exception {
+        String address = email();
+        long id = seed(address, true);
+        try (var student = new Browser(); var second = new Browser(); var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            student.login(address, PASSWORD);
+            second.login(address, PASSWORD);
+            long version = credentialVersion(id);
+            long rowVersion = count("SELECT account_row_version FROM users WHERE id=?", id);
+            var go = new CountDownLatch(1);
+            var pause = workers.submit(() -> { go.await(); return student.call("PUT", AVAILABILITY, PAUSED, true); });
+            var resume = workers.submit(() -> { go.await(); return second.call("PUT", AVAILABILITY, SEEKING, true); });
+            go.countDown();
+            assertEquals(200, pause.get(5, TimeUnit.SECONDS).statusCode());
+            assertEquals(200, resume.get(5, TimeUnit.SECONDS).statusCode());
+            boolean seeking = student.get(AVAILABILITY).get("state").asString().equals("SEEKING");
+            assertEquals(rowVersion + (seeking ? 2 : 1), count("SELECT account_row_version FROM users WHERE id=?", id));
+            assertEquals(version, credentialVersion(id));
+            var update = new TransactionTemplate(transactionManager).execute(status -> {
+                jdbc.queryForObject("SELECT closure_epoch FROM auth_mail_admission WHERE id=1 FOR UPDATE", Long.class);
+                jdbc.queryForObject("SELECT id FROM users WHERE id=? FOR UPDATE", Long.class, id);
+                var pending = workers.submit(() -> second.call("PUT", AVAILABILITY, SEEKING, true).statusCode());
+                assertThrows(java.util.concurrent.TimeoutException.class, () -> pending.get(150, TimeUnit.MILLISECONDS));
+                accountClosure.local(TestAccountSessions.local(id, address, version), "synthetic-availability", PASSWORD, "DELETE");
+                return pending;
+            });
+            assertEquals(401, update.get(5, TimeUnit.SECONDS));
+            assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND status='DELETED' AND roommate_seeking=0", id));
+            student.expect(401, "GET", AVAILABILITY, null);
+        }
+    }
+
+    @Test
+    void concurrentAvailabilitySafetyAndRestrictionKeepBothBoundaries() throws Exception {
+        String campus = UUID.randomUUID().toString();
+        String address = email();
+        String peerAddress = email();
+        long id = seedRoommate(address, campus, "MALE");
+        long peerId = seedRoommate(peerAddress, campus, "MALE");
+        try (var student = new Browser(); var peer = new Browser(); var staff = new Browser();
+             var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            student.login(address, PASSWORD);
+            peer.login(peerAddress, PASSWORD);
+            staff.login(STAFF, PASSWORD);
+            var start = new CountDownLatch(1);
+            var pause = workers.submit(() -> { start.await(); return student.call("PUT", AVAILABILITY, PAUSED, true).statusCode(); });
+            var block = workers.submit(() -> { start.await(); return peer.call("POST", "/api/safety/block/" + id, null, true).statusCode(); });
+            start.countDown();
+            assertEquals(200, pause.get(5, TimeUnit.SECONDS));
+            assertEquals(200, block.get(5, TimeUnit.SECONDS));
+            peer.expect(400, "POST", "/api/requests/" + id, Map.of("purpose", "SOCIAL"));
+            peer.expect(200, "DELETE", "/api/safety/block/" + id, null);
+            assertEquals(0, peer.get("/api/matches/feed").get("total").asInt());
+            student.expect(409, "POST", "/api/requests/" + peerId, ROOMMATE);
+
+            var race = new CountDownLatch(1);
+            var resume = workers.submit(() -> { race.await(); return student.call("PUT", AVAILABILITY, SEEKING, true).statusCode(); });
+            var restrict = workers.submit(() -> {
+                race.await();
+                return staff.call("PATCH", "/api/admin/users/" + id + "/status", Map.of("status", "TEMP_BLOCKED"), true).statusCode();
+            });
+            race.countDown();
+            assertEquals(200, restrict.get(5, TimeUnit.SECONDS));
+            int status = resume.get(5, TimeUnit.SECONDS);
+            assertTrue(status == 200 || status == 401 || status == 403);
+            assertEquals(status == 200 ? 1 : 0, count("SELECT roommate_seeking+0 FROM users WHERE id=?", id));
+            assertEquals("TEMP_BLOCKED", jdbc.queryForObject("SELECT status FROM users WHERE id=?", String.class, id));
+            assertEquals(0, peer.get("/api/matches/feed").get("total").asInt());
+        }
+    }
+
+    private long seedRoommate(String address, String campus, String gender) {
+        long id = seed(address, true);
+        jdbc.update("INSERT INTO profiles(user_id,campus,degree,year_of_study,gender,gender_preference) VALUES (?,?,'Computing',2,?,?)",
+                id, campus, gender, gender);
+        jdbc.update("INSERT INTO preferences(user_id,sleep_schedule,cleanliness,noise_tolerance) VALUES (?,3,3,3)", id);
+        return id;
+    }
+
+    private long request(Browser browser, long recipient, Map<String, String> payload) throws Exception {
+        return JSON.readTree(browser.expect(200, "POST", "/api/requests/" + recipient, payload).body()).get("id").asLong();
+    }
+
+    @Test
+    void localClosurePurgesAccountAndArchivesOnlyAuthorizedChatHistory() throws Exception {
+        try (var former = new Browser(); var peer = new Browser(); var otherTab = new Browser();
+             var outsider = new Browser(); var previouslyBlocked = new Browser()) {
+            long room = loginPair(former, peer);
+            long id = former.get("/api/me").get("id").asLong();
+            long peerId = peer.get("/api/me").get("id").asLong();
+            String address = former.email;
+            otherTab.login(address, PASSWORD);
+            String thirdEmail = email();
+            seed(thirdEmail, true);
+            outsider.login(thirdEmail, PASSWORD);
+            String blockedEmail = email();
+            long blockedId = seed(blockedEmail, true);
+            previouslyBlocked.login(blockedEmail, PASSWORD);
+            jdbc.update("INSERT INTO chat_rooms () VALUES ()");
+            long blockedRoom = count("SELECT MAX(id) FROM chat_rooms");
+            jdbc.update("INSERT INTO chat_members (room_id,user_id) VALUES (?,?),(?,?)", blockedRoom, id, blockedRoom, blockedId);
+            jdbc.update("INSERT INTO blocks (blocker_user_id,blocked_user_id) VALUES (?,?)", blockedId, id);
+            jdbc.update("INSERT INTO preferences (user_id,sleep_schedule) VALUES (?,3)", id);
+            jdbc.update("INSERT INTO match_requests (from_user_id,to_user_id,status,purpose) VALUES (?,?,'ACCEPTED','SOCIAL')", id, peerId);
+            jdbc.update("INSERT INTO match_requests (from_user_id,to_user_id,status,purpose) VALUES (?,?,'PENDING','SOCIAL')", id, blockedId);
+            jdbc.update("INSERT INTO reports (reporter_user_id,reported_user_id,reason) VALUES (?,?,'Synthetic report')", peerId, id);
+            jdbc.update("INSERT INTO moderation_cases (reported_user_id,status) VALUES (?,'OPEN')", id);
+            var portrait = former.upload(UploadTestSupport.image("png"));
+            assertEquals(200, portrait.statusCode());
+            String picture = JSON.readTree(portrait.body()).get("url").asString();
+            Path image = Path.of(appProps.getUploadsDir()).resolve(picture.substring("/uploads/".length()));
+            Path failingPath = image.getParent().resolve("profile-9999.png");
+            Files.createDirectory(failingPath);
+            String recovery = seedRecoveryGrant(id);
+            var links = captureChangeLinks();
+            String alternate = email();
+            former.expect(202, "POST", EMAIL_CHANGE + "/request", changeRequest(alternate));
+            String emailChange = takeChangeToken(links, alternate);
+            var payload = deletion(PASSWORD);
+            assertEquals(403, former.call("POST", DELETE_ACCOUNT, payload, false).statusCode());
+            try (var anonymous = new Browser(); var staff = new Browser()) {
+                anonymous.expect(401, "POST", DELETE_ACCOUNT, payload);
+                staff.login(STAFF, PASSWORD);
+                staff.expect(403, "POST", DELETE_ACCOUNT, payload);
+            }
+            former.expect(400, "POST", DELETE_ACCOUNT, Map.of("currentPassword", PASSWORD));
+            former.expect(422, "POST", DELETE_ACCOUNT, deletion("wrong-password"));
+            former.send(room, "Shared history");
+            var attachmentPath = "chat/" + room + "/u" + id + "-1234.png";
+            Path attachment = Path.of(appProps.getUploadsDir()).resolve(attachmentPath);
+            Files.createDirectories(attachment.getParent());
+            Files.write(attachment, UploadTestSupport.image("png"));
+            jdbc.update("INSERT INTO messages(room_id,sender_user_id,type,attachment_url) VALUES (?,?,'IMAGE',?)",
+                    room, id, "/uploads/" + attachmentPath);
+            peer.expect(200, "GET", "/uploads/" + attachmentPath, null);
+            String streamPath = transportPath();
+            try (var socket = connectRaw(otherTab); var peerSocket = connectRaw(peer); var stream = openStreaming(otherTab, streamPath, room);
+                 var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                socket.send(subscribeFrame(room));
+                peerSocket.send(subscribeFrame(room));
+                waitFor(() -> brokerSubscriptions(room) == 3);
+                var eof = executor.submit(stream::readAllBytes);
+                long version = credentialVersion(id);
+                former.expect(204, "POST", DELETE_ACCOUNT, payload);
+                waitFor(() -> brokerSubscriptions(room) == 0);
+                socket.closed.handle((code, failure) -> null).get(3, TimeUnit.SECONDS);
+                peerSocket.closed.handle((code, failure) -> null).get(3, TimeUnit.SECONDS);
+                eof.get(3, TimeUnit.SECONDS);
+                assertEquals(version + 1, credentialVersion(id));
+            }
+            former.expect(401, "GET", "/api/me", null);
+            otherTab.expect(401, "GET", "/api/my/prefs", null);
+            otherTab.expect(401, "POST", DELETE_ACCOUNT, payload);
+            peer.expect(404, "GET", picture, null);
+            peer.expect(404, "GET", "/api/users/" + id, null);
+            peer.expect(403, "POST", "/api/chat/rooms/" + room + "/messages", Map.of("content", "new"));
+            peer.expect(403, "GET", "/uploads/" + attachmentPath, null);
+            outsider.expect(403, "GET", "/api/chat/rooms/" + room + "/messages", null);
+            previouslyBlocked.expect(403, "GET", "/api/chat/rooms/" + blockedRoom + "/messages", null);
+            assertTrue(peer.get("/api/chat/rooms").get(0).get("archived").asBoolean());
+            assertTrue(peer.get("/api/chat/rooms").get(0).get("otherUserId").isNull());
+            var history = peer.get("/api/chat/rooms/" + room + "/messages").get("items");
+            assertEquals("Deleted account", history.get(0).get("senderName").asString());
+            assertTrue(history.get(0).get("senderUserId").isNull());
+            String alias = history.get(0).get("attachmentUrl").asString();
+            assertTrue(alias.startsWith("/uploads/chat-history/" + room + "/"));
+            peer.expect(200, "GET", alias, null);
+            peer.expect(200, "PUT", AVAILABILITY, PAUSED);
+            peer.expect(200, "GET", "/api/chat/rooms/" + room + "/messages", null);
+            peer.expect(200, "GET", alias, null);
+            outsider.expect(403, "GET", alias, null);
+            assertEquals("Shared history", history.get(1).get("content").asString());
+            assertTrue(Files.exists(attachment));
+            assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND status='DELETED' AND email IS NULL AND password_hash IS NULL", id));
+            assertEquals(0, count("SELECT COUNT(*) FROM profiles WHERE user_id=?", id));
+            assertEquals(0, count("SELECT COUNT(*) FROM preferences WHERE user_id=?", id));
+            assertEquals(0, count("SELECT COUNT(*) FROM match_requests WHERE from_user_id=? OR to_user_id=?", id, id));
+            assertEquals(1, count("SELECT COUNT(*) FROM reports WHERE reported_user_id=?", id));
+            assertEquals(1, count("SELECT COUNT(*) FROM moderation_cases WHERE reported_user_id=?", id));
+            assertEquals(0, count("SELECT COUNT(*) FROM auth_email_change_intent WHERE account_id=?", id));
+            assertThrows(org.springframework.dao.DataAccessException.class,
+                    () -> jdbc.update("UPDATE users SET status='ACTIVE',deleted_at=NULL,email=?,created_at=UTC_TIMESTAMP(),auth_provider='LOCAL' WHERE id=?", address, id));
+            Object cleaner = applicationContext.getBean("closedAccountMediaCleanup");
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(cleaner, "sweep");
+            assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND profile_cleanup_after IS NOT NULL", id));
+            Files.delete(failingPath);
+            jdbc.update("UPDATE users SET profile_cleanup_after=UTC_TIMESTAMP(3) WHERE id=?", id);
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(cleaner, "sweep");
+            assertFalse(Files.exists(image));
+            assertEquals(0, count("SELECT COUNT(*) FROM users WHERE id=? AND profile_cleanup_after IS NOT NULL", id));
+            former.expect(400, "POST", "/api/auth/reset", Map.of("token", recovery, "newPassword", REPLACEMENT));
+            former.expect(401, "POST", "/api/auth/login", Map.of("email", address, "password", PASSWORD));
+            recordMail();
+            former.expect(202, "POST", "/api/auth/signup", Map.of("email", address));
+            former.expect(204, "POST", "/api/auth/verification/confirm",
+                    Map.of("token", nextToken(address), "name", "New student", "password", PASSWORD));
+            former.login(address, PASSWORD);
+            assertNotEquals(id, former.get("/api/me").get("id").asLong());
+            former.expect(400, "POST", EMAIL_CHANGE + "/confirm", confirmChange(emailChange, PASSWORD));
+            assertTrue(former.get("/api/chat/rooms").isEmpty());
+        }
+    }
+
+    @Test
+    void authorizedModerationHoldSurvivesClosureAndRequiresExplicitRelease() throws Exception {
+        String address = email();
+        long id = seed(address, true);
+        try (var former = new Browser(); var staff = new Browser(); var enrolling = new Browser(); var alternate = new Browser()) {
+            jdbc.update("INSERT INTO moderation_cases (reported_user_id,status) VALUES (?,'OPEN')", id);
+            long caseId = count("SELECT id FROM moderation_cases WHERE reported_user_id=?", id);
+            String hold = "/api/admin/cases/" + caseId + "/reenrollment-hold";
+            former.login(address, PASSWORD);
+            staff.login(STAFF, PASSWORD);
+            former.expect(403, "POST", hold, Map.of("reason", "Synthetic justification"));
+            staff.expect(400, "POST", hold, Map.of("reason", " "));
+            staff.expect(204, "POST", hold, Map.of("reason", "Synthetic moderation decision"));
+            assertEquals(1, count("SELECT COUNT(*) FROM auth_reenrollment_hold WHERE case_id=? AND created_by=? AND key_version=1", caseId, STAFF_ID));
+            former.expect(409, "POST", EMAIL_CHANGE + "/request", changeRequest(email()));
+            former.expect(204, "POST", DELETE_ACCOUNT, deletion(PASSWORD));
+            recordMail();
+            enrolling.expect(202, "POST", "/api/auth/signup", Map.of("email", address));
+            assertNull(MAIL.poll(400, TimeUnit.MILLISECONDS));
+            String otherEmail = email();
+            seed(otherEmail, true);
+            alternate.login(otherEmail, PASSWORD);
+            alternate.expect(409, "POST", EMAIL_CHANGE + "/request", changeRequest(address));
+            alternate.expect(403, "POST", hold + "/release", Map.of("reason", "Synthetic release"));
+            staff.expect(204, "POST", hold + "/release", Map.of("reason", "Synthetic approved release"));
+            assertEquals(1, count("SELECT COUNT(*) FROM auth_reenrollment_hold WHERE case_id=? AND released_by=?", caseId, STAFF_ID));
+            enrolling.expect(202, "POST", "/api/auth/signup", Map.of("email", address));
+            enrolling.expect(204, "POST", "/api/auth/verification/confirm",
+                    Map.of("token", nextToken(address), "name", "New student", "password", PASSWORD));
+        }
+    }
+
+    @Test
+    void simultaneousClosureRequestsCanCommitOnlyOnce() throws Exception {
+        String address = email();
+        long id = seed(address, true);
+        try (var first = new Browser(); var second = new Browser(); var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            first.login(address, PASSWORD);
+            second.login(address, PASSWORD);
+            long version = credentialVersion(id);
+            var start = new CountDownLatch(1);
+            var one = executor.submit(() -> { start.await(); return first.call("POST", DELETE_ACCOUNT, deletion(PASSWORD), true).statusCode(); });
+            var two = executor.submit(() -> { start.await(); return second.call("POST", DELETE_ACCOUNT, deletion(PASSWORD), true).statusCode(); });
+            start.countDown();
+            assertEquals(java.util.Set.of(204, 401), java.util.Set.of(one.get(5, TimeUnit.SECONDS), two.get(5, TimeUnit.SECONDS)));
+            assertEquals(version + 1, credentialVersion(id));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"password", "recovery", "email", "sign-out"})
+    void concurrentIdentityMutationAndClosureCannotBothCommit(String competing) throws Exception {
+        String address = email();
+        long id = seed(address, true);
+        try (var closing = new Browser(); var other = new Browser(); var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            closing.login(address, PASSWORD);
+            if (!competing.equals("recovery")) other.login(address, PASSWORD);
+            long before = credentialVersion(id);
+            String path;
+            Object body;
+            switch (competing) {
+                case "password" -> {
+                    path = "/api/auth/change-password";
+                    body = passwordChange(PASSWORD, REPLACEMENT, REPLACEMENT);
+                }
+                case "recovery" -> {
+                    path = "/api/auth/reset";
+                    body = Map.of("token", seedRecoveryGrant(id), "newPassword", REPLACEMENT);
+                }
+                case "email" -> {
+                    var links = captureChangeLinks();
+                    String destination = email();
+                    other.expect(202, "POST", EMAIL_CHANGE + "/request", changeRequest(destination));
+                    path = EMAIL_CHANGE + "/confirm";
+                    body = confirmChange(takeChangeToken(links, destination), PASSWORD);
+                }
+                default -> {
+                    path = "/api/auth/logout-all";
+                    body = null;
+                }
+            }
+            var start = new CountDownLatch(1);
+            var deletion = executor.submit(() -> { start.await(); return closing.call("POST", DELETE_ACCOUNT, deletion(PASSWORD), true).statusCode(); });
+            var mutation = executor.submit(() -> { start.await(); return other.call("POST", path, body, true).statusCode(); });
+            start.countDown();
+            int closeStatus = deletion.get(5, TimeUnit.SECONDS);
+            int mutateStatus = mutation.get(5, TimeUnit.SECONDS);
+            if (closeStatus == 204) {
+                assertEquals(competing.equals("recovery") ? 400 : 401, mutateStatus);
+                assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND status='DELETED'", id));
+            } else {
+                assertEquals(401, closeStatus);
+                assertEquals(204, mutateStatus);
+                assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND status='ACTIVE'", id));
+            }
+            assertEquals(before + 1, credentialVersion(id));
+        }
+    }
+
+    @Test
+    void failedClosureRollsBackArchiveAndDependentData() throws Exception {
+        try (var former = new Browser(); var peer = new Browser()) {
+            long room = loginPair(former, peer);
+            long id = former.get("/api/me").get("id").asLong();
+            long version = credentialVersion(id);
+            jdbc.update("INSERT INTO preferences (user_id,sleep_schedule) VALUES (?,3)", id);
+            former.send(room, "The prior message survives rollback");
+            var portrait = former.upload(UploadTestSupport.image("png"));
+            assertEquals(200, portrait.statusCode());
+            String picture = JSON.readTree(portrait.body()).get("url").asString();
+            String recovery = seedRecoveryGrant(id);
+            jdbc.execute("""
+                    CREATE TRIGGER synthetic_closure_fail BEFORE UPDATE ON users FOR EACH ROW BEGIN
+                        IF OLD.id=%d AND NEW.status='DELETED' THEN
+                            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic rollback probe';
+                        END IF;
+                    END
+                    """.formatted(id));
+            try {
+                former.expect(500, "POST", DELETE_ACCOUNT, deletion(PASSWORD));
+            } finally {
+                jdbc.execute("DROP TRIGGER synthetic_closure_fail");
+            }
+            assertEquals(version, credentialVersion(id));
+            assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND status='ACTIVE' AND reset_token_digest=SHA2(?,256)", id, recovery));
+            assertEquals(1, count("SELECT COUNT(*) FROM chat_rooms WHERE id=? AND archived_at IS NULL", room));
+            former.expect(200, "GET", picture, null);
+            assertEquals(3, former.get("/api/my/prefs").get("sleepSchedule").asInt());
+            peer.send(room, "The room still accepts messages after rollback");
+        }
+    }
+
+    @Test
+    void closureFencesQueuedEnrollmentBeforeItCanMintANewGrant() throws Exception {
+        String address = email();
+        long id = seed(address, true);
+        recordMail();
+        var mailExecutor = applicationContext.getBean("verificationExecutor", java.util.concurrent.ThreadPoolExecutor.class);
+        var held = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        mailExecutor.execute(() -> {
+            held.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        try (var closing = new Browser(); var signup = new Browser()) {
+            assertTrue(held.await(3, TimeUnit.SECONDS));
+            closing.login(address, PASSWORD);
+            signup.expect(202, "POST", "/api/auth/signup", Map.of("email", address));
+            assertEquals(1, mailExecutor.getQueue().size());
+            closing.expect(204, "POST", DELETE_ACCOUNT, deletion(PASSWORD));
+            release.countDown();
+            waitFor(() -> mailExecutor.getQueue().isEmpty() && mailExecutor.getActiveCount() == 0);
+            assertNull(MAIL.poll());
+            assertEquals(0, count("SELECT COUNT(*) FROM auth_verification_family WHERE email=?", address));
+            assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND status='DELETED'", id));
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
+    void closureRejectsStaleUploadConnectionAndLocalAuthenticationWriters() throws Exception {
+        try (var former = new Browser(); var peer = new Browser(); var anonymous = new Browser();
+             var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            String address = email();
+            String peerAddress = email();
+            long id = seed(address, true);
+            long peerId = seed(peerAddress, true);
+            former.login(address, PASSWORD);
+            peer.login(peerAddress, PASSWORD);
+            long version = credentialVersion(id);
+            var replies = new TransactionTemplate(transactionManager).execute(status -> {
+                jdbc.queryForObject("SELECT closure_epoch FROM auth_mail_admission WHERE id=1 FOR UPDATE", Long.class);
+                jdbc.queryForObject("SELECT id FROM users WHERE id=? FOR UPDATE", Long.class, id);
+                var picture = executor.submit(() -> former.upload(UploadTestSupport.image("png")).statusCode());
+                var relationship = executor.submit(() -> peer.call("POST", "/api/requests/" + id, Map.of("purpose", "SOCIAL"), true).statusCode());
+                var login = executor.submit(() -> anonymous.call("POST", "/api/auth/login", Map.of("email", address, "password", PASSWORD), true).statusCode());
+                assertThrows(java.util.concurrent.TimeoutException.class, () -> picture.get(140, TimeUnit.MILLISECONDS));
+                assertThrows(java.util.concurrent.TimeoutException.class, () -> relationship.get(140, TimeUnit.MILLISECONDS));
+                assertThrows(java.util.concurrent.TimeoutException.class, () -> login.get(140, TimeUnit.MILLISECONDS));
+                accountClosure.local(TestAccountSessions.local(id, address, version), "synthetic-closure", PASSWORD, "DELETE");
+                return List.of(picture, relationship, login);
+            });
+            assertEquals(401, replies.get(0).get(5, TimeUnit.SECONDS));
+            assertTrue(java.util.Set.of(400, 403, 404).contains(replies.get(1).get(5, TimeUnit.SECONDS)));
+            assertEquals(401, replies.get(2).get(5, TimeUnit.SECONDS));
+            assertEquals(0, count("SELECT COUNT(*) FROM profiles WHERE user_id=?", id));
+            assertEquals(0, count("SELECT COUNT(*) FROM match_requests WHERE from_user_id=? AND to_user_id=?", peerId, id));
+            anonymous.expect(401, "GET", "/api/me", null);
+        }
+    }
+
+    private static Map<String, String> deletion(String password) {
+        return Map.of("currentPassword", password, "acknowledgement", "DELETE");
+    }
+
+    @Test
+    void emailChangeUsesFreshPasswordAndRevokesRealTransportsMediaAndRecovery() throws Exception {
+        var links = captureChangeLinks();
+        var notices = new LinkedBlockingQueue<String>();
+        doAnswer(call -> {
+            String old = call.getArgument(0);
+            assertEquals(0, count("SELECT COUNT(*) FROM users WHERE sign_in_email=?", old));
+            notices.add(old);
+            return null;
+        }).when(verificationMailer).sendEmailChangeNotice(anyString());
+
+        try (var peer = new Browser(); var first = new Browser(); var second = new Browser(); var anonymous = new Browser()) {
+            long room = loginPair(peer, first);
+            String old = first.email;
+            String destination = email();
+            long id = first.get("/api/me").get("id").asLong();
+            long version = credentialVersion(id);
+            String recovery = seedRecoveryGrant(id);
+            String storedHash = jdbc.queryForObject("SELECT password_hash FROM users WHERE id=?", String.class, id);
+            jdbc.update("INSERT INTO preferences (user_id,sleep_schedule) VALUES (?,3)", id);
+            var photo = first.upload(UploadTestSupport.image("png"));
+            assertEquals(200, photo.statusCode());
+            String media = JSON.readTree(photo.body()).get("url").asString();
+            first.expect(202, "POST", EMAIL_CHANGE + "/request", changeRequest(" " + destination.toUpperCase(java.util.Locale.ROOT) + " "));
+            var token = takeChangeToken(links, destination);
+            assertEquals(version, credentialVersion(id));
+            assertEquals(old, first.get(EMAIL_CHANGE).get("currentEmail").asString());
+            assertEquals(destination, first.get(EMAIL_CHANGE).get("pending").get("newEmail").asString());
+            assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND reset_token_digest=SHA2(?,256)", id, recovery));
+            anonymous.expect(401, "POST", EMAIL_CHANGE + "/confirm", confirmChange(token, PASSWORD));
+            assertEquals(403, first.call("POST", EMAIL_CHANGE + "/confirm", confirmChange(token, PASSWORD), false).statusCode());
+            first.expect(405, "GET", EMAIL_CHANGE + "/confirm", null);
+            first.expect(422, "POST", EMAIL_CHANGE + "/confirm", Map.of("token", token));
+            first.expect(422, "POST", EMAIL_CHANGE + "/confirm", confirmChange(token, "incorrect-password"));
+            assertEquals(version, credentialVersion(id));
+
+            // A later independent login advances the optimistic row version without changing identity.
+            long issuedVersion = count("SELECT issued_account_row_version FROM auth_email_change_intent WHERE account_id=?", id);
+            second.login(old, PASSWORD);
+            assertTrue(count("SELECT account_row_version FROM users WHERE id=?", id) > issuedVersion);
+            second.expect(200, "GET", media, null);
+            String path = transportPath();
+            try (var nativeSocket = connectRaw(second); var stream = openStreaming(second, path, room);
+                 var worker = Executors.newVirtualThreadPerTaskExecutor()) {
+                nativeSocket.send(subscribeFrame(room));
+                waitFor(() -> brokerSubscriptions(room) == 2);
+                peer.send(room, "before email change");
+                assertEquals("before email change", nativeSocket.message().get("content").asString());
+                readUntil(stream, "before email change");
+                var eof = worker.submit(stream::readAllBytes);
+                first.expect(204, "POST", EMAIL_CHANGE + "/confirm", confirmChange(token, PASSWORD));
+                waitFor(() -> brokerSubscriptions(room) == 0);
+                nativeSocket.closed.handle((code, error) -> null).get(3, TimeUnit.SECONDS);
+                assertTrue(nativeSocket.socket.isInputClosed());
+                eof.get(3, TimeUnit.SECONDS);
+                second.expect(401, "GET", media, null);
+                second.expect(401, "GET", "/api/my/prefs", null);
+                second.expect(401, "POST", path + "/xhr_send", List.of(connectFrame()));
+                first.expect(401, "GET", "/api/me", null);
+            }
+            assertEquals(old, notices.poll(5, TimeUnit.SECONDS));
+            assertEquals(version + 1, credentialVersion(id));
+            assertEquals(storedHash, jdbc.queryForObject("SELECT password_hash FROM users WHERE id=?", String.class, id));
+            assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND sign_in_email=? AND verified_email=? AND reset_token_digest IS NULL",
+                    id, destination, destination));
+            anonymous.expect(400, "POST", "/api/auth/reset", Map.of("token", recovery, "newPassword", REPLACEMENT));
+            first.expect(401, "POST", "/api/auth/login", Map.of("email", old, "password", PASSWORD));
+            first.login(destination, PASSWORD);
+            assertEquals(id, first.get("/api/me").get("id").asLong());
+            assertEquals(3, first.get("/api/my/prefs").get("sleepSchedule").asInt());
+            first.expect(200, "GET", media, null);
+            first.expect(400, "POST", EMAIL_CHANGE + "/confirm", confirmChange(token, PASSWORD));
+            assertEquals(1, count("SELECT COUNT(*) FROM messages WHERE room_id=?", room));
+            assertEquals(2, count("SELECT COUNT(*) FROM chat_members WHERE room_id=?", room));
+        }
+    }
+
+    @Test
+    void emailChangeResendReplacesGrantAndCancellationKeepsCooldown() throws Exception {
+        var links = captureChangeLinks();
+        String old = email();
+        long id = seed(old, true);
+        String destination = email();
+        String taken = email();
+        seed(taken, true);
+        try (var first = new Browser(); var other = new Browser()) {
+            other.expect(401, "POST", EMAIL_CHANGE + "/request", changeRequest(destination));
+            first.login(old, PASSWORD);
+            assertEquals(403, first.call("POST", EMAIL_CHANGE + "/request", changeRequest(destination), false).statusCode());
+            first.expect(400, "POST", EMAIL_CHANGE + "/request", changeRequest("not an email"));
+            first.expect(400, "POST", EMAIL_CHANGE + "/request", changeRequest(" " + old + " "));
+            first.expect(422, "POST", EMAIL_CHANGE + "/request", Map.of("newEmail", destination, "currentPassword", "wrong-password"));
+            first.expect(409, "POST", EMAIL_CHANGE + "/request", changeRequest(taken));
+            assertEquals(0, count("SELECT COUNT(*) FROM auth_email_change_intent WHERE account_id=?", id));
+            first.expect(202, "POST", EMAIL_CHANGE + "/request", changeRequest(destination));
+            String token = takeChangeToken(links, destination);
+            first.expect(429, "POST", EMAIL_CHANGE + "/resend", Map.of("issuedAt", pendingRevision(first), "currentPassword", PASSWORD));
+            String otherEmail = email();
+            seed(otherEmail, true);
+            other.login(otherEmail, PASSWORD);
+            other.expect(400, "POST", EMAIL_CHANGE + "/confirm", confirmChange(token, PASSWORD));
+            first.expect(400, "POST", EMAIL_CHANGE + "/confirm", confirmChange(token.substring(4), PASSWORD));
+            jdbc.update("""
+                    UPDATE auth_email_change_intent SET issued_at=issued_at-INTERVAL 61 SECOND,
+                        expires_at=expires_at-INTERVAL 61 SECOND WHERE account_id=?
+                    """, id);
+            String previousRevision = pendingRevision(first);
+            first.expect(202, "POST", EMAIL_CHANGE + "/resend", Map.of("issuedAt", previousRevision, "currentPassword", PASSWORD));
+            String replacement = takeChangeToken(links, destination);
+            assertNotEquals(token, replacement);
+            first.expect(400, "POST", EMAIL_CHANGE + "/confirm", confirmChange(token, PASSWORD));
+            first.expect(400, "POST", EMAIL_CHANGE + "/cancel", Map.of("issuedAt", previousRevision));
+            first.expect(200, "POST", EMAIL_CHANGE + "/cancel", Map.of("issuedAt", pendingRevision(first)));
+            first.expect(400, "POST", EMAIL_CHANGE + "/confirm", confirmChange(replacement, PASSWORD));
+            assertEquals(1, count("SELECT COUNT(*) FROM auth_email_change_intent WHERE account_id=? AND cancelled_at IS NOT NULL", id));
+            assertTrue(first.get(EMAIL_CHANGE).get("retryAt").isString());
+            assertEquals(old, first.get("/api/me").get("email").asString());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"change-password", "reset", "logout-all", "restrict"})
+    void emailChangeRejectsGrantsStaleAfterAccountSecurityMutation(String mutation) throws Exception {
+        var links = captureChangeLinks();
+        String old = email();
+        long id = seed(old, true);
+        String destination = email();
+        try (var first = new Browser(); var other = new Browser()) {
+            first.login(old, PASSWORD);
+            first.expect(202, "POST", EMAIL_CHANGE + "/request", changeRequest(destination));
+            String token = takeChangeToken(links, destination);
+            switch (mutation) {
+                case "change-password" -> first.expect(204, "POST", "/api/auth/change-password",
+                        passwordChange(PASSWORD, REPLACEMENT, REPLACEMENT));
+                case "reset" -> other.expect(204, "POST", "/api/auth/reset",
+                        Map.of("token", seedRecoveryGrant(id), "newPassword", REPLACEMENT));
+                case "logout-all" -> first.expect(204, "POST", "/api/auth/logout-all", null);
+                case "restrict" -> {
+                    jdbc.update("UPDATE users SET status='TEMP_BLOCKED' WHERE id=?", id);
+                    first.expect(403, "POST", EMAIL_CHANGE + "/request", changeRequest(destination));
+                    first.expect(403, "POST", EMAIL_CHANGE + "/confirm", confirmChange(token, PASSWORD));
+                    jdbc.update("UPDATE users SET status='ACTIVE', credential_version=credential_version+2 WHERE id=?", id);
+                }
+                default -> fail("unexpected test case");
+            }
+            first.expect(401, "POST", EMAIL_CHANGE + "/confirm", confirmChange(token, PASSWORD));
+            String correct = mutation.equals("change-password") || mutation.equals("reset") ? REPLACEMENT : PASSWORD;
+            other.login(old, correct);
+            assertTrue(other.get(EMAIL_CHANGE).get("pending").isNull());
+            other.expect(400, "POST", EMAIL_CHANGE + "/confirm", confirmChange(token, correct));
+            assertEquals(old, other.get("/api/me").get("email").asString());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void emailChangeConcurrentConfirmationHasOneWinner(boolean sameAccount) throws Exception {
+        var links = captureChangeLinks();
+        String old = email();
+        String secondAddress = sameAccount ? old : email();
+        long firstId = seed(old, true);
+        long secondId = sameAccount ? firstId : seed(secondAddress, true);
+        String destination = email();
+        try (var first = new Browser(); var second = new Browser(); var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            first.login(old, PASSWORD);
+            second.login(secondAddress, PASSWORD);
+            long firstVersion = credentialVersion(firstId);
+            long secondVersion = credentialVersion(secondId);
+            first.expect(202, "POST", EMAIL_CHANGE + "/request", changeRequest(destination));
+            String token = takeChangeToken(links, destination);
+            if (!sameAccount) second.expect(202, "POST", EMAIL_CHANGE + "/request", changeRequest(destination));
+            String secondToken = sameAccount ? token : takeChangeToken(links, destination);
+            var start = new CountDownLatch(1);
+            var one = workers.submit(() -> {
+                assertTrue(start.await(3, TimeUnit.SECONDS));
+                return first.call("POST", EMAIL_CHANGE + "/confirm", confirmChange(token, PASSWORD), true).statusCode();
+            });
+            var two = workers.submit(() -> {
+                assertTrue(start.await(3, TimeUnit.SECONDS));
+                return second.call("POST", EMAIL_CHANGE + "/confirm", confirmChange(secondToken, PASSWORD), true).statusCode();
+            });
+            start.countDown();
+            int a = one.get(6, TimeUnit.SECONDS);
+            int b = two.get(6, TimeUnit.SECONDS);
+            assertEquals(204, Math.min(a, b));
+            assertEquals(sameAccount ? 401 : 409, Math.max(a, b));
+            assertEquals(1, count("SELECT COUNT(*) FROM users WHERE sign_in_email=?", destination));
+            if (sameAccount) assertEquals(firstVersion + 1, credentialVersion(firstId));
+            else {
+                long losingId = a == 204 ? secondId : firstId;
+                assertEquals(a == 204 ? secondVersion : firstVersion, credentialVersion(losingId));
+                assertEquals(1, count("SELECT COUNT(*) FROM auth_email_change_intent WHERE account_id=? AND consumed_at IS NULL", losingId));
+            }
+        }
+    }
+
+    @Test
+    void emailChangeExpiresAndExistingEnrollmentCanWinTheAddress() throws Exception {
+        var links = captureChangeLinks();
+        recordMail();
+        String old = email();
+        long id = seed(old, true);
+        try (var first = new Browser(); var enrolling = new Browser()) {
+            first.login(old, PASSWORD);
+            String expired = email();
+            first.expect(202, "POST", EMAIL_CHANGE + "/request", changeRequest(expired));
+            String expiredToken = takeChangeToken(links, expired);
+            jdbc.update("""
+                    UPDATE auth_email_change_intent SET issued_at=UTC_TIMESTAMP(3)-INTERVAL 25 HOUR,
+                        expires_at=UTC_TIMESTAMP(3)-INTERVAL 1 HOUR WHERE account_id=?
+                    """, id);
+            first.expect(400, "POST", EMAIL_CHANGE + "/confirm", confirmChange(expiredToken, PASSWORD));
+            Object store = applicationContext.getBean("emailChangeIntents");
+            Integer removed = org.springframework.test.util.ReflectionTestUtils.invokeMethod(store, "pruneExpired");
+            assertTrue(removed != null && removed >= 1);
+            assertEquals(0, count("SELECT COUNT(*) FROM auth_email_change_intent WHERE account_id=?", id));
+            String target = email();
+            first.expect(202, "POST", EMAIL_CHANGE + "/request", changeRequest(target));
+            String link = takeChangeToken(links, target);
+            enrolling.expect(202, "POST", "/api/auth/signup", Map.of("email", target));
+            String enrollmentToken = nextToken(target);
+            enrolling.expect(400, "POST", "/api/auth/verification/confirm", Map.of("token", link, "name", "Synthetic", "password", PASSWORD));
+            enrolling.expect(204, "POST", "/api/auth/verification/confirm", Map.of("token", enrollmentToken, "name", "Synthetic", "password", PASSWORD));
+            first.expect(409, "POST", EMAIL_CHANGE + "/confirm", confirmChange(link, PASSWORD));
+            assertEquals(old, first.get("/api/me").get("email").asString());
+        }
+    }
+
+    @Test
+    void emailChangeDestinationLimitAlsoAppliesAcrossDifferentAccounts() throws Exception {
+        var links = captureChangeLinks();
+        String target = email();
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            String address = email();
+            long id = seed(address, true);
+            try (var browser = new Browser()) {
+                browser.login(address, PASSWORD);
+                browser.expect(attempt <= 4 ? 202 : 429, "POST", EMAIL_CHANGE + "/request", changeRequest(target));
+                if (attempt <= 4) takeChangeToken(links, target);
+                else assertEquals(0, count("SELECT COUNT(*) FROM auth_email_change_intent WHERE account_id=?", id));
+            }
+        }
+    }
+
+    @Test
+    void emailChangeNotificationRetriesOnlyKnownNonsubmissionAndCannotRollBackTheChange() throws Exception {
+        var links = captureChangeLinks();
+        String old = email();
+        long id = seed(old, true);
+        String target = email();
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var finished = new CountDownLatch(1);
+        doAnswer(call -> {
+            if (attempts.incrementAndGet() == 1) throw new VerificationMailer.NeverSubmitted();
+            finished.countDown();
+            throw new IOException("Synthetic ambiguous SMTP result");
+        }).when(verificationMailer).sendEmailChangeNotice(old);
+        try (var browser = new Browser()) {
+            browser.login(old, PASSWORD);
+            browser.expect(202, "POST", EMAIL_CHANGE + "/request", changeRequest(target));
+            browser.expect(204, "POST", EMAIL_CHANGE + "/confirm", confirmChange(takeChangeToken(links, target), PASSWORD));
+            assertTrue(finished.await(5, TimeUnit.SECONDS));
+            org.mockito.Mockito.verify(verificationMailer, org.mockito.Mockito.times(2)).sendEmailChangeNotice(old);
+            assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND sign_in_email=? AND verified_email=?", id, target, target));
+            browser.login(target, PASSWORD);
+        }
+    }
+
+    private LinkedBlockingQueue<Mail> captureChangeLinks() throws Exception {
+        var links = new LinkedBlockingQueue<Mail>();
+        doAnswer(call -> {
+            links.add(new Mail(call.getArgument(0), call.getArgument(1)));
+            return null;
+        }).when(verificationMailer).sendEmailChangeLink(anyString(), any());
+        return links;
+    }
+
+    private static String takeChangeToken(LinkedBlockingQueue<Mail> links, String destination) throws Exception {
+        var mail = links.poll(5, TimeUnit.SECONDS);
+        assertNotNull(mail, "Expected a queued email-change delivery");
+        assertEquals(destination, mail.email());
+        assertEquals("/welcome/confirm-email-change", mail.link().getPath());
+        assertEquals("https", mail.link().getScheme());
+        assertNull(mail.link().getQuery());
+        assertTrue(mail.link().getFragment().startsWith("token=ec1."));
+        return mail.link().getFragment().substring("token=".length());
+    }
+
+    private static Map<String, String> changeRequest(String email) { return Map.of("newEmail", email, "currentPassword", PASSWORD); }
+
+    private static Map<String, String> confirmChange(String token, String password) {
+        return Map.of("token", token, "currentPassword", password);
+    }
+
+    private static String pendingRevision(Browser browser) throws Exception {
+        return browser.get(EMAIL_CHANGE).get("pending").get("issuedAt").asString();
+    }
+
+    @Test
+    void signedInPasswordChangeValidatesProofAndPolicyAndRevokesRecovery() throws Exception {
+        String email = email();
+        long id = seed(email, true);
+        long version = credentialVersion(id);
+        String previousHash = jdbc.queryForObject("SELECT password_hash FROM users WHERE id=?", String.class, id);
+        String token = seedRecoveryGrant(id);
+        String atLimit = "🙂".repeat(18);
+        try (var first = new Browser(); var second = new Browser(); var signedOut = new Browser()) {
+            var valid = passwordChange(PASSWORD, atLimit, atLimit);
+            signedOut.expect(401, "POST", "/api/auth/change-password", valid);
+            first.login(email, PASSWORD);
+            second.login(email, PASSWORD);
+            assertEquals("LOCAL", first.get("/api/me").get("accountSecurity").asString());
+            assertEquals(403, first.call("POST", "/api/auth/change-password", valid, false).statusCode());
+            first.expect(422, "POST", "/api/auth/change-password", passwordChange("Incorrect-1", atLimit, atLimit));
+            first.expect(409, "POST", "/api/auth/change-password", passwordChange(PASSWORD, PASSWORD, PASSWORD));
+            first.expect(400, "POST", "/api/auth/change-password", passwordChange(PASSWORD, atLimit, PASSWORD));
+            for (String invalid : List.of("🙂".repeat(7), atLimit + "x", "        ")) {
+                first.expect(400, "POST", "/api/auth/change-password", passwordChange(PASSWORD, invalid, invalid));
+            }
+            assertEquals(previousHash, jdbc.queryForObject("SELECT password_hash FROM users WHERE id=?", String.class, id));
+            assertEquals(version, credentialVersion(id));
+            assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND reset_token_digest=SHA2(?,256)", id, token));
+
+            first.expect(204, "POST", "/api/auth/change-password", valid);
+            assertEquals(version + 1, credentialVersion(id));
+            second.expect(401, "POST", "/api/auth/change-password", valid);
+            first.expect(401, "POST", "/api/auth/login", Map.of("email", email, "password", PASSWORD));
+            first.login(email, atLimit);
+            second.login(email, atLimit);
+            assertEquals(id, first.get("/api/me").get("id").asLong());
+            signedOut.expect(400, "POST", "/api/auth/reset", Map.of("token", token, "newPassword", REPLACEMENT));
+            assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND reset_token_digest IS NULL AND reset_digest_expires_at IS NULL", id));
+            String minimum = "ස".repeat(8);
+            first.expect(204, "POST", "/api/auth/change-password", passwordChange(atLimit, minimum, minimum));
+            first.login(email, minimum);
+            assertEquals(id, first.get("/api/me").get("id").asLong());
+            assertEquals(version + 2, credentialVersion(id));
+        }
+    }
+
+    @Test
+    void restrictedStudentsCannotChangePasswordOrRevokeSessions() throws Exception {
+        String email = email();
+        long id = seed(email, true);
+        try (var browser = new Browser(); var anonymous = new Browser()) {
+            anonymous.expect(401, "POST", "/api/auth/logout-all", null);
+            browser.login(email, PASSWORD);
+            jdbc.update("UPDATE users SET status='TEMP_BLOCKED' WHERE id=?", id);
+            long version = credentialVersion(id);
+            browser.expect(403, "POST", "/api/auth/change-password", passwordChange(PASSWORD, REPLACEMENT, REPLACEMENT));
+            browser.expect(403, "POST", "/api/auth/logout-all", null);
+            assertEquals(version, credentialVersion(id));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void revocationRetiresNativeAndSockJsTransportsAndProtectsMedia(boolean changePassword) throws Exception {
+        try (var peer = new Browser(); var initiating = new Browser(); var other = new Browser()) {
+            long room = loginPair(peer, initiating);
+            long id = initiating.get("/api/me").get("id").asLong();
+            long version = credentialVersion(id);
+            other.login(initiating.email, PASSWORD);
+            jdbc.update("INSERT INTO preferences (user_id,sleep_schedule) VALUES (?,2)", id);
+            var photo = initiating.upload(UploadTestSupport.image("png"));
+            assertEquals(200, photo.statusCode());
+            String media = JSON.readTree(photo.body()).get("url").asString();
+            other.expect(200, "GET", media, null);
+            assertEquals(403, initiating.call("POST", "/api/auth/logout-all", null, false).statusCode());
+            String path = transportPath();
+            try (var nativeSocket = connectRaw(other); var stream = openStreaming(other, path, room);
+                 var worker = Executors.newVirtualThreadPerTaskExecutor()) {
+                nativeSocket.send(subscribeFrame(room));
+                waitFor(() -> brokerSubscriptions(room) == 2);
+                peer.send(room, "before account-wide revocation");
+                assertEquals("before account-wide revocation", nativeSocket.message().get("content").asString());
+                readUntil(stream, "before account-wide revocation");
+                var eof = worker.submit(stream::readAllBytes);
+                if (changePassword) {
+                    initiating.expect(204, "POST", "/api/auth/change-password", passwordChange(PASSWORD, REPLACEMENT, REPLACEMENT));
+                } else {
+                    initiating.expect(204, "POST", "/api/auth/logout-all", null);
+                }
+                waitFor(() -> brokerSubscriptions(room) == 0);
+                nativeSocket.closed.handle((code, error) -> null).get(3, TimeUnit.SECONDS);
+                assertTrue(nativeSocket.socket.isInputClosed());
+                eof.get(3, TimeUnit.SECONDS);
+                peer.send(room, "after account-wide revocation");
+                other.expect(401, "GET", media, null);
+                other.expect(401, "GET", "/api/my/prefs", null);
+                other.expect(401, "POST", path + "/xhr_send", List.of(connectFrame()));
+                initiating.expect(401, "GET", "/api/me", null);
+            }
+            assertEquals(version + 1, credentialVersion(id));
+            try (var fresh = new Browser()) {
+                fresh.login(initiating.email, changePassword ? REPLACEMENT : PASSWORD);
+                assertEquals(id, fresh.get("/api/me").get("id").asLong());
+                assertEquals(2, fresh.get("/api/my/prefs").get("sleepSchedule").asInt());
+                fresh.expect(200, "GET", media, null);
+            }
+            assertEquals(2, count("SELECT COUNT(*) FROM messages WHERE room_id=?", room));
+            assertEquals(2, count("SELECT COUNT(*) FROM chat_members WHERE room_id=?", room));
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"change-password,change-password", "change-password,reset", "change-password,logout-all",
+            "logout-all,reset", "logout-all,logout-all"})
+    void overlappingAccountSecurityOperationsCannotReuseARevokedVersion(String action, String competitor) throws Exception {
+        String email = email();
+        long id = seed(email, true);
+        long version = credentialVersion(id);
+        String token = seedRecoveryGrant(id);
+        String alternate = "Alternative-synthetic-password";
+        try (var first = new Browser(); var second = new Browser(); var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            first.login(email, PASSWORD);
+            if (!"reset".equals(competitor)) second.login(email, PASSWORD);
+            var payload = switch (competitor) {
+                case "change-password" -> passwordChange(PASSWORD, alternate, alternate);
+                case "reset" -> Map.of("token", token, "newPassword", alternate);
+                default -> null;
+            };
+            var start = new CountDownLatch(1);
+            var direct = workers.submit(() -> {
+                assertTrue(start.await(3, TimeUnit.SECONDS));
+                var body = "change-password".equals(action) ? passwordChange(PASSWORD, REPLACEMENT, REPLACEMENT) : null;
+                return first.call("POST", "/api/auth/" + action, body, true).statusCode();
+            });
+            var competing = workers.submit(() -> {
+                assertTrue(start.await(3, TimeUnit.SECONDS));
+                return second.call("POST", "/api/auth/" + competitor, payload, true).statusCode();
+            });
+            start.countDown();
+            int directStatus = direct.get(5, TimeUnit.SECONDS);
+            int competingStatus = competing.get(5, TimeUnit.SECONDS);
+            if (directStatus == 204) assertEquals("reset".equals(competitor) ? 400 : 401, competingStatus);
+            else {
+                assertEquals(401, directStatus);
+                assertEquals(204, competingStatus);
+            }
+            assertEquals(version + 1, credentialVersion(id));
+            String winningPassword = PASSWORD;
+            if (directStatus == 204 && "change-password".equals(action)) winningPassword = REPLACEMENT;
+            if (competingStatus == 204 && !"logout-all".equals(competitor)) winningPassword = alternate;
+            try (var fresh = new Browser()) {
+                fresh.login(email, winningPassword);
+                assertEquals(id, fresh.get("/api/me").get("id").asLong());
+            }
+        }
+    }
+
+    @Test
+    void overlappingLocalLoginCannotRetainTheOldPasswordVersion() throws Exception {
+        String email = email();
+        long id = seed(email, true);
+        long version = credentialVersion(id);
+        try (var signingIn = new Browser(); var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var login = new TransactionTemplate(transactionManager).execute(status -> {
+                jdbc.queryForObject("SELECT id FROM users WHERE id=? FOR UPDATE", Long.class, id);
+                var attempt = workers.submit(() -> signingIn.call("POST", "/api/auth/login",
+                        Map.of("email", email, "password", PASSWORD), true));
+                assertThrows(java.util.concurrent.TimeoutException.class, () -> attempt.get(180, TimeUnit.MILLISECONDS));
+                accountSecurity.changePassword(TestAccountSessions.local(id, email, version), "synthetic-test",
+                        PASSWORD, REPLACEMENT, REPLACEMENT);
+                return attempt;
+            });
+            assertEquals(401, login.get(5, TimeUnit.SECONDS).statusCode());
+            signingIn.expect(401, "GET", "/api/me", null);
+            signingIn.login(email, REPLACEMENT);
+            assertEquals(id, signingIn.get("/api/me").get("id").asLong());
+            assertEquals(version + 1, credentialVersion(id));
+        }
+    }
+
+    private long credentialVersion(long id) {
+        return count("SELECT credential_version FROM users WHERE id=?", id);
+    }
+
+    private String seedRecoveryGrant(long id) {
+        String token = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        jdbc.update("UPDATE users SET reset_token_digest=SHA2(?,256), reset_digest_expires_at=UTC_TIMESTAMP(3)+INTERVAL 10 MINUTE WHERE id=?",
+                token, id);
+        return token;
+    }
+
+    private static Map<String, String> passwordChange(String current, String replacement, String confirmation) {
+        return Map.of("currentPassword", current, "newPassword", replacement, "confirmPassword", confirmation);
+    }
 
     @Test
     void enrollmentResendAndConfirmationKeepCredentialControlWithMailboxHolder() throws Exception {

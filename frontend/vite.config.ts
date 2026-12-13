@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 
 const APP_ROUTE_PATTERN =
   /^\/welcome\/(?:signin|forgot-password|reset-password|register|onboarding|dashboard|profile|preferences|discover|friends|requests|messages(?:\/[1-9]\d*)?|safety|admin|people\/[1-9]\d*)\/?$/
-const CEREMONY_ROUTE_PATTERN = /^\/welcome\/(?:verify-email\/?|migrate-account\/?|verification\.html)$/
+const CEREMONY_ROUTE_PATTERN = /^\/welcome\/(?:(?:verify-email|migrate-account|confirm-email-change|confirm-account-deletion)\/?|verification\.html)$/
 const verificationDocument = new URL('./verification.html', import.meta.url)
 
 function verificationScriptHash(html: string) {

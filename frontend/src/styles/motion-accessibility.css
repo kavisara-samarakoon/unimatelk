@@ -8,7 +8,7 @@
   scroll-behavior: auto !important;
 }
 
-:root[data-interface-motion="off"] :is(.aurora-reflection, .aurora-orb-viewport) {
+:root[data-interface-motion="off"] .aurora-reflection {
   display: none;
 }
 

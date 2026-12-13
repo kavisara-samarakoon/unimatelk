@@ -6,9 +6,11 @@ import com.unimatelk.domain.MatchRequest;
 import com.unimatelk.repo.BlockRepository;
 import com.unimatelk.repo.MatchRequestRepository;
 import com.unimatelk.repo.ProfileRepository;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.util.List;
@@ -49,6 +51,7 @@ public class MatchRequestService {
                 throw new IllegalArgumentException("A different request is already pending for this connection");
             }
         }
+        if (purpose == ConnectionPurpose.ROOMMATE) requireRoommateSearch(pair);
         var existing = rows.stream().filter(row -> row.getPurpose() == purpose
                 && row.getFromUser().getId().equals(from.getId())).findFirst();
         if (existing.isPresent()) {
@@ -106,6 +109,7 @@ public class MatchRequestService {
                 throw new IllegalArgumentException("This older request has no purpose. Decline it or ask the sender to cancel and send a new request.");
             }
             if (row.getPurpose() == ConnectionPurpose.ROOMMATE) {
+                requireRoommateSearch(pair);
                 requireRoommateEligibility(owners.getFromId(), owners.getToId());
             }
             var prior = rows.stream().filter(candidate -> "ACCEPTED".equals(candidate.getStatus())).findFirst();
@@ -133,6 +137,12 @@ public class MatchRequestService {
         String high = RoommateEligibility.declaredGender(profiles.lockDeclaredGender(Math.max(first, second)).orElse(null));
         if (!RoommateEligibility.allows(low, high)) {
             throw new IllegalArgumentException("Roommate requests require both students to declare the same eligible gender");
+        }
+    }
+
+    private void requireRoommateSearch(UserPairLocks.Pair pair) {
+        if (!pair.first().roommateSeeking() || !pair.second().roommateSeeking()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This roommate request is currently unavailable.");
         }
     }
 

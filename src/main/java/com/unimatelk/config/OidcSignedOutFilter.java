@@ -1,5 +1,6 @@
 package com.unimatelk.config;
 
+import com.unimatelk.identity.IdentityRegistrationLock;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -15,6 +16,8 @@ import org.springframework.web.util.WebUtils;
 import java.io.IOException;
 
 final class OidcSignedOutFilter extends OncePerRequestFilter {
+    private static final String GENERATION = OidcSignedOutFilter.class.getName() + ".generation";
+    private static final ThreadLocal<Long> CALLBACK_GENERATION = new ThreadLocal<>();
     private final PathPatternRequestMatcher start = PathPatternRequestMatcher.withDefaults()
             .matcher("/oauth2/authorization/**");
     private final PathPatternRequestMatcher callback = PathPatternRequestMatcher.withDefaults()
@@ -27,11 +30,15 @@ final class OidcSignedOutFilter extends OncePerRequestFilter {
     private final HttpSessionSecurityContextRepository sessions = new HttpSessionSecurityContextRepository();
     private final boolean enforcing;
     private final boolean googleAvailable;
+    private final IdentityRegistrationLock registration;
 
-    OidcSignedOutFilter(boolean enforcing, boolean googleAvailable) {
+    OidcSignedOutFilter(boolean enforcing, boolean googleAvailable, IdentityRegistrationLock registration) {
         this.enforcing = enforcing;
         this.googleAvailable = googleAvailable;
+        this.registration = registration;
     }
+
+    static Long callbackGeneration() { return CALLBACK_GENERATION.get(); }
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
@@ -68,8 +75,21 @@ final class OidcSignedOutFilter extends OncePerRequestFilter {
             if (enforcing) GoogleOidcFlow.redirect(request, response, "conflict");
             else response.sendError(HttpServletResponse.SC_CONFLICT, "Sign out before signing in.");
         } else {
-            if (enforcing && googleStart.matches(request)) GoogleOidcFlow.rememberReturnPath(request);
-            chain.doFilter(request, response);
+            if (enforcing && googleStart.matches(request)) {
+                GoogleOidcFlow.rememberReturnPath(request);
+                if (registration != null) request.getSession().setAttribute(GENERATION, registration.generation());
+            }
+            var session = request.getSession(false);
+            if (registration != null && session != null && googleCallback.matches(request)) {
+                CALLBACK_GENERATION.set((Long) session.getAttribute(GENERATION));
+                try {
+                    chain.doFilter(request, response);
+                } finally {
+                    CALLBACK_GENERATION.remove();
+                }
+            } else {
+                chain.doFilter(request, response);
+            }
         }
     }
 }

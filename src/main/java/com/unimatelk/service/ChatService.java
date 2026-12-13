@@ -61,18 +61,45 @@ public class ChatService {
         return memberRepo.countAccessiblePeers(roomId, userId) == 1;
     }
 
+    public boolean canReadHistory(Long roomId, Long userId) {
+        return canAccessRoom(roomId, userId) || memberRepo.countArchivedPeers(roomId, userId) == 1;
+    }
+
+    public boolean lockLiveRooms(List<Long> roomIds) {
+        return roomIds.isEmpty() || roomRepo.shareLiveRooms(roomIds).size() == roomIds.size();
+    }
+
     public List<ChatDtos.RoomCard> listRooms(AppUser me) {
         return roomRepo.findRoomsForUser(me).stream()
-                .filter(r -> canAccessRoom(r.getId(), me.getId()))
+                .filter(r -> canReadHistory(r.getId(), me.getId()))
                 .map(r -> toRoomCard(me, r))
                 .toList();
     }
 
     public Page<Message> listMessages(AppUser me, Long roomId, Pageable pageable) {
-        if (!canAccessRoom(roomId, me.getId())) {
+        requireHistoryAccess(me, roomId);
+        return messageRepo.findByRoomIdOrderByCreatedAtDescIdDesc(roomId, pageable);
+    }
+
+    public record HistoryWindow(Page<Message> page, long throughId, long newerCount) {}
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public HistoryWindow listMessagesInWindow(AppUser me, Long roomId, Pageable pageable, long afterId, Long throughId) {
+        requireHistoryAccess(me, roomId);
+        // Both text and image writers lock the same user pair before allocating
+        // a MySQL ID and hold those locks until commit. A later commit in this
+        // room cannot appear underneath the captured ID, regardless of its timestamp.
+        long ceiling = throughId == null ? messageRepo.latestIdInRoom(roomId) : throughId;
+        var page = messageRepo.findByRoomIdAndIdLessThanEqualOrderByCreatedAtDescIdDesc(roomId, ceiling, pageable);
+        long newerCount = afterId == 0 ? page.getTotalElements()
+                : messageRepo.countByRoomIdAndIdGreaterThanAndIdLessThanEqual(roomId, afterId, ceiling);
+        return new HistoryWindow(page, ceiling, newerCount);
+    }
+
+    private void requireHistoryAccess(AppUser me, Long roomId) {
+        if (!canReadHistory(roomId, me.getId())) {
             throw new AccessDeniedException("Chat room is not accessible");
         }
-        return messageRepo.findByRoomIdOrderByCreatedAtDescIdDesc(roomId, pageable);
     }
 
     @Transactional
@@ -82,7 +109,11 @@ public class ChatService {
         ChatMember member = members.stream().filter(candidate -> me.getId().equals(candidate.getUser().getId()))
                 .findFirst().orElseThrow(() -> new AccessDeniedException("Chat room is not accessible"));
         long peerId = members.stream().filter(candidate -> candidate != member).findFirst().orElseThrow().getUser().getId();
-        lockActivePair(me, peerId);
+        var pair = pairs.lock(me.getId(), peerId);
+        if (!pair.first().authorized(me)
+                || (!pair.second().active() && memberRepo.countArchivedPeers(roomId, me.getId()) != 1)) {
+            throw new AccessDeniedException("Chat room is not accessible");
+        }
         if (!blockRepo.lockBetween(me.getId(), peerId).isEmpty()) {
             throw new AccessDeniedException("Chat room is not accessible");
         }
@@ -164,9 +195,10 @@ public class ChatService {
                 .findFirst()
                 .orElse(null);
 
-        String otherName = other != null ? other.getName() : "Unknown";
-        String otherPic = other != null ? other.getPictureUrl() : null;
-        Long otherId = other != null ? other.getId() : null;
+        boolean archived = room.isArchived();
+        String otherName = archived ? "Deleted account" : other != null ? other.getName() : "Unknown";
+        String otherPic = !archived && other != null ? other.getPictureUrl() : null;
+        Long otherId = !archived && other != null ? other.getId() : null;
 
         var lastPage = messageRepo.findByRoomIdOrderByCreatedAtDescIdDesc(room.getId(), PageRequest.of(0, 1));
         String lastMsg = null;
@@ -182,6 +214,6 @@ public class ChatService {
         var unread = memberRepo.findRecentUnread(room.getId(), me.getId());
         return new ChatDtos.RoomCard(room.getId(), otherId, otherName, otherPic, lastMsg, lastAt,
                 unread.isEmpty() ? 0 : unread.getFirst().getUnreadCount(),
-                unread.stream().map(ChatMemberRepository.UnreadMessage::getMessageId).toList());
+                unread.stream().map(ChatMemberRepository.UnreadMessage::getMessageId).toList(), archived);
     }
 }

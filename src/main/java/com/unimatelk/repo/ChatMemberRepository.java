@@ -51,7 +51,9 @@ public interface ChatMemberRepository extends JpaRepository<ChatMember, Long> {
             join users viewer on viewer.id = actor.user_id
             join chat_members peer on peer.room_id = actor.room_id and peer.user_id <> actor.user_id
             join users other on other.id = peer.user_id
+            join chat_rooms room on room.id = actor.room_id
             where actor.room_id = :roomId and actor.user_id = :userId
+              and room.archived_at is null
               and cast(viewer.status as binary) = 'ACTIVE' and cast(other.status as binary) = 'ACTIVE'
               and (select count(*) from chat_members m where m.room_id = actor.room_id) = 2
               and not exists (select 1 from blocks b
@@ -59,6 +61,22 @@ public interface ChatMemberRepository extends JpaRepository<ChatMember, Long> {
                       or (b.blocker_user_id = peer.user_id and b.blocked_user_id = actor.user_id))
             """, nativeQuery = true)
     long countAccessiblePeers(@Param("roomId") Long roomId, @Param("userId") Long userId);
+
+    @Query(value = """
+            select count(*) from chat_members actor
+            join chat_rooms room on room.id=actor.room_id
+            join users viewer on viewer.id=actor.user_id
+            join chat_members peer on peer.room_id=actor.room_id and peer.user_id<>actor.user_id
+            join users other on other.id=peer.user_id
+            where actor.room_id=:roomId and actor.user_id=:userId
+              and room.archived_at is not null and room.history_blocked=false
+              and binary viewer.status='ACTIVE' and binary other.status='DELETED'
+              and (select count(*) from chat_members m where m.room_id=room.id)=2
+              and not exists (select 1 from blocks b
+                   where (b.blocker_user_id=actor.user_id and b.blocked_user_id=peer.user_id)
+                      or (b.blocker_user_id=peer.user_id and b.blocked_user_id=actor.user_id))
+            """, nativeQuery = true)
+    long countArchivedPeers(@Param("roomId") Long roomId, @Param("userId") Long userId);
 
     @Query(value = """
             select a.room_id from chat_members a

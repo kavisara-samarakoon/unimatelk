@@ -14,6 +14,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.messaging.MessagingException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -40,6 +42,7 @@ public class ChatRestController {
 
     /** Day 9: Inbox */
     @GetMapping("/rooms")
+    @Transactional(readOnly = true)
     public List<ChatDtos.RoomCard> rooms(Authentication auth) {
         AppUser me = current.requireUser(auth);
         return chatService.listRooms(me);
@@ -47,19 +50,28 @@ public class ChatRestController {
 
     /** Day 9: History */
     @GetMapping("/rooms/{roomId}/messages")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ChatDtos.MessagePage messages(
             Authentication auth,
             @PathVariable Long roomId,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "30") int size
+            @RequestParam(defaultValue = "30") int size,
+            @RequestParam(required = false) Long afterId,
+            @RequestParam(required = false) Long throughId
     ) {
         AppUser me = current.requireUser(auth);
         if (page < 0) page = 0;
         if (size <= 0 || size > 100) size = 30;
 
-        Page<Message> p = chatService.listMessages(me, roomId, PageRequest.of(page, size));
+        if ((afterId != null && afterId < 0) || (throughId != null && (afterId == null || throughId < afterId))) {
+            throw new IllegalArgumentException("Invalid chat history window");
+        }
+        var pageable = PageRequest.of(page, size);
+        var window = afterId == null ? null : chatService.listMessagesInWindow(me, roomId, pageable, afterId, throughId);
+        Page<Message> p = window == null ? chatService.listMessages(me, roomId, pageable) : window.page();
         List<ChatDtos.MessageDto> items = p.getContent().stream().map(this::toDto).toList();
-        return new ChatDtos.MessagePage(items, page, size, p.getTotalElements());
+        return new ChatDtos.MessagePage(items, page, size, p.getTotalElements(),
+                window == null ? null : window.throughId(), window == null ? null : window.newerCount());
     }
 
     @PostMapping("/rooms/{roomId}/messages")
@@ -102,14 +114,18 @@ public class ChatRestController {
     }
 
     private ChatDtos.MessageDto toDto(Message m) {
+        boolean archived = m.getRoom().isArchived();
+        boolean deleted = archived && "DELETED".equals(m.getSender().getStatus());
+        String attachment = archived && "IMAGE".equals(m.getType()) && m.getAttachmentUrl() != null
+                ? "/uploads/chat-history/" + m.getRoom().getId() + "/" + m.getId() : m.getAttachmentUrl();
         return new ChatDtos.MessageDto(
                 m.getId(),
                 m.getRoom().getId(),
-                m.getSender().getId(),
-                m.getSender().getName(),
+                deleted ? null : m.getSender().getId(),
+                deleted ? "Deleted account" : m.getSender().getName(),
                 m.getType(),
                 m.getContent(),
-                m.getAttachmentUrl(),
+                attachment,
                 m.getCreatedAt()
         );
     }

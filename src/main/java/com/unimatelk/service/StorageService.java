@@ -19,6 +19,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 @Service
 public class StorageService {
@@ -95,9 +96,43 @@ public class StorageService {
     }
 
     private SecureDirectoryStream<Path> openDirectory(String relative) throws IOException {
+        return openDirectory(relative, true);
+    }
+
+    /** The deleted account cannot create new files in its immutable owner namespace. */
+    boolean removeProfileImages(long accountId, Predicate<String> referenced) throws IOException {
+        requireId(accountId);
+        int remaining = cleanupDirectory("profiles/" + accountId, accountId, referenced, 32);
+        return remaining > 0 && cleanupDirectory("", accountId, referenced, remaining) > 0;
+    }
+
+    private int cleanupDirectory(String relative, long owner, Predicate<String> referenced, int remaining) throws IOException {
+        try (var directory = openDirectory(relative, false)) {
+            for (Path entry : directory) {
+                Path name = entry.getFileName();
+                String file = relative.isEmpty() ? name.toString() : relative + "/" + name;
+                var parsed = ProfileMediaPath.parse(file);
+                if (parsed == null || parsed.ownerId() != owner || referenced.test("/uploads/" + file)) continue;
+                try {
+                    var attrs = directory.getFileAttributeView(name, BasicFileAttributeView.class,
+                            LinkOption.NOFOLLOW_LINKS).readAttributes();
+                    if (attrs.isDirectory()) throw new IOException("Unexpected profile storage entry");
+                    directory.deleteFile(name);
+                } catch (NoSuchFileException alreadyRemoved) {
+                    continue;
+                }
+                if (--remaining == 0) break;
+            }
+        } catch (NoSuchFileException missingDirectory) {
+            // A missing owner directory has no outstanding work.
+        }
+        return remaining;
+    }
+
+    private SecureDirectoryStream<Path> openDirectory(String relative, boolean create) throws IOException {
         Path root = Path.of(props.getUploadsDir()).toAbsolutePath().normalize();
         if (Files.isSymbolicLink(root)) throw new IOException("Unsafe storage root");
-        Files.createDirectories(root, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+        if (create) Files.createDirectories(root, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
         Path absolute = root.toRealPath();
         DirectoryStream<Path> opened = Files.newDirectoryStream(absolute);
         if (!(opened instanceof SecureDirectoryStream<Path> directory)) {
@@ -113,6 +148,7 @@ public class StorageService {
                                 LinkOption.NOFOLLOW_LINKS).readAttributes();
                         if (!attributes.isDirectory() || attributes.isSymbolicLink()) throw new IOException("Unsafe directory");
                     } catch (NoSuchFileException missing) {
+                        if (!create) throw missing;
                         // Directory names are generated from fixed literals and positive database IDs.
                         // The configured root and directory namespace must be application-owned.
                         if (!absolute.toRealPath().equals(absolute)) throw new IOException("Storage directory changed");

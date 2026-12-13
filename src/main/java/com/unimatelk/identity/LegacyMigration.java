@@ -34,7 +34,7 @@ public class LegacyMigration {
     }
 
     void admitProof(String source, String email) {
-        if (!attempts.migrationProof.admit(source, email)) throw IdentityAttempts.limited();
+        attempts.admitProof(source, email);
     }
 
     @Transactional(timeout = 5)

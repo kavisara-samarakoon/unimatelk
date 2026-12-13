@@ -23,6 +23,7 @@ public class MatchRequestDtos {
             String toName,
             ConnectionPurpose purpose,
             String status,
-            Instant createdAt
+            Instant createdAt,
+            boolean roommateAcceptancePaused
     ) {}
 }

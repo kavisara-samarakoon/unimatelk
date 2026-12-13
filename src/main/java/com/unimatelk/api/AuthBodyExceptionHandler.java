@@ -10,7 +10,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 import java.util.Map;
 
-@RestControllerAdvice(assignableTypes = {LocalAuthController.class, PasswordRecoveryController.class, VerificationController.class})
+@RestControllerAdvice(assignableTypes = {LocalAuthController.class, PasswordRecoveryController.class,
+        VerificationController.class, AccountSecurityController.class, EmailChangeController.class, AccountClosureController.class})
 public class AuthBodyExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)

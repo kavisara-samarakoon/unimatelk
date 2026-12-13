@@ -24,7 +24,8 @@ public class MatchDtos {
             List<MatchCard> items,
             int page,
             int size,
-            long total
+            long total,
+            boolean roommateSearchPaused
     ) {}
 
     public record ExplainResponse(

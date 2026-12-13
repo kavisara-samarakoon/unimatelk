@@ -13,10 +13,14 @@ export type StompConnectionState =
 const MAX_AUTO_RECONNECTS = 4
 const BASE_RETRY_MS = 1500
 
-/**
- * Deduplicate messages by server ID and sort chronologically (oldest -> newest)
- * by createdAt ascending, breaking ties by message id ascending.
- */
+// History stores whole seconds. Compare live timestamps at the same precision
+// so a later frame cannot sort before a rounded-up history row.
+export function compareChatMessages(a: ChatMessageDto, b: ChatMessageDto): number {
+  const timeA = Math.round((Date.parse(a.createdAt) || 0) / 1000)
+  const timeB = Math.round((Date.parse(b.createdAt) || 0) / 1000)
+  return timeA - timeB || a.id - b.id
+}
+
 export function mergeChatMessages(
   existing: readonly ChatMessageDto[],
   incoming: readonly ChatMessageDto[],
@@ -32,12 +36,7 @@ export function mergeChatMessages(
       byId.set(msg.id, msg)
     }
   }
-  return [...byId.values()].sort((a, b) => {
-    const timeA = Date.parse(a.createdAt || '') || 0
-    const timeB = Date.parse(b.createdAt || '') || 0
-    if (timeA !== timeB) return timeA - timeB
-    return a.id - b.id
-  })
+  return [...byId.values()].sort(compareChatMessages)
 }
 
 export function buildSameOriginWsUrl(): string {
@@ -50,8 +49,11 @@ export function computeReconnectDelay(attempt: number): number {
   return BASE_RETRY_MS * Math.pow(2, Math.max(0, attempt - 1))
 }
 
+export type RoomSubscription = { roomId: number; id: string }
+
 export type ChatTransportCallbacks = {
   userId: number
+  onRoomReady: (subscription: RoomSubscription | null) => void
   onStateChange: (state: StompConnectionState, detail?: string) => void
   onMessage: (message: ChatMessageDto) => void
   verifySession: () => Promise<200 | 401 | 403 | null>
@@ -70,6 +72,8 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
   let activeRoomId: number | null = null
   let inboxRoomIds: readonly number[] = []
   const subscriptions = new Map<number, StompSubscription>()
+  const confirmed = new Map<number, RoomSubscription>()
+  let subscriptionSequence = 0
   let interruptedClient: Client | null = null
   let reconnectAttempts = 0
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
@@ -84,6 +88,8 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
 
   function unsubscribe(roomId: number, subscription: StompSubscription) {
     subscriptions.delete(roomId)
+    confirmed.delete(roomId)
+    if (activeRoomId === roomId) callbacks.onRoomReady(null)
     try {
       subscription.unsubscribe()
     } catch {
@@ -96,6 +102,8 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
   }
 
   function bindSubscription(stompClient: Client, roomId: number) {
+    // Never reuse a subscription token, including across reconnects and room switches.
+    const id = `room-${roomId}-${++subscriptionSequence}`
     const subscription = stompClient.subscribe(`/topic/rooms/${roomId}`, (frame: IMessage) => {
       if (disposed || client !== stompClient || subscriptions.get(roomId) !== subscription) return
       try {
@@ -106,7 +114,7 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
       } catch {
         // Ignore malformed payloads instead of breaking live listener.
       }
-    })
+    }, { id, receipt: id })
     subscriptions.set(roomId, subscription)
   }
 
@@ -137,6 +145,15 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
         reconnectAttempts = 0
         syncSubscriptions()
         callbacks.onStateChange('connected')
+      },
+      onUnhandledReceipt: frame => {
+        if (disposed || client !== nextClient || interruptedClient === nextClient) return
+        const id = frame.headers['receipt-id']
+        const roomId = Number(id?.split('-')[1])
+        if (!id || subscriptions.get(roomId)?.id !== id || confirmed.has(roomId)) return
+        const ready = { roomId, id }
+        confirmed.set(roomId, ready)
+        if (activeRoomId === roomId) callbacks.onRoomReady(ready)
       },
       onStompError: (frame) => {
         if (disposed || client !== nextClient) return
@@ -198,6 +215,7 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
       }
       activeRoomId = roomId
       syncSubscriptions()
+      callbacks.onRoomReady(roomId === null ? null : confirmed.get(roomId) ?? null)
     },
     setInboxRooms(roomIds: readonly number[]) {
       if (disposed) return

@@ -78,6 +78,7 @@ class B04B05MySqlIntegrationTest {
         @Override
         public void initialize(ConfigurableApplicationContext applicationContext) {
             Map<String, Object> properties = new HashMap<>(B02MySqlIntegrationTest.validateDisposableConfig(System.getenv()));
+            applicationContext.getEnvironment().addActiveProfile("local-migrate");
             try {
                 tempUploadsDir = Files.createTempDirectory("unimatelk-b04-uploads-");
             } catch (IOException e) {

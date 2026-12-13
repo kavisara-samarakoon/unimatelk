@@ -35,13 +35,15 @@ async function load() {
             for (const r of incoming) {
                 const div = document.createElement("div");
                 div.className = "card";
+                const paused = r.purpose === "ROOMMATE" && r.roommateAcceptancePaused === true;
                 div.innerHTML = `
                     <strong>${escapeHtml(r.fromName)}</strong>
                     <div class="muted">${requestLabel(r.purpose)}</div>
                     ${r.purpose ? "" : '<div class="muted">Decline this older request and ask the sender to send a new one.</div>'}
+                    ${paused ? '<div class="muted">This roommate request can’t be accepted while roommate search is paused.</div>' : ""}
                     <div style="margin-top:10px; display:flex; gap:10px; flex-wrap:wrap;">
                         <a class="btn secondary" href="/user.html?id=${r.fromUserId}">View</a>
-                        ${r.purpose ? `<button class="btn" data-accept="${r.id}">Accept</button>` : ""}
+                        ${r.purpose ? `<button class="btn" data-accept="${r.id}" ${paused ? "disabled" : ""}>Accept</button>` : ""}
                         <button class="btn secondary" data-reject="${r.id}">Reject</button>
                     </div>
                 `;
@@ -76,6 +78,7 @@ async function load() {
                     setMsg("Accepted! Chat unlocked.");
                     load();
                 } catch (e) {
+                    await load();
                     setMsg(e?.message || "Failed to accept");
                 } finally {
                     btn.disabled = false;

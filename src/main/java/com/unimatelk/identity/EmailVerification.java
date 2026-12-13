@@ -44,15 +44,18 @@ public class EmailVerification {
     void request(String email, String source, VerificationStore.Purpose purpose) {
         if (email == null || !attempts.mail.admit(source, email)) return;
         try {
-            executor.execute(() -> deliver(email, purpose));
+            long generation = tokens.issuanceGeneration();
+            executor.execute(() -> deliver(email, purpose, generation));
         } catch (RejectedExecutionException full) {
             // No challenge is issued when queue admission fails.
+        } catch (RuntimeException unavailable) {
+            LOG.warn("Email verification admission unavailable");
         }
     }
 
-    private void deliver(String email, VerificationStore.Purpose purpose) {
+    private void deliver(String email, VerificationStore.Purpose purpose, long generation) {
         try {
-            var issued = tokens.issue(email, purpose);
+            var issued = tokens.issue(email, purpose, generation);
             if (issued.isEmpty()) return;
             var delivery = issued.get();
             String path = purpose == VerificationStore.Purpose.ENROLL ? "/welcome/verify-email" : "/welcome/migrate-account";

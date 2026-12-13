@@ -90,6 +90,7 @@ public class B02MySqlIntegrationTest {
         @Override
         public void initialize(ConfigurableApplicationContext applicationContext) {
             Map<String, Object> properties = new HashMap<>(validateDisposableConfig(System.getenv()));
+            applicationContext.getEnvironment().addActiveProfile("local-migrate");
             try {
                 tempUploadsDir = Files.createTempDirectory("unimatelk-b02-uploads-");
                 properties.put("app.uploads-dir", tempUploadsDir.toString());
@@ -143,7 +144,8 @@ public class B02MySqlIntegrationTest {
                 "spring.datasource.url", url,
                 "spring.datasource.username", username,
                 "spring.datasource.password", password,
-                "spring.jpa.hibernate.ddl-auto", "validate"
+                "spring.jpa.hibernate.ddl-auto", "validate",
+                "spring.flyway.enabled", true
         );
     }
 

@@ -1,12 +1,14 @@
 package com.unimatelk.api;
 
 import com.unimatelk.domain.AppUser;
+import com.unimatelk.domain.ConnectionPurpose;
 import com.unimatelk.domain.MatchRequest;
 import com.unimatelk.service.CurrentUserService;
 import com.unimatelk.service.MatchRequestService;
 import com.unimatelk.service.MatchRequestTransactions;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -41,9 +43,12 @@ public class MatchRequestController {
     }
 
     @GetMapping("/incoming")
+    @Transactional(readOnly = true)
     public List<MatchRequestDtos.RequestCard> incoming(Authentication auth) {
         AppUser me = current.requireUser(auth);
-        return reqService.incoming(me).stream().map(this::toCard).toList();
+        return reqService.incoming(me).stream().map(request -> toCard(request,
+                request.getPurpose() == ConnectionPurpose.ROOMMATE
+                        && (!me.isRoommateSeeking() || !request.getFromUser().isRoommateSeeking()))).toList();
     }
 
     @GetMapping("/outgoing")
@@ -83,6 +88,10 @@ public class MatchRequestController {
     }
 
     private MatchRequestDtos.RequestCard toCard(MatchRequest r) {
+        return toCard(r, false);
+    }
+
+    private MatchRequestDtos.RequestCard toCard(MatchRequest r, boolean roommateAcceptancePaused) {
         return new MatchRequestDtos.RequestCard(
                 r.getId(),
                 r.getFromUser().getId(),
@@ -92,7 +101,8 @@ public class MatchRequestController {
                 r.getToUser().getName(),
                 r.getPurpose(),
                 r.getStatus(),
-                r.getCreatedAt()
+                r.getCreatedAt(),
+                roommateAcceptancePaused
         );
     }
 }

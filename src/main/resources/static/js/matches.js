@@ -76,6 +76,15 @@ async function load() {
 
         // 1) first try normal filter logic
         let { feed, outgoing, incoming, rooms } = await fetchMatchBundle(false);
+        if (feed.roommateSearchPaused) {
+            el("pageText").textContent = "";
+            setMsg("Roommate search is paused. ");
+            const resume = document.createElement("a");
+            resume.href = "/preferences.html#roommateAvailability";
+            resume.textContent = "Manage availability";
+            el("msg").append(resume);
+            return;
+        }
 
         // 2) if no results and campus was entered, retry with relaxed campus search
         let usedRelaxedCampus = false;

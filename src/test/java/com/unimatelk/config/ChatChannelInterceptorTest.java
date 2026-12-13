@@ -13,9 +13,11 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
+import org.springframework.messaging.simp.broker.SimpleBrokerMessageHandler;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.MessageBuilder;
+import org.springframework.messaging.support.ExecutorSubscribableChannel;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -25,6 +27,7 @@ import com.unimatelk.support.TestAccountSessions;
 import org.springframework.security.oauth2.core.user.DefaultOAuth2User;
 
 import java.security.Principal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -74,6 +77,48 @@ class ChatChannelInterceptorTest {
         headers.setSessionAttributes(ChatSessionTestSupport.attributes(principal));
         if (destination != null) headers.setDestination(destination);
         return MessageBuilder.createMessage(new byte[0], headers.getMessageHeaders());
+    }
+
+    private Message<byte[]> subscription(String id, String receipt) {
+        var headers = StompHeaderAccessor.wrap(frame(StompCommand.SUBSCRIBE, "/topic/rooms/1", session("local")));
+        headers.setSubscriptionId(id);
+        headers.setReceipt(receipt);
+        return MessageBuilder.createMessage(new byte[0], headers.getMessageHeaders());
+    }
+
+    @Test
+    void receiptRequiresActualBrokerRegistrationAndFreshAuthorization() {
+        var replies = new ArrayList<Message<?>>();
+        var channel = new ExecutorSubscribableChannel();
+        channel.subscribe(replies::add);
+        var broker = new SimpleBrokerMessageHandler(new ExecutorSubscribableChannel(), channel,
+                new ExecutorSubscribableChannel(), List.of("/topic"));
+        var message = subscription("room-1-7", "room-1-7");
+        interceptor.afterMessageHandled(message, null, broker, null);
+        assertTrue(replies.isEmpty());
+        broker.getSubscriptionRegistry().registerSubscription(message);
+        interceptor.afterMessageHandled(message, null, broker, new IllegalStateException());
+        interceptor.afterMessageHandled(subscription("room-1-7", "room-1-8"), null, broker, null);
+        interceptor.afterMessageHandled(subscription("room-1-8", "room-1-8"), null, broker, null);
+        var wrongRoom = subscription("room-2-1", "room-2-1");
+        broker.getSubscriptionRegistry().registerSubscription(wrongRoom);
+        interceptor.afterMessageHandled(wrongRoom, null, broker, null);
+        assertTrue(replies.isEmpty());
+
+        interceptor.afterMessageHandled(message, null, broker, null);
+        assertEquals(1, replies.size());
+        var receipt = StompHeaderAccessor.wrap(replies.getFirst());
+        assertEquals(StompCommand.RECEIPT, receipt.getCommand());
+        assertEquals("synthetic-session", receipt.getSessionId());
+        assertEquals("room-1-7", receipt.getReceiptId());
+        assertNull(receipt.getDestination());
+        when(chat.canAccessRoom(1L, 11L)).thenReturn(false);
+        interceptor.afterMessageHandled(message, null, broker, null);
+        assertEquals(1, replies.size());
+        when(chat.canAccessRoom(1L, 11L)).thenReturn(true);
+        user.setStatus("BANNED");
+        interceptor.afterMessageHandled(message, null, broker, null);
+        assertEquals(1, replies.size());
     }
 
     private void denied(Message<?> frame) {

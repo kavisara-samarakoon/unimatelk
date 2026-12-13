@@ -4,10 +4,12 @@ import { api, ApiError, registerSessionRequestOwner, type CurrentUser } from './
 import { AuroraCurrent } from '../app/AuroraCurrent'
 import { cancelSunriseBloom } from './sunriseBloom'
 
+type AccountRevocationAction = 'password' | 'sessions' | 'deletion'
+
 type SessionState =
   | { status: 'idle' | 'loading'; user: null; error: null }
   | { status: 'authenticated'; user: CurrentUser; error: null }
-  | { status: 'anonymous'; user: null; error: string | null; explicitLogout?: boolean }
+  | { status: 'anonymous'; user: null; error: string | null; explicitLogout?: boolean; revocation?: AccountRevocationAction }
   | { status: 'restricted' | 'verification_required'; user: null; error: string }
 
 type SessionContextValue = SessionState & {
@@ -19,6 +21,7 @@ type SessionContextValue = SessionState & {
   authenticate: (submit: () => Promise<void>) => Promise<CurrentUser | null>
   hasExistingSession: () => Promise<boolean>
   logout: () => Promise<boolean>
+  completeRevocation: (action: AccountRevocationAction) => void
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null)
@@ -241,6 +244,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return operation
   }
 
+  function completeRevocation(action: AccountRevocationAction) {
+    if (generation.current !== ownerVersion || current.current.status !== 'authenticated') return
+    publish({ status: 'anonymous', user: null, error: null, explicitLogout: true, revocation: action })
+  }
+
   return (
     <SessionContext.Provider value={{
       ...state, identityMode, retryIdentityCheck: () => {
@@ -248,6 +256,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setIdentityCheck(attempt => attempt + 1)
       },
       logoutError, clearLogoutError: () => setLogoutError(null), refresh, authenticate, hasExistingSession, logout,
+      completeRevocation,
     }}>
       <AuroraCurrent
         pathname={phase === 'idle' ? pathname : ''}
@@ -329,7 +338,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 
   if (session.status === 'anonymous') {
     if (session.explicitLogout) {
-      return <Navigate to="/signin" replace />
+      return <Navigate to="/signin" replace state={session.revocation ? { revocation: session.revocation } : null} />
     }
     const nextPath = `${location.pathname}${location.search}`
     const target = nextPath && nextPath !== '/' && nextPath !== '/signin'

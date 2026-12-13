@@ -43,9 +43,12 @@ Users log in with **Google OAuth**, complete a **Profile** + **Preferences**, vi
     - ✅ Apache (optional, for phpMyAdmin)
     - ✅ MySQL
 
-### Option A (Recommended): Let Flyway create tables automatically
-Your project uses Flyway migrations, so the tables are created on first run.
-
-### Option B: Create DB manually (phpMyAdmin → SQL)
+### Create the local schema
 ```sql
 CREATE DATABASE IF NOT EXISTS unimatelk;
+
+
+Normal application startup expects a prepared schema. Follow the
+[one-shot migration runner guide](docs/operations/f04-c1-migration-runner.md)
+for disposable MySQL 8.4.13 qualification. During local development, opt in
+to the existing startup migrations with the Spring profile local-migrate.

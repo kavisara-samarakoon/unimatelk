@@ -3,9 +3,11 @@ import { FluidDetails } from '../components/FluidDetails'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { AppShell } from '../components/AppShell'
+import { AccountSecurityPanel } from '../components/AccountSecurityPanel'
 import { FlowIcon } from '../components/FlowIcon'
 import { Avatar, Button, StatusBanner } from '../components/ui'
 import { api, ApiError, type BlockedUserCard } from '../lib/api'
+import { useSession } from '../lib/session'
 import { useTheme } from '../lib/theme'
 import '../styles/guardian-deck.css'
 
@@ -49,6 +51,8 @@ function formatDate(iso: string): string {
 }
 
 export function SafetyPage() {
+  const session = useSession()
+  const accountSecurity = session.user?.accountSecurity
   const guidanceSection = useRef<HTMLElement>(null)
   const navigate = useNavigate()
   const [blocks, setBlocks] = useState<BlockedUserCard[] | null>(null)
@@ -140,9 +144,12 @@ export function SafetyPage() {
             <h1 id="guardian-title">Privacy &amp; safety<span>.</span></h1>
             <p className="guardian-tagline">Your space. Your control.</p>
             <p className="guardian-copy">Review the accounts you’ve blocked and see how contact sharing, blocking and reporting work.</p>
-            <Link to="/discover" className="btn btn--secondary guardian-back">
-              <FlowIcon name="arrow" /> Back to Discovery
-            </Link>
+            <div className="btn-row">
+              <Link to="/discover" className="btn btn--secondary guardian-back">
+                <FlowIcon name="arrow" /> Back to Discovery
+              </Link>
+              {accountSecurity && <a href="#account-security" className="btn btn--secondary guardian-back">Account security</a>}
+            </div>
           </div>
         </section>
 
@@ -214,6 +221,7 @@ export function SafetyPage() {
             ))}
           </section>
         </div>
+        {accountSecurity && <AccountSecurityPanel provider={accountSecurity} />}
       </div>
     </AppShell>
   )

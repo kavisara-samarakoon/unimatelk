@@ -9,6 +9,7 @@ import com.unimatelk.repo.ProfileRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.regex.Pattern;
@@ -57,6 +58,20 @@ public class UploadedMediaService {
                 .anyMatch(message -> "IMAGE".equals(message.getType()) && url.equals(message.getAttachmentUrl()));
         if (!referenced) throw notFound();
         return storage.read(relative);
+    }
+
+    @Transactional(readOnly = true)
+    public PrivateImageStorage.Image chatHistory(Authentication principal, String roomId, String messageId) {
+        AppUser viewer = current.requireUser(principal);
+        long room = positiveId(roomId);
+        if (members.countArchivedPeers(room, viewer.getId()) != 1) throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        var message = messages.findById(positiveId(messageId)).orElseThrow(UploadedMediaService::notFound);
+        String prefix = "/uploads/chat/" + roomId + "/";
+        String url = message.getAttachmentUrl();
+        if (!message.getRoom().getId().equals(room) || !"IMAGE".equals(message.getType())
+                || url == null || !url.startsWith(prefix)) throw notFound();
+        requireName(CHAT_NAME, url.substring(prefix.length()));
+        return storage.read(url.substring("/uploads/".length()));
     }
 
     public PrivateImageStorage.Image profile(Authentication principal, String userId, String filename) {

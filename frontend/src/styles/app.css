@@ -1031,6 +1031,20 @@
   background: rgba(8, 17, 30, 0.58);
 }
 
+.account-deletion-acknowledgement {
+  display: flex;
+  align-items: flex-start;
+  gap: .65rem;
+  cursor: pointer;
+}
+
+.account-deletion-acknowledgement input {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  margin-block-start: .15rem;
+}
+
 .app-dialog-head {
   display: flex;
   align-items: flex-start;

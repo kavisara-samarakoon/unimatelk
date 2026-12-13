@@ -63,6 +63,7 @@ public class UsersController {
         String name = s(u[1]);
         String pictureUrl = s(u[2]);
         String status = s(u[3]);
+        if ("DELETED".equals(status)) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found");
 
         boolean isMe = me.getId().equals(userId);
         boolean isAdmin = authorization.isApprovedAdmin(auth, me);

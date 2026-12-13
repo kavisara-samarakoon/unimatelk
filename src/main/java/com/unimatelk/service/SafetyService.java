@@ -66,6 +66,7 @@ public class SafetyService {
         if (!pair.first().authorized(actor)) {
             throw new AccessDeniedException("Account is not available");
         }
+        if ("DELETED".equals(pair.second().status())) throw new AccessDeniedException("Account is not available");
         return pair;
     }
 

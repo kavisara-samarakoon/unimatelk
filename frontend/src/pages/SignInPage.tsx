@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { EntryLayout, GoogleHandoff, PasswordInput } from '../components/EntryLayout'
 import { Button, Field, StatusBanner } from '../components/ui'
 import { api, ApiError, isProfileOnboardingComplete } from '../lib/api'
@@ -66,6 +66,7 @@ function GoogleSignInContinuation({ next }: { next: string }) {
 export function SignInPage() {
   const session = useSession()
   const navigate = useNavigate()
+  const revocation: unknown = useLocation().state?.revocation
   const [searchParams] = useSearchParams()
   const google = searchParams.get('google')
   const freshSignIn = searchParams.get('verified') === '1' && searchParams.get('next') === '/onboarding'
@@ -156,6 +157,14 @@ export function SignInPage() {
         </StatusBanner>}
 
         <LogoutFeedback />
+        {session.status === 'anonymous' && revocation === 'deletion' && (
+          <StatusBanner kind="success" confirmed><p>Your UniMateLK account is permanently closed. All sessions were signed out.</p></StatusBanner>
+        )}
+        {session.status === 'anonymous' && (revocation === 'password' || revocation === 'sessions') && (
+          <StatusBanner kind="success" confirmed><p>{revocation === 'password'
+            ? 'Password changed. You’re signed out on all devices. Sign in with your new password.'
+            : 'You’re signed out of UniMateLK on all devices.'}</p></StatusBanner>
+        )}
         {providerFeedback && <StatusBanner kind="warning"><p>{providerFeedback}</p></StatusBanner>}
         {session.status === 'anonymous' && session.error && (
           <StatusBanner kind="warning"><p>{session.error}</p></StatusBanner>

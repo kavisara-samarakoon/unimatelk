@@ -28,6 +28,12 @@ public class UploadedMediaController {
         return image(media.chat(principal, roomId, filename), request);
     }
 
+    @RequestMapping(value = "/chat-history/{roomId}/{messageId}", method = {GET, HEAD})
+    public ResponseEntity<byte[]> chatHistory(Authentication principal, @PathVariable String roomId,
+                                             @PathVariable String messageId, HttpServletRequest request) {
+        return image(media.chatHistory(principal, roomId, messageId), request);
+    }
+
     @RequestMapping(value = "/profiles/{userId}/{filename}", method = {GET, HEAD})
     public ResponseEntity<byte[]> profile(Authentication principal,
             @PathVariable String userId, @PathVariable String filename, HttpServletRequest request) {

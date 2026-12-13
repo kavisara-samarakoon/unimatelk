@@ -24,9 +24,11 @@ import {
   type ChatRoomCard,
 } from '../lib/api'
 import {
+  compareChatMessages,
   createChatTransport,
   mergeChatMessages,
   type ChatTransportHandle,
+  type RoomSubscription,
   type StompConnectionState,
 } from '../lib/chatStomp'
 import { safeChatAttachmentUrl } from '../lib/media'
@@ -36,10 +38,15 @@ import { FlowIcon } from '../components/FlowIcon'
 import { MessageAvatar } from '../components/MessageAvatar'
 import { useMessageComposer, type TextSubmission } from '../lib/messageComposer'
 import { MAX_MESSAGE_PINS, readMessagePins, writeMessagePins } from '../lib/messagePins'
+import {
+  ChatRecovery, PAGE_SIZE, emptyHistoryProgress, hasOlderHistory, historyBoundary,
+  recordHistoryPage, recordLiveRows, type HistoryProgress,
+} from '../lib/chatRecovery'
 import { useChatRead } from '../lib/chatRead'
 import '../styles/open-conversation.css'
 
-const PAGE_SIZE = 30
+const RECEIPT_TIMEOUT = 10_000
+const HISTORY_COUNT_DELAY = 120
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 const ACCEPTED_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
 const COMPACT_QUERY = '(max-width: 960px)'
@@ -50,8 +57,7 @@ type Thread = {
   messages: ChatMessageDto[]
   loaded: boolean
   error: string | null
-  nextPage: number
-  total: number
+  history: HistoryProgress
   arrivals?: ReadonlySet<number>
 }
 
@@ -59,10 +65,7 @@ function markArrival(thread: Thread | null, message: ChatMessageDto) {
   if (!thread?.loaded || thread.error || thread.roomId !== message.roomId ||
       !Number.isSafeInteger(message.id) || message.id <= 0 || thread.messages.some(item => item.id === message.id)) return thread
   const newest = thread.messages.at(-1)
-  const arrivalTime = Date.parse(message.createdAt)
-  if (!Number.isFinite(arrivalTime)) return thread
-  const newestTime = newest ? Date.parse(newest.createdAt) : 0
-  if (newest && (arrivalTime < newestTime || (arrivalTime === newestTime && message.id < newest.id))) return thread
+  if (!Number.isFinite(Date.parse(message.createdAt)) || (newest && compareChatMessages(message, newest) < 0)) return thread
   return { ...thread, arrivals: new Set([...(thread.arrivals ?? []), message.id]) }
 }
 
@@ -210,6 +213,10 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
 
   const [connState, setConnState] = useState<StompConnectionState>('idle')
   const sessionEnded = connState === 'session_expired' || connState === 'forbidden'
+  const [subscription, setSubscription] = useState<RoomSubscription | null>(null)
+  const [receiptExpired, setReceiptExpired] = useState(false)
+  const [recoveryRevision, setRecoveryRevision] = useState(0)
+  const [recoveryResult, setRecoveryResult] = useState<{ subscription: RoomSubscription; complete: boolean } | null>(null)
   const [connDetail, setConnDetail] = useState<string | null>(null)
 
   const { store: composer, room: roomComposer } = useMessageComposer(activeRoomId)
@@ -238,6 +245,9 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
 
   if (stateRoom !== activeRoomId) {
     setStateRoom(activeRoomId)
+    setSubscription(null)
+    setRecoveryResult(null)
+    setReceiptExpired(false)
     setThreadState(null)
     setUnreadBelowRoomId(null)
     setLoadingOlder(false)
@@ -251,6 +261,8 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
   }
 
   const activeRoom = rooms.find(room => room.roomId === activeRoomId && !revoked.includes(room.roomId)) ?? null
+  const archived = activeRoom?.archived === true
+  const peerId = archived ? null : activeRoom?.otherUserId ?? null
   const visibleRooms = rooms.filter(room => !revoked.includes(room.roomId))
   const needle = query.trim().toLocaleLowerCase()
   const visibleMatches = visibleRooms.filter(room => room.otherName.toLocaleLowerCase().includes(needle))
@@ -269,32 +281,51 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
         message !== undefined && !threadState.messages.some(existing => existing.id === message.id))
     if (saved.length) {
       const merged = mergeChatMessages(threadState.messages, saved)
-      setThreadState({ ...threadState, messages: merged, total: Math.max(threadState.total, merged.length) })
+      const history = recordLiveRows(threadState.history, saved.map(item => item.id))
+      setThreadState({ ...threadState, messages: merged, history })
     }
   }
 
   const historyLoading = activeRoomId !== null && !(threadState?.roomId === activeRoomId && threadState.loaded)
   const messages = threadState?.roomId === activeRoomId ? threadState.messages : []
   const historyError = threadState?.roomId === activeRoomId ? threadState.error : null
-  const nextPage = threadState?.roomId === activeRoomId ? threadState.nextPage : 1
-  const totalMessages = threadState?.roomId === activeRoomId ? threadState.total : 0
-  const ready = Boolean(activeRoom && !historyLoading && !historyError && !roomsError
+  const liveRoomId = activeRoom && !archived && !historyError && !sessionEnded ? activeRoom.roomId : null
+  const registered = connState === 'connected' && subscription?.roomId === liveRoomId ? subscription : null
+  const synchronized = Boolean(registered && recoveryResult?.subscription === registered && recoveryResult.complete)
+  const incomplete = Boolean(registered && recoveryResult?.subscription === registered && !recoveryResult.complete)
+  const waitingForReceipt = connState === 'connected' && liveRoomId !== null && !registered
+  const history = threadState?.roomId === activeRoomId ? threadState.history : emptyHistoryProgress
+  const olderAvailable = hasOlderHistory(history, messages.length)
+  const needsHistoryCount = synchronized && !loadingOlder && olderAvailable && messages.length >= history.total
+  const ready = Boolean(activeRoom && !incomplete && !historyLoading && !historyError && !roomsError
     && connState !== 'session_expired' && connState !== 'forbidden')
   if (discardRequest && (!ready || discardRequest.submission !== submission)) {
     setDiscardRequest(null)
   }
-  const canSendText = ready && connState === 'connected' && Boolean(draft.trim()) && !submission
+  const canSendText = ready && synchronized && Boolean(draft.trim()) && !submission
 
   const transportRef = useRef<ChatTransportHandle | null>(null)
   const scrollBoxRef = useRef<HTMLDivElement>(null)
   const activeRoomIdRef = useRef<number | null>(activeRoomId)
   const currentUserIdRef = useRef<number>(currentUserId)
   const roomLoadSeqRef = useRef(0)
+  const historyReadSequence = useRef(0)
+  const observedRows = useRef<{ roomId: number | null; ids: ReadonlySet<number> } | null>(null)
+  useLayoutEffect(() => {
+    observedRows.current = { roomId: activeRoomId, ids: history.pending }
+  }, [activeRoomId, history.pending])
+  const beginHistoryRead = useCallback((roomId: number) => ({
+    sequence: ++historyReadSequence.current,
+    observed: observedRows.current?.roomId === roomId ? observedRows.current.ids : emptyHistoryProgress.pending,
+  }), [])
   const pendingLiveByRoomRef = useRef<Map<number, { ownerUserId: number; items: ChatMessageDto[] }>>(new Map())
   const stickToBottomRef = useRef(true)
   const prevScrollSnapshotRef = useRef<{ row: Element; top: number } | null>(null)
   const prevConnStateRef = useRef<StompConnectionState>('idle')
-  const reconcilingArrivals = useRef<object | null>(null)
+  const boundary = useRef(0)
+  const currentSubscription = useRef<RoomSubscription | null>(null)
+  const recovery = useRef<ChatRecovery | null>(null)
+  const caughtUp = useRef(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const revokedRef = useRef(new Set<number>())
@@ -409,7 +440,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
     if (activeRoomId !== null) unreadActivity.current.discard(activeRoomId)
     stickToBottomRef.current = true
     prevScrollSnapshotRef.current = null
-    reconcilingArrivals.current = null
+    recovery.current = null
     if (fileInputRef.current) fileInputRef.current.value = ''
     // A broker callback can run before the new room's history effect starts.
     transportRef.current?.setRoom(null)
@@ -471,6 +502,14 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
 
     const transport = createChatTransport({
       userId: ownerUserId,
+      onRoomReady: next => {
+        caughtUp.current = false
+        currentSubscription.current = next
+        recovery.current = null
+        setSubscription(next)
+        setReceiptExpired(false)
+        setRecoveryResult(null)
+      },
       onStateChange: (nextState, detail) => {
         if (currentUserIdRef.current !== ownerUserId) return
         if (nextState !== 'connected' || prevConnStateRef.current !== 'connected') {
@@ -487,38 +526,11 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
           setRooms([])
           composer.clear()
         }
-        const previous = prevConnStateRef.current
         prevConnStateRef.current = nextState
         setConnState(nextState)
         setConnDetail(detail ?? null)
         if (nextState === 'connected' || nextState === 'reconnecting' || nextState === 'disconnected') {
           refreshInbox()
-        }
-
-        // Reconcile latest page after a reconnect in case messages arrived offline.
-        if (nextState === 'connected' && (previous === 'reconnecting' || previous === 'disconnected')) {
-          const rid = activeRoomIdRef.current
-          const sequence = roomLoadSeqRef.current
-          if (rid && !revokedRef.current.has(rid)) {
-            const reconciliation = {}
-            reconcilingArrivals.current = reconciliation
-            void api.chatMessages(rid, 0, PAGE_SIZE).then((page) => {
-              if (currentUserIdRef.current === ownerUserId && activeRoomIdRef.current === rid && roomLoadSeqRef.current === sequence && !revokedRef.current.has(rid)) {
-                setThreadState((prev) => prev && prev.roomId === rid
-                  ? {
-                      ...prev,
-                      messages: mergeChatMessages(prev.messages, page.items),
-                      total: Math.max(prev.total, page.total),
-                    }
-                  : prev)
-              }
-            }).catch(error => {
-              if (mounted.current && roomLoadSeqRef.current === sequence && activeRoomIdRef.current === rid
-                && error instanceof ApiError && (error.status === 403 || error.status === 404)) revokeRoom(rid)
-            }).finally(() => {
-              if (reconcilingArrivals.current === reconciliation) reconcilingArrivals.current = null
-            })
-          }
         }
       },
       onMessage: (incoming) => {
@@ -531,18 +543,22 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
           pending.items = mergeChatMessages(pending.items, [incoming])
         }
         if (activeRoomIdRef.current === incoming.roomId) {
-          const live = !pending && !reconcilingArrivals.current && prevConnStateRef.current === 'connected'
+          const live = !pending && currentSubscription.current?.roomId === incoming.roomId &&
+            caughtUp.current && prevConnStateRef.current === 'connected'
+          // A live frame can arrive out of order. Only completed history reads
+          // may advance the contiguous recovery boundary.
           setThreadState((prev) => {
-            const base = prev && prev.roomId === incoming.roomId ? prev.messages : []
+            const thread = prev?.roomId === incoming.roomId ? prev : null
+            const base = thread?.messages ?? []
             const merged = mergeChatMessages(base, [incoming])
             return {
               roomId: incoming.roomId,
               messages: merged,
-              arrivals: (live ? markArrival(prev, incoming) : prev)?.arrivals,
-              loaded: prev?.roomId === incoming.roomId ? prev.loaded : false,
-              error: prev?.roomId === incoming.roomId ? prev.error : null,
-              nextPage: prev?.roomId === incoming.roomId ? prev.nextPage : 1,
-              total: prev?.roomId === incoming.roomId ? Math.max(prev.total, merged.length) : merged.length,
+              arrivals: (live ? markArrival(thread, incoming) : thread)?.arrivals,
+              loaded: thread?.loaded ?? false,
+              error: thread?.error ?? null,
+              history: recordLiveRows(thread?.history ?? emptyHistoryProgress,
+                merged.length > base.length ? [incoming.id] : []),
             }
           })
           if (!stickToBottomRef.current) setUnreadBelowRoomId(incoming.roomId)
@@ -577,77 +593,156 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
   }, [composer, currentUserId, refreshInbox, revokeRoom])
 
   useEffect(() => {
-    transportRef.current?.setInboxRooms(rooms.filter(room => typeof room.unreadCount === 'number').map(room => room.roomId))
+    transportRef.current?.setInboxRooms(rooms.filter(room => !room.archived && typeof room.unreadCount === 'number').map(room => room.roomId))
   }, [rooms])
 
-  // Subscribe with the active route and buffer arrivals during the initial history read.
+  useEffect(() => {
+    transportRef.current?.setRoom(liveRoomId)
+    return () => transportRef.current?.setRoom(null)
+  }, [liveRoomId])
+
+  // A timeout can expose retry, never grant readiness.
+  useEffect(() => {
+    if (!waitingForReceipt) return
+    const timer = window.setTimeout(() => setReceiptExpired(true), RECEIPT_TIMEOUT)
+    return () => window.clearTimeout(timer)
+  }, [waitingForReceipt, liveRoomId])
+
+  // Only the initial HTTP snapshot establishes the boundary, never buffered frames.
   useEffect(() => {
     if (!currentUserId) return
-    if (!activeRoomId || revokedRef.current.has(activeRoomId)) {
+    if (!activeRoomId || sessionEndedRef.current || revokedRef.current.has(activeRoomId)) {
       transportRef.current?.setRoom(null)
       return
     }
     const ownerUserId = currentUserId
+    recovery.current = null
     const loadSeq = ++roomLoadSeqRef.current
     const pendingMap = pendingLiveByRoomRef.current
     pendingMap.set(activeRoomId, { ownerUserId, items: [] })
-    transportRef.current?.setRoom(activeRoomId)
 
     const controller = new AbortController()
-    api.chatMessages(activeRoomId, 0, PAGE_SIZE, controller.signal).then(
+    const read = beginHistoryRead(activeRoomId)
+    api.chatMessages(activeRoomId, 0, PAGE_SIZE, controller.signal, archived ? undefined : { afterId: 0 }).then(
       (page) => {
         if (
           controller.signal.aborted
-          || sessionEndedRef.current
+          || sessionEndedRef.current || revokedRef.current.has(activeRoomId)
           || currentUserIdRef.current !== ownerUserId
           || activeRoomIdRef.current !== activeRoomId
           || roomLoadSeqRef.current !== loadSeq
         ) {
           return
         }
+        if (!archived) boundary.current = historyBoundary(page)
         const pending = pendingMap.get(activeRoomId)
         const earlyFrames = pending && pending.ownerUserId === ownerUserId ? pending.items : []
         pendingMap.delete(activeRoomId)
         setThreadState((prev) => {
-          const prior = prev && prev.roomId === activeRoomId ? prev.messages : []
-          const merged = mergeChatMessages(mergeChatMessages(prior, earlyFrames), page.items)
+          const thread = !archived && prev?.roomId === activeRoomId ? prev : null
+          const prior = thread?.messages ?? []
+          const merged = archived ? mergeChatMessages([], page.items) : mergeChatMessages(mergeChatMessages(prior, earlyFrames), page.items)
           return {
             roomId: activeRoomId,
             messages: merged,
             loaded: true,
             error: null,
-            nextPage: 1,
-            total: Math.max(page.total, merged.length),
+            history: recordHistoryPage(thread?.history ?? emptyHistoryProgress, page, read, 0),
           }
         })
       },
+    ).catch(
       (err: unknown) => {
         if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return
-        if (currentUserIdRef.current !== ownerUserId || roomLoadSeqRef.current !== loadSeq) return
+        if (currentUserIdRef.current !== ownerUserId || roomLoadSeqRef.current !== loadSeq ||
+            sessionEndedRef.current || revokedRef.current.has(activeRoomId) || activeRoomIdRef.current !== activeRoomId) return
         if (err instanceof ApiError && err.status === 401) return
         pendingMap.delete(activeRoomId)
-        transportRef.current?.setRoom(null)
         if (err instanceof ApiError && (err.status === 403 || err.status === 404)) {
           revokeRoom(activeRoomId)
           return
         }
-        setThreadState({
-          roomId: activeRoomId,
-          messages: [],
-          loaded: true,
-          error: err instanceof Error ? err.message : 'Unable to open this conversation.',
-          nextPage: 1,
-          total: 0,
-        })
+        const error = err instanceof Error ? err.message : 'Unable to open this conversation.'
+        setThreadState(prev => prev?.roomId === activeRoomId && !archived
+          ? { ...prev, loaded: true, error }
+          : { roomId: activeRoomId, messages: [], loaded: true, error, history: emptyHistoryProgress })
       },
     )
 
     return () => {
       controller.abort()
       pendingMap.delete(activeRoomId)
-      transportRef.current?.setRoom(null)
     }
-  }, [activeRoomId, currentUserId, historyRevision, revokeRoom])
+  }, [activeRoomId, archived, beginHistoryRead, currentUserId, historyRevision, revokeRoom])
+
+  // The broker receipt and initial history can arrive in either order.
+  useEffect(() => {
+    if (!registered || historyLoading) return
+    const rid = registered.roomId
+    const controller = new AbortController()
+    const { signal } = controller
+    const scan = recovery.current ?? new ChatRecovery(boundary.current)
+    recovery.current = scan
+    const current = () => !signal.aborted && currentSubscription.current === registered &&
+      recovery.current === scan && activeRoomIdRef.current === rid &&
+      !sessionEndedRef.current && !revokedRef.current.has(rid)
+    let pageRead: ReturnType<typeof beginHistoryRead>
+    void scan.run(rid, (index, window) => {
+      pageRead = beginHistoryRead(rid)
+      return api.chatMessages(rid, index, PAGE_SIZE, signal, window)
+    }, (page, index) => {
+      if (!current()) return
+      const read = pageRead
+      setThreadState(prev => prev?.roomId === rid ? {
+        ...prev,
+        messages: mergeChatMessages(prev.messages, page.items),
+        history: recordHistoryPage(prev.history, page, read, index),
+      } : prev)
+    }, signal).then(head => {
+      if (!current()) return
+      if (head !== null) {
+        caughtUp.current = true
+        boundary.current = head
+        recovery.current = null
+      }
+      setRecoveryResult({ subscription: registered, complete: head !== null })
+    }).catch(error => {
+      if (!current()) return
+      if (error instanceof ApiError && (error.status === 403 || error.status === 404)) revokeRoom(rid)
+      else setRecoveryResult({ subscription: registered, complete: false })
+    })
+    return () => controller.abort()
+  }, [beginHistoryRead, registered, historyLoading, recoveryRevision, revokeRoom])
+
+  // Resolve ambiguity only when live rows could have filled the last unseen
+  // history rows. One small read per transition coalesces bursts of frames.
+  useEffect(() => {
+    if (!needsHistoryCount || activeRoomId === null || !registered) return
+    const roomId = activeRoomId
+    const controller = new AbortController()
+    const { signal } = controller
+    const current = () => !signal.aborted && activeRoomIdRef.current === roomId &&
+      currentSubscription.current === registered && !sessionEndedRef.current && !revokedRef.current.has(roomId)
+    const timer = window.setTimeout(() => {
+      if (!current()) return
+      const read = beginHistoryRead(roomId)
+      void api.chatMessages(roomId, 0, 1, signal).then(page => {
+        if (!current()) return
+        setThreadState(prev => prev?.roomId === roomId ? {
+          ...prev,
+          messages: mergeChatMessages(prev.messages, page.items),
+          history: recordHistoryPage(prev.history, page, read),
+        } : prev)
+      }).catch(error => {
+        if (current() && error instanceof ApiError && (error.status === 403 || error.status === 404)) revokeRoom(roomId)
+        // Keep manual pagination available when an optional count read fails.
+      })
+    }, HISTORY_COUNT_DELAY)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [activeRoomId, beginHistoryRead, needsHistoryCount, registered, revokeRoom])
 
   // Scroll stabilization: restore scroll position when prepending older history,
   // otherwise keep scrolled to bottom only if reader was near bottom.
@@ -677,10 +772,12 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
   }
 
   async function handleLoadOlder() {
-    if (!activeRoomId || loadingOlder || messages.length >= totalMessages) return
+    if (!activeRoomId || loadingOlder || !olderAvailable) return
     const rid = activeRoomId
     const ownerUserId = currentUserIdRef.current
     const seq = roomLoadSeqRef.current
+    const read = beginHistoryRead(rid)
+    const nextPage = history.nextPage
     setLoadingOlder(true)
     try {
       const page = await api.chatMessages(rid, nextPage, PAGE_SIZE)
@@ -688,6 +785,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
         currentUserIdRef.current !== ownerUserId
         || activeRoomIdRef.current !== rid
         || roomLoadSeqRef.current !== seq
+        || sessionEndedRef.current || revokedRef.current.has(rid)
       ) {
         return
       }
@@ -702,8 +800,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
         ? {
             ...prev,
             messages: mergeChatMessages(prev.messages, page.items),
-            nextPage: prev.nextPage + 1,
-            total: Math.max(prev.total, page.total),
+            history: recordHistoryPage(prev.history, page, read, nextPage),
           }
         : prev)
     } catch (err) {
@@ -762,6 +859,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
       && composer.get(roomId).submission === original
     setCheckingHistory(true)
     setHistoryNotice('')
+    const read = beginHistoryRead(roomId)
     try {
       const page = await api.chatMessages(roomId, 0, PAGE_SIZE)
       if (!isCurrent()) return
@@ -769,7 +867,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
         ? {
             ...previous,
             messages: mergeChatMessages(previous.messages, page.items),
-            total: Math.max(previous.total, page.total),
+            history: recordHistoryPage(previous.history, page, read, 0),
           }
         : previous)
       setHistoryNotice('History checked. Message status is still unconfirmed.')
@@ -784,7 +882,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
 
   async function handleSend(event?: FormEvent) {
     event?.preventDefault()
-    if (!activeRoomId || !ready) return
+    if (!activeRoomId || !ready || archived) return
     const roomId = activeRoomId
     const opening = roomLoadSeqRef.current
     const animateConfirmed = (message: ChatMessageDto) => {
@@ -885,8 +983,10 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
   const isMobileThread = isMobile && Boolean(activeRoomId)
   const showSidebar = !isMobile || !activeRoomId
   const showThread = !isMobile || Boolean(activeRoomId)
-  const badge = connectionBadge(connState)
-  const hasOlder = messages.length < totalMessages
+  const badge = connectionBadge(connState === 'connected' && !synchronized
+    ? (incomplete || historyError || receiptExpired ? 'disconnected' : 'connecting')
+    : connState)
+  const hasOlder = olderAvailable && (archived || !registered || synchronized)
 
   return (
     <AppShell
@@ -1054,22 +1154,22 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                         {activeRoom && <MessageAvatar picture={activeRoom.otherPicture} name={activeRoom.otherName} />}
                         <div style={{ minWidth: 0 }}>
                           <h2 className="app-h3" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {activeRoom ? (
-                              <Link to={`/people/${activeRoom.otherUserId}`} style={{ textDecoration: 'none' }}>
-                                {activeRoom.otherName}
+                            {peerId ? (
+                              <Link to={`/people/${peerId}`} style={{ textDecoration: 'none' }}>
+                                {activeRoom?.otherName}
                               </Link>
                             ) : (
-                              `Room #${activeRoomId}`
+                              activeRoom?.otherName ?? `Room #${activeRoomId}`
                             )}
                           </h2>
-                          <p className="app-caption">Private conversation</p>
-                          {connDetail && (connState === 'reconnecting' || connState === 'disconnected') && (
+                          <p className="app-caption">{archived ? 'Read-only conversation' : 'Private conversation'}</p>
+                          {!archived && connDetail && (connState === 'reconnecting' || connState === 'disconnected') && (
                             <p className="app-caption">{connDetail}</p>
                           )}
                         </div>
                       </div>
 
-                      <div className="btn-row">
+                      {!archived && <div className="btn-row">
                         <span
                           className={`badge ${badge.kind === 'ok' ? 'badge--ok' : badge.kind === 'warm' ? 'badge--warm' : ''}`}
                           aria-label={`Connection status: ${badge.label}`}
@@ -1110,7 +1210,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                             </Button>
                           </>
                         )}
-                      </div>
+                      </div>}
                     </header>
 
                     <div
@@ -1142,19 +1242,20 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                         <StatusBanner kind="danger" title="Could not load message history">
                           <p>Try loading this conversation again.</p>
                           <Button type="button" kind="secondary" onClick={() => {
-                            setThreadState(null)
+                            setThreadState(prev => prev && { ...prev, loaded: false, error: null })
                             setHistoryRevision(value => value + 1)
                           }}>Retry history</Button>
                         </StatusBanner>
                       ) : messages.length === 0 ? (
                         <div className="chat-empty-inline">
-                          <p className="app-muted">No messages yet. Say hello to start planning together.</p>
+                          <p className="app-muted">{archived ? 'There are no messages in this conversation.' : 'No messages yet. Say hello to start planning together.'}</p>
                         </div>
                       ) : (
                         messages.map((msg) => {
                           const mine = msg.senderUserId === currentUserId
+                          const sender = mine ? 'You' : archived ? 'Deleted account' : msg.senderName
                           const imgSrc = msg.type.toUpperCase() === 'IMAGE'
-                            ? safeChatAttachmentUrl(msg.attachmentUrl)
+                            ? safeChatAttachmentUrl(archived ? '/uploads/chat-history/' + msg.roomId + '/' + msg.id : msg.attachmentUrl)
                             : null
 
                           return (
@@ -1165,11 +1266,11 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                             >
                               <ChatBubble mine={mine} arrives={Boolean(threadState?.arrivals?.has(msg.id))}>
                                 <div className="chat-bubble-meta">
-                                  <span>{mine ? 'You' : msg.senderName}</span>
+                                  <span>{sender}</span>
                                   <span>{formatMessageTime(msg.createdAt)}</span>
                                 </div>
                                 {imgSrc ? (
-                                  <MessageImage key={imgSrc} src={imgSrc} sender={mine ? 'you' : msg.senderName} />
+                                  <MessageImage key={imgSrc} src={imgSrc} sender={sender} />
                                 ) : msg.type.toUpperCase() === 'IMAGE' ? (
                                   <p className="chat-bubble-text">[Unavailable image attachment]</p>
                                 ) : (
@@ -1181,6 +1282,21 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                         })
                       )}
                     </div>
+
+                    {(incomplete || (waitingForReceipt && receiptExpired)) && (
+                      <StatusBanner kind="warning">
+                        <p>{incomplete ? 'Some messages may be missing.' : 'Live delivery could not be confirmed.'}</p>
+                        <Button type="button" kind="secondary" size="sm" onClick={() => {
+                          if (incomplete) {
+                            setRecoveryResult(null)
+                            setRecoveryRevision(value => value + 1)
+                          } else {
+                            setReceiptExpired(false)
+                            transportRef.current?.reconnect()
+                          }
+                        }}>{incomplete ? 'Retry history' : 'Reconnect'}</Button>
+                      </StatusBanner>
+                    )}
 
                     {unreadBelow && (
                       <div className="chat-jump-wrap">
@@ -1201,7 +1317,7 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                       </div>
                     )}
 
-                    <form className="chat-composer" onSubmit={(event) => void handleSend(event)}>
+                    {!archived && <form className="chat-composer" onSubmit={(event) => void handleSend(event)}>
                       {sendError && (
                         <StatusBanner kind="danger">
                           <p>{sendError}</p>
@@ -1297,9 +1413,9 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                           {uploadingImage ? 'Sending...' : selectedFile ? 'Send image' : 'Send'}
                         </Button>
                       </div>
-                    </form>
+                    </form>}
 
-                    {discardRequest && (
+                    {!archived && discardRequest && (
                       <DiscardSubmissionDialog rejected={discardRequest.submission.status === 'rejected'} onDecision={confirmed => {
                         const { roomId, submission: original, trigger } = discardRequest
                         setDiscardRequest(null)
@@ -1315,18 +1431,18 @@ function MessagesThread({ currentUserId }: { currentUserId: number }) {
                         document.getElementById('chat-message-input')?.focus()
                       }} />
                     )}
-                    {activeRoom && (
+                    {activeRoom && peerId && (
                       <>
                         <BlockUserDialog
                           open={blockOpen}
-                          userId={activeRoom.otherUserId}
+                          userId={peerId}
                           userName={activeRoom.otherName}
                           onClose={() => setBlockOpen(false)}
-                          onBlocked={() => handleBlockedPeer(activeRoom.otherUserId, activeRoom.otherName)}
+                          onBlocked={() => handleBlockedPeer(peerId, activeRoom.otherName)}
                         />
                         <ReportUserDialog
                           open={reportOpen}
-                          userId={activeRoom.otherUserId}
+                          userId={peerId}
                           userName={activeRoom.otherName}
                           onClose={() => setReportOpen(false)}
                           onReported={() => setSafetyBanner(`Report submitted for ${activeRoom.otherName}.`)}

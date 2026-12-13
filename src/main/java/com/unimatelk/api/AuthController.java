@@ -1,7 +1,9 @@
 package com.unimatelk.api;
 
+import com.unimatelk.identity.AccountSecurity;
 import com.unimatelk.service.AdminAuthorization;
 import com.unimatelk.service.CurrentUserService;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -14,10 +16,13 @@ public class AuthController {
 
     private final CurrentUserService current;
     private final AdminAuthorization authorization;
+    private final ObjectProvider<AccountSecurity> accountSecurity;
 
-    public AuthController(CurrentUserService current, AdminAuthorization authorization) {
+    public AuthController(CurrentUserService current, AdminAuthorization authorization,
+                          ObjectProvider<AccountSecurity> accountSecurity) {
         this.current = current;
         this.authorization = authorization;
+        this.accountSecurity = accountSecurity;
     }
 
     @GetMapping("/api/me")
@@ -34,6 +39,8 @@ public class AuthController {
         out.put("role", dbUser.getRole());
         out.put("status", dbUser.getStatus());
         out.put("approvedAdmin", authorization.isApprovedAdmin(auth, dbUser));
+        var security = accountSecurity.getIfAvailable();
+        if (security != null && security.eligible(dbUser)) out.put("accountSecurity", dbUser.getAuthProvider());
         return out;
     }
 }

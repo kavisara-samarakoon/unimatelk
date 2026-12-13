@@ -24,12 +24,14 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
         String getGoogleSubject();
         Number getIdentityHold();
         Number getEmailVerified();
+        Number getRoommateSeeking();
     }
 
     String ACCOUNT_STATE = """
             select status, credential_version as credentialVersion, email, role,
                 auth_provider as authProvider, google_issuer as googleIssuer, google_subject as googleSubject,
-                (identity_hold + 0) as identityHold, IF(email_verified_at is not null and verified_email = sign_in_email, 1, 0) as emailVerified
+                (identity_hold + 0) as identityHold, IF(email_verified_at is not null and verified_email = sign_in_email, 1, 0) as emailVerified,
+                (roommate_seeking + 0) as roommateSeeking
             from users where id = :id
             """;
 
@@ -62,6 +64,14 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
 
     @Query(value = ACCOUNT_STATE + " for update", nativeQuery = true)
     Optional<AccountState> lockAccountState(@Param("id") long id);
+
+    /** The caller holds the account row lock and has validated the live student session. */
+    @Modifying
+    @Query(value = """
+            UPDATE users SET roommate_seeking = :seeking, account_row_version = account_row_version + 1
+            WHERE id = :id
+            """, nativeQuery = true)
+    void updateRoommateSeeking(@Param("id") long id, @Param("seeking") boolean seeking);
 
     @Query(value = ACCOUNT_STATE + " for share", nativeQuery = true)
     Optional<AccountState> shareAccountState(@Param("id") long id);

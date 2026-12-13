@@ -137,6 +137,12 @@ This document defines the verified backend contract for the React + TypeScript f
 
 ## 4. Discovery and Matching API
 
+### Roommate availability
+
+An eligible student can read their own state with `GET /api/my/roommate-availability`. The response is `{"state":"SEEKING"}` or `{"state":"PAUSED"}`. Use the same endpoint with `PUT`, the identical JSON shape and a valid CSRF header to change it. Existing and new students default to `SEEKING`. The endpoint uses the stable account ID from the session. A change preserves login sessions and lifestyle preference values.
+
+A paused viewer receives an empty roommate feed with `roommateSearchPaused: true`. The same field is false for other feed results. Seeking viewers receive only eligible seeking candidates. Both participants must be seeking to obtain a compatibility explanation. The existing match score and eligibility rules still apply.
+
 #### `GET /api/matches/feed`
 - **Auth**: Authenticated `ACTIVE` user.
 - **Query Parameters** (all optional):

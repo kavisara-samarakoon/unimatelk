@@ -19,7 +19,7 @@ public class AppUser {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true, length = 320)
+    @Column(unique = true, length = 320)
     private String email;
 
     @JsonIgnore
@@ -54,10 +54,17 @@ public class AppUser {
     @Column(nullable = false, length = 20)
     private String status; // ACTIVE / TEMP_BLOCKED / BANNED
 
-    @Column(name = "created_at", nullable = false)
+    @JsonIgnore
+    @Column(name = "roommate_seeking", nullable = false, insertable = false, updatable = false)
+    private boolean roommateSeeking = true;
+
+    @JsonIgnore
+    public boolean isRoommateSeeking() { return roommateSeeking; }
+
+    @Column(name = "created_at")
     private Instant createdAt;
 
-    @Column(name = "last_active_at", nullable = false)
+    @Column(name = "last_active_at")
     private Instant lastActiveAt;
 
     // ✅ NEW: local auth support
@@ -65,7 +72,7 @@ public class AppUser {
     @Column(name = "password_hash", length = 255)
     private String passwordHash; // null for Google-only accounts
 
-    @Column(name = "auth_provider", nullable = false, length = 20)
+    @Column(name = "auth_provider", length = 20)
     private String authProvider = "GOOGLE"; // GOOGLE or LOCAL
 
     @JsonIgnore
@@ -105,6 +112,9 @@ public class AppUser {
     public long getCredentialVersion() { return credentialVersion; }
     public Instant getCredentialsChangedAt() { return credentialsChangedAt; }
 
+    @JsonIgnore
+    public long persistedRowVersion() { return accountRowVersion; }
+
     public String getSignInEmail() { return signInEmail; }
 
     @JsonIgnore
@@ -123,6 +133,13 @@ public class AppUser {
 
     public void replacePassword(String passwordHash, Instant changedAt) {
         this.passwordHash = passwordHash;
+        this.credentialsChangedAt = changedAt;
+        revokeCredentials();
+    }
+
+    public void changeVerifiedEmail(String normalizedEmail, Instant changedAt) {
+        this.email = normalizedEmail;
+        verifyMailbox(normalizedEmail, changedAt);
         this.credentialsChangedAt = changedAt;
         revokeCredentials();
     }

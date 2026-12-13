@@ -10,6 +10,7 @@ import java.util.regex.Pattern;
 final class VerificationTokens {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final Pattern ENCODING = Pattern.compile("[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]");
+    private static final String EMAIL_CHANGE_PREFIX = "ec1.";
 
     private VerificationTokens() {}
 
@@ -21,6 +22,13 @@ final class VerificationTokens {
 
     static boolean valid(String token) {
         return token != null && ENCODING.matcher(token).matches();
+    }
+
+    static String createEmailChange() { return EMAIL_CHANGE_PREFIX + create(); }
+
+    static boolean validEmailChange(String token) {
+        return token != null && token.length() == 47 && token.startsWith(EMAIL_CHANGE_PREFIX)
+                && valid(token.substring(EMAIL_CHANGE_PREFIX.length()));
     }
 
     static byte[] digest(String token) {

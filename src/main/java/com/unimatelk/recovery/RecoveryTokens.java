@@ -1,6 +1,7 @@
 package com.unimatelk.recovery;
 
 import com.unimatelk.domain.AppUser;
+import com.unimatelk.identity.IdentityRegistrationLock;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.LocalPasswordPolicy;
 import com.unimatelk.security.AccountRevocation;
@@ -35,6 +36,7 @@ public class RecoveryTokens {
     private final Duration ttl;
     private final RecoveryCutover cutover;
     @Autowired private ApplicationEventPublisher events;
+    @Autowired(required = false) private IdentityRegistrationLock registration;
     private final SecureRandom random = new SecureRandom();
     private final BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
 
@@ -52,18 +54,26 @@ public class RecoveryTokens {
 
     @Transactional
     public Optional<Delivery> issue(String email, Instant requestedAt) {
-        return issueInternal(email, requestedAt, null);
+        return issueInternal(email, requestedAt, null, null);
     }
 
     @Transactional
     public Optional<Delivery> issue(String email, Instant requestedAt, boolean generation) {
-        return issueInternal(email, requestedAt, generation);
+        return issueInternal(email, requestedAt, generation, null);
     }
 
-    private Optional<Delivery> issueInternal(String email, Instant requestedAt, Boolean generation) {
+    @Transactional
+    public Optional<Delivery> issue(String email, Instant requestedAt, boolean generation, long closureEpoch) {
+        return issueInternal(email, requestedAt, generation, closureEpoch);
+    }
+
+    Long closureEpoch() { return registration == null ? null : registration.generation(); }
+
+    private Optional<Delivery> issueInternal(String email, Instant requestedAt, Boolean generation, Long closureEpoch) {
         Instant cutoff = cutover == null ? null : cutover.lock();
         if (generation != null && generation != (cutoff != null)) return Optional.empty();
         if (cutoff != null && !requestedAt.isAfter(cutoff)) return Optional.empty();
+        if (closureEpoch != null && registration.lock() != closureEpoch) return Optional.empty();
         var account = (cutoff == null ? users.lockForRecoveryByEmail(email)
                 : users.findRecoveryIdBySignInEmail(email).flatMap(users::lockById))
                 .orElse(null);

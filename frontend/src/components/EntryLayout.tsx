@@ -58,8 +58,8 @@ function EntryWaves() {
   )
 }
 
-export function EntryLayout({ kind, actions, children, standalone = false }: {
-  kind: EntryKind; actions?: ReactNode; children: ReactNode; standalone?: boolean
+export function EntryLayout({ kind, actions, children, standalone = false, brandOnly = false }: {
+  kind: EntryKind; actions?: ReactNode; children: ReactNode; standalone?: boolean; brandOnly?: boolean
 }) {
   const theme = useTheme()
   const entry = content[kind]
@@ -80,11 +80,13 @@ export function EntryLayout({ kind, actions, children, standalone = false }: {
           <Link to="/" reloadDocument={standalone} className="entry-brand" aria-label="UniMateLK home">
             <BrandWordmark />
           </Link>
-          <p className="entry-story">{entry.heading}<span>{entry.accent}</span></p>
-          <p className="entry-description">{entry.detail}</p>
-          <ul className="entry-benefits">
-            {entry.benefits.map(benefit => <li key={benefit}>{benefit}</li>)}
-          </ul>
+          {!brandOnly && <>
+            <p className="entry-story">{entry.heading}<span>{entry.accent}</span></p>
+            <p className="entry-description">{entry.detail}</p>
+            <ul className="entry-benefits">
+              {entry.benefits.map(benefit => <li key={benefit}>{benefit}</li>)}
+            </ul>
+          </>}
         </div>
         {children}
       </main>

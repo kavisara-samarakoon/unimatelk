@@ -49,20 +49,27 @@ import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.time.Clock;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import static com.unimatelk.security.GoogleAccountPrincipal.ISSUER;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.security.web.context.HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY;
@@ -72,6 +79,9 @@ import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppC
 
 @SpringBootTest(properties = {
         "app.identity.mode=enforcing", "app.identity.base-url=https://app.example.invalid",
+        "app.approved-admin-account-ids=195002",
+        "app.identity.reenrollment.active-key=1",
+        "app.identity.reenrollment.keys=1:c3ludGhldGljLWFjYy1jLXRlc3Qta2V5LW9ubmx5LTMyLWJ5dGVz",
         "spring.jpa.show-sql=false"
 })
 @ContextConfiguration(initializers = B02MySqlIntegrationTest.DisposableDatabaseGuard.class)
@@ -84,6 +94,9 @@ class AuthEGoogleMySqlIntegrationTest {
     private static final String CALLBACK = "/login/oauth2/code/google";
     private static final String RESULT = "/welcome/signin?google=";
     private static final String CLIENT_ID = "synthetic-oidc-client";
+    private static final long STAFF_ID = 195002;
+    private static final String STAFF_EMAIL = "synthetic-staff-authe@example.invalid";
+    private static final String STAFF_PASSWORD = "Synthetic-auth-e-staff-fixture!";
 
     @TestConfiguration(proxyBeanMethods = false)
     static class Fixture {
@@ -97,6 +110,13 @@ class AuthEGoogleMySqlIntegrationTest {
                 }
                 flyway.migrate();
                 jdbc.update("UPDATE auth_identity_cutover SET enforcement_at=UTC_TIMESTAMP(3) WHERE id=1 AND enforcement_at IS NULL");
+                jdbc.update("""
+                        INSERT IGNORE INTO users (id,email,name,role,status,auth_provider,password_hash,
+                            verified_email,email_verified_at,email_verification_method)
+                        VALUES (?,?,'Synthetic Staff','ADMIN','ACTIVE','LOCAL',?,?,UTC_TIMESTAMP(3),'MAILBOX')
+                        """, STAFF_ID, STAFF_EMAIL, new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder()
+                        .encode(STAFF_PASSWORD), STAFF_EMAIL);
+                jdbc.update("INSERT IGNORE INTO auth_staff_approval(account_id) VALUES (?)", STAFF_ID);
             };
         }
 
@@ -117,11 +137,14 @@ class AuthEGoogleMySqlIntegrationTest {
     @Autowired AppProps appProps;
     @Autowired CurrentUserService currentUser;
     @MockitoBean(name = "verificationMailer") VerificationMailer verificationMailer;
+    @MockitoBean(name = "accountDeletionClock") Clock deletionClock;
     private MockMvc mvc;
 
     @BeforeEach
     void setup() {
         mvc = webAppContextSetup(context).apply(springSecurity()).build();
+        when(deletionClock.instant()).thenAnswer(call -> Instant.now());
+        when(deletionClock.millis()).thenAnswer(call -> System.currentTimeMillis());
     }
 
     @AfterAll
@@ -283,6 +306,228 @@ class AuthEGoogleMySqlIntegrationTest {
                 .content("{\"sleepSchedule\":2}")).andExpect(status().isUnauthorized());
         assertThrows(AccessDeniedException.class, () -> currentUser.requireExistingActiveSessionUser(authentication));
         assertEquals(1, count("SELECT COUNT(*) FROM preferences WHERE user_id=? AND sleep_schedule=3", id));
+    }
+
+    @Test
+    void googleStudentCanRevokeAllSessionsAndReturnThroughTheSameBinding() throws Exception {
+        String subject = UUID.randomUUID().toString();
+        String email = "security-" + subject + "@gmail.com";
+        var first = begin(null);
+        var second = begin(null);
+        for (var session : List.of(first, second)) {
+            assertEquals(RESULT + "success", callback(session, subject, email, null, true, session.nonce())
+                    .getResponse().getRedirectedUrl());
+        }
+        long id = principal(first).accountId();
+        long version = principal(first).credentialVersion();
+        assertEquals(id, principal(second).accountId());
+        mvc.perform(get("/api/me").session(first.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.accountSecurity").value("GOOGLE"));
+        mvc.perform(get("/api/my/roommate-availability").session(first.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("SEEKING"));
+        mvc.perform(put("/api/my/roommate-availability").session(first.session()).with(csrf()).contentType("application/json")
+                .content("{\"state\":\"PAUSED\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("PAUSED"));
+        mvc.perform(get("/api/my/roommate-availability").session(second.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("PAUSED"));
+        mvc.perform(get("/api/auth/email-change").session(first.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentEmail").value(email))
+                .andExpect(jsonPath("$.verified").value(true))
+                .andExpect(jsonPath("$.changeAvailable").value(false));
+        mvc.perform(post("/api/auth/email-change/request").session(first.session()).with(csrf()).contentType("application/json")
+                .content("""
+                        {"newEmail":"other@example.invalid", "currentPassword":"Synthetic-1"}
+                        """)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/auth/email-change/confirm").session(first.session()).with(csrf()).contentType("application/json")
+                .content("""
+                        {"token":"ec1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "currentPassword":"Synthetic-1"}
+                        """)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/auth/change-password").session(first.session()).with(csrf()).contentType("application/json")
+                .content("""
+                        {"currentPassword":"Synthetic-1", "newPassword":"Synthetic-2", "confirmPassword":"Synthetic-2"}
+                        """)).andExpect(status().isForbidden());
+        mvc.perform(post("/api/auth/logout-all").session(first.session())).andExpect(status().isForbidden());
+        assertEquals(version, count("SELECT credential_version FROM users WHERE id=?", id));
+        mvc.perform(post("/api/auth/logout-all").session(first.session()).with(csrf())).andExpect(status().isNoContent());
+        assertTrue(first.session().isInvalid());
+        mvc.perform(get("/api/my/prefs").session(second.session())).andExpect(status().isUnauthorized());
+        assertTrue(second.session().isInvalid());
+        assertEquals(1, count("""
+                SELECT COUNT(*) FROM users WHERE id=? AND google_issuer=? AND google_subject=? AND auth_provider='GOOGLE'
+                  AND status='ACTIVE' AND password_hash IS NULL AND credential_version=?
+                """, id, ISSUER, subject, version + 1));
+        var fresh = begin(null);
+        assertEquals(RESULT + "success", callback(fresh, subject, email, null, true, fresh.nonce())
+                .getResponse().getRedirectedUrl());
+        assertEquals(id, principal(fresh).accountId());
+        assertEquals(version + 1, principal(fresh).credentialVersion());
+    }
+
+    @Test
+    void googleEnrollmentCanWinAnEmailChangeDestinationWithoutLinkingAccounts() throws Exception {
+        String subject = UUID.randomUUID().toString();
+        String target = "email-change-" + subject + "@gmail.com";
+        String old = "email-change-" + subject + "@example.invalid";
+        String password = "Synthetic-email-change-password";
+        String hash = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode(password);
+        jdbc.update("""
+                INSERT INTO users(email,name,role,status,auth_provider,password_hash,verified_email,email_verified_at,email_verification_method)
+                VALUES (?,'Synthetic local','STUDENT','ACTIVE','LOCAL',?,?,UTC_TIMESTAMP(3),'MAILBOX')
+                """, old, hash, old);
+        long localId = count("SELECT id FROM users WHERE sign_in_email=?", old);
+        var login = mvc.perform(post("/api/auth/login").with(csrf()).contentType("application/json")
+                .content("""
+                        {"email":"%s","password":"%s"}
+                        """.formatted(old, password))).andExpect(status().isOk()).andReturn();
+        var localSession = (MockHttpSession) login.getRequest().getSession(false);
+        var links = new LinkedBlockingQueue<URI>();
+        doAnswer(call -> {
+            links.add(call.getArgument(1));
+            return null;
+        }).when(verificationMailer).sendEmailChangeLink(eq(target), any());
+        mvc.perform(post("/api/auth/email-change/request").session(localSession).with(csrf()).contentType("application/json")
+                .content("""
+                        {"newEmail":"%s","currentPassword":"%s"}
+                        """.formatted(target, password))).andExpect(status().isAccepted());
+        var link = links.poll(5, TimeUnit.SECONDS);
+        assertNotNull(link);
+        var flow = begin(null);
+        assertEquals(RESULT + "success", callback(flow, subject, target, null, true, flow.nonce())
+                .getResponse().getRedirectedUrl());
+        assertNotEquals(localId, principal(flow).accountId());
+        mvc.perform(post("/api/auth/email-change/confirm").session(localSession).with(csrf()).contentType("application/json")
+                .content("""
+                        {"token":"%s","currentPassword":"%s"}
+                        """.formatted(link.getFragment().substring("token=".length()), password)))
+                .andExpect(status().isConflict());
+        assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND sign_in_email=? AND password_hash=?", localId, old, hash));
+        assertEquals(1, count("SELECT COUNT(*) FROM users WHERE google_subject=? AND sign_in_email=? AND password_hash IS NULL", subject, target));
+    }
+
+    @Test
+    void googleDeletionBindsMailboxProofToInitiatingSessionAndInvalidatesOrdinarySignIn() throws Exception {
+        String subject = UUID.randomUUID().toString();
+        String email = "close-" + subject + "@gmail.com";
+        var first = googleStudent(subject, email);
+        var peer = googleStudent(subject, email);
+        var outsider = googleStudent(UUID.randomUUID().toString(), "outside-" + subject + "@gmail.com");
+        long id = principal(first).accountId();
+        var priorSignIn = begin(null);
+        mvc.perform(post(DELETE_GOOGLE + "/request").session(first.session()).contentType("application/json")
+                .content("{\"acknowledgement\":\"DELETE\"}")).andExpect(status().isForbidden());
+        String token = deletionLink(first, email);
+        mvc.perform(post(DELETE_GOOGLE + "/request").session(first.session()).with(csrf()).contentType("application/json")
+                .content("{\"acknowledgement\":\"DELETE\"}")).andExpect(status().isTooManyRequests());
+        mvc.perform(get(DELETE_GOOGLE + "/confirm").session(first.session())).andExpect(status().isMethodNotAllowed());
+        mvc.perform(post(DELETE_GOOGLE + "/confirm").session(first.session()).contentType("application/json")
+                .content(confirmation(token))).andExpect(status().isForbidden());
+        confirmDeletion(peer, token, 400);
+        confirmDeletion(outsider, token, 400);
+        confirmDeletion(first, token.substring(4), 400);
+        assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND status='ACTIVE'", id));
+        confirmDeletion(first, token, 204);
+        assertTrue(first.session().isInvalid());
+        mvc.perform(get("/api/me").session(peer.session())).andExpect(status().isUnauthorized());
+        assertEquals(1, count("""
+                SELECT COUNT(*) FROM users WHERE id=? AND status='DELETED' AND email IS NULL
+                  AND google_issuer IS NULL AND google_subject IS NULL AND verified_email IS NULL
+                """, id));
+        assertEquals(RESULT + "failed", callback(priorSignIn, subject, email, null, true, priorSignIn.nonce())
+                .getResponse().getRedirectedUrl());
+        var registered = googleStudent(subject, email);
+        assertNotEquals(id, principal(registered).accountId());
+        confirmDeletion(registered, token, 400);
+    }
+
+    @Test
+    void googleDeletionProofExpiresAndCannotSurviveRevocationOrRestriction() throws Exception {
+        String subject = UUID.randomUUID().toString();
+        String email = "expire-" + subject + "@gmail.com";
+        var first = googleStudent(subject, email);
+        long id = principal(first).accountId();
+        Instant now = Instant.now();
+        when(deletionClock.instant()).thenReturn(now);
+        String expired = deletionLink(first, email);
+        when(deletionClock.instant()).thenReturn(now.plusSeconds(601));
+        confirmDeletion(first, expired, 400);
+        String current = deletionLink(first, email);
+        confirmDeletion(first, expired, 400);
+        var other = googleStudent(subject, email);
+        mvc.perform(post("/api/auth/logout-all").session(other.session()).with(csrf())).andExpect(status().isNoContent());
+        confirmDeletion(first, current, 401);
+        var fresh = googleStudent(subject, email);
+        confirmDeletion(fresh, current, 400);
+        String restricted = deletionLink(fresh, email);
+        jdbc.update("UPDATE users SET status='TEMP_BLOCKED' WHERE id=?", id);
+        confirmDeletion(fresh, restricted, 403);
+        jdbc.update("UPDATE users SET status='ACTIVE', credential_version=credential_version+2 WHERE id=?", id);
+        confirmDeletion(fresh, restricted, 401);
+        assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND status='ACTIVE'", id));
+    }
+
+    @Test
+    void googleHoldAppliesToExactSubjectEvenWhenItsVerifiedEmailChanges() throws Exception {
+        String subject = UUID.randomUUID().toString();
+        String email = "held-" + subject + "@gmail.com";
+        String alternate = "other-held-" + subject + "@gmail.com";
+        var account = googleStudent(subject, email);
+        long id = principal(account).accountId();
+        jdbc.update("INSERT INTO moderation_cases (reported_user_id,status) VALUES (?,'OPEN')", id);
+        long caseId = count("SELECT id FROM moderation_cases WHERE reported_user_id=?", id);
+        var login = mvc.perform(post("/api/auth/login").with(csrf()).contentType("application/json")
+                .content("""
+                        {"email":"%s","password":"%s"}
+                        """.formatted(STAFF_EMAIL, STAFF_PASSWORD))).andExpect(status().isOk()).andReturn();
+        var staff = (MockHttpSession) login.getRequest().getSession(false);
+        String hold = "/api/admin/cases/" + caseId + "/reenrollment-hold";
+        mvc.perform(post(hold).session(staff).with(csrf()).contentType("application/json")
+                .content("{\"reason\":\"Synthetic Google case decision\"}")).andExpect(status().isNoContent());
+        assertEquals(2, count("SELECT COUNT(*) FROM auth_reenrollment_hold WHERE case_id=? AND created_by=?", caseId, STAFF_ID));
+        confirmDeletion(account, deletionLink(account, email), 204);
+        var blocked = begin(null);
+        assertEquals(RESULT + "failed", callback(blocked, subject, alternate, null, true, blocked.nonce())
+                .getResponse().getRedirectedUrl());
+        assertEquals(0, count("SELECT COUNT(*) FROM users WHERE google_subject=? OR sign_in_email=?", subject, alternate));
+        mvc.perform(post(hold + "/release").session(staff).with(csrf()).contentType("application/json")
+                .content("{\"reason\":\"Synthetic staff release\"}")).andExpect(status().isNoContent());
+        assertEquals(2, count("""
+                SELECT COUNT(*) FROM auth_reenrollment_hold WHERE case_id=? AND released_by=? AND identifier_digest IS NULL
+                """, caseId, STAFF_ID));
+        assertNotEquals(id, principal(googleStudent(subject, alternate)).accountId());
+    }
+
+    private static final String DELETE_GOOGLE = "/api/auth/account-deletion/google";
+
+    private Flow googleStudent(String subject, String email) throws Exception {
+        var flow = begin(null);
+        assertEquals(RESULT + "success", callback(flow, subject, email, null, true, flow.nonce())
+                .getResponse().getRedirectedUrl());
+        return flow;
+    }
+
+    private String deletionLink(Flow flow, String email) throws Exception {
+        var links = new LinkedBlockingQueue<URI>();
+        doAnswer(call -> {
+            links.add(call.getArgument(1));
+            return null;
+        }).when(verificationMailer).sendDeletionLink(eq(email), any());
+        mvc.perform(post(DELETE_GOOGLE + "/request").session(flow.session()).with(csrf()).contentType("application/json")
+                .content("{\"acknowledgement\":\"DELETE\"}")).andExpect(status().isAccepted());
+        var link = links.poll(5, TimeUnit.SECONDS);
+        assertNotNull(link);
+        assertEquals("https", link.getScheme());
+        assertEquals("/welcome/confirm-account-deletion", link.getPath());
+        assertTrue(link.getFragment().startsWith("token=dc1."));
+        return link.getFragment().substring("token=".length());
+    }
+
+    private void confirmDeletion(Flow flow, String token, int outcome) throws Exception {
+        mvc.perform(post(DELETE_GOOGLE + "/confirm").session(flow.session()).with(csrf()).contentType("application/json")
+                .content(confirmation(token))).andExpect(status().is(outcome));
+    }
+
+    private static String confirmation(String token) {
+        return "{\"token\":\"" + token + "\",\"acknowledgement\":\"DELETE\"}";
     }
 
     private long count(String sql, Object... args) {
