@@ -157,6 +157,7 @@ record ReleaseMigrationTarget(String environment, String targetReference, String
 
     Connection admitConnection(Connection connection, ReleaseOperation operation) throws SQLException {
         try {
+            operation.verifyStillAdmitted();
             verify(connection);
             operation.verifyStillAdmitted();
             return connection;

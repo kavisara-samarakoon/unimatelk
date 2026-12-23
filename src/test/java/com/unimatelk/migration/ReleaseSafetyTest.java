@@ -79,14 +79,27 @@ class ReleaseSafetyTest {
     }
 
     @Test
-    void authorityChangeAfterTargetValidationClosesTheConnection() throws Exception {
+    void invalidationDuringHandshakeClosesTheConnectionBeforeTargetProbes() throws Exception {
         var target = mock(ReleaseMigrationTarget.class);
         var connection = mock(Connection.class);
         var operation = mock(ReleaseOperation.class);
         when(target.admitConnection(connection, operation)).thenCallRealMethod();
         doThrow(reject("ADMISSION", "AUTHORITY_MISMATCH")).when(operation).verifyStillAdmitted();
         assertThrows(Rejected.class, () -> target.admitConnection(connection, operation));
+        verify(target, never()).verify(connection);
+        verify(connection).close();
+    }
+
+    @Test
+    void authorityChangeAfterTargetValidationClosesTheConnection() throws Exception {
+        var target = mock(ReleaseMigrationTarget.class);
+        var connection = mock(Connection.class);
+        var operation = mock(ReleaseOperation.class);
+        when(target.admitConnection(connection, operation)).thenCallRealMethod();
+        doNothing().doThrow(reject("ADMISSION", "AUTHORITY_MISMATCH")).when(operation).verifyStillAdmitted();
+        assertThrows(Rejected.class, () -> target.admitConnection(connection, operation));
         var ordered = inOrder(target, operation, connection);
+        ordered.verify(operation).verifyStillAdmitted();
         ordered.verify(target).verify(connection);
         ordered.verify(operation).verifyStillAdmitted();
         ordered.verify(connection).close();
