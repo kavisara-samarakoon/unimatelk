@@ -2,18 +2,14 @@ package com.unimatelk.migration;
 
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
-import org.flywaydb.core.api.MigrationInfo;
-import org.flywaydb.core.api.MigrationState;
 import org.flywaydb.core.api.MigrationVersion;
 import org.flywaydb.core.api.callback.Callback;
 import org.flywaydb.core.api.callback.Context;
 import org.flywaydb.core.api.callback.Event;
 import org.flywaydb.core.api.logging.Log;
 import org.flywaydb.core.api.logging.LogCreator;
-import org.flywaydb.core.api.output.ValidateResult;
 import org.flywaydb.core.internal.exception.FlywayMigrateException;
 
-import javax.sql.DataSource;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.ByteBuffer;
@@ -27,18 +23,16 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.SQLException;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 
+import static com.unimatelk.migration.MigrationHistory.*;
 import static com.unimatelk.migration.MigrationTarget.Rejected;
 
 /** Invoked as a separate process. It does not create a Spring application context. */
 public final class MigrationRunner {
     static final String FLYWAY_VERSION = "11.14.1";
-    private static final String LOCATION = "classpath:db/migration";
-    private static final String TABLE = "flyway_schema_history";
 
     private MigrationRunner() {
     }
@@ -84,7 +78,7 @@ public final class MigrationRunner {
         String resultLine;
         try (journal) {
             attempt.record("current=" + label(target.current()) + " target=" + target.target());
-            DataSource dataSource = target.dataSource(id -> out.printf("Verified MySQL connection id=%d%n", id));
+            var dataSource = target.dataSource(id -> out.printf("Verified MySQL connection id=%d%n", id));
             Flyway flyway = Flyway.configure().dataSource(dataSource).locations(LOCATION)
                     .schemas(target.schema()).defaultSchema(target.schema()).table(TABLE)
                     .target(target.target()).createSchemas(false).baselineOnMigrate(false).cleanDisabled(true)
@@ -92,7 +86,7 @@ public final class MigrationRunner {
                     .validateOnMigrate(true).ignoreMigrationPatterns("versioned:pending")
                     .connectRetries(0).loggers(QuietFlywayLog.class.getName()).callbacks(attempt).load();
 
-            History before = readHistory(flyway, target);
+            History before = readHistory(flyway, target.target());
             if (!java.util.Objects.equals(before.current(), target.current())) {
                 throw new Rejected("Expected current version " + label(target.current()) + ", found " + label(before.current()) + ".");
             }
@@ -106,7 +100,7 @@ public final class MigrationRunner {
 
             attempt.expected = before.pending();
             var result = flyway.migrate();
-            History after = readHistory(flyway, target);
+            History after = readHistory(flyway, target.target());
             verifyValidation(flyway.validateWithResult());
             if (!result.success || result.migrationsExecuted != before.pending().size()
                     || !target.target().equals(after.current()) || !after.pending().isEmpty()
@@ -125,67 +119,6 @@ public final class MigrationRunner {
             }
         }
         out.println(resultLine);
-    }
-
-    private static History readHistory(Flyway flyway, MigrationTarget target) {
-        List<MigrationInfo> migrations = Arrays.stream(flyway.info().all()).sorted().toList();
-        var applied = new ArrayList<Applied>();
-        var pending = new ArrayList<MigrationVersion>();
-        boolean unapplied = false;
-        boolean knownTarget = false;
-        for (MigrationInfo migration : migrations) {
-            MigrationVersion version = migration.getVersion();
-            if (version == null || !migration.getType().name().equals("SQL")) {
-                throw new Rejected("Migration history contains an unexpected non-versioned SQL entry or a baseline.");
-            }
-            knownTarget |= version.equals(target.target());
-            MigrationState state = migration.getState();
-            if (state == MigrationState.SUCCESS && !unapplied && version.compareTo(target.target()) <= 0
-                    && Integer.valueOf(applied.size() + 1).equals(migration.getInstalledRank())
-                    && migration.getAppliedChecksum() != null && migration.isChecksumMatching()) {
-                applied.add(new Applied(version, migration.getInstalledRank(), migration.getAppliedChecksum(),
-                        migration.getScript(), migration.getDescription(), migration.getInstalledBy()));
-            } else if (state == MigrationState.PENDING && version.compareTo(target.target()) <= 0) {
-                unapplied = true;
-                pending.add(version);
-            } else if (state == MigrationState.ABOVE_TARGET && version.compareTo(target.target()) > 0) {
-                unapplied = true;
-            } else {
-                throw new Rejected("Unexpected migration history at " + label(version) + " (" + state
-                        + "). Inspect the schema and Flyway history.");
-            }
-        }
-        if (!knownTarget) {
-            throw new Rejected("The requested target version is absent from the packaged migrations.");
-        }
-        return new History(List.copyOf(applied), List.copyOf(pending));
-    }
-
-    private static void verifyValidation(ValidateResult result) {
-        if (!result.validationSuccessful) {
-            throw new Rejected("Flyway validation failed. Inspect the existing history and packaged migration checksums.");
-        }
-    }
-
-    private static void verifyEmptyApplicationSchema(DataSource dataSource, String schema) throws SQLException {
-        try (var connection = dataSource.getConnection();
-             var query = connection.prepareStatement("""
-                     SELECT (SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME<>?)
-                          + (SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=?)
-                          + (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=?)
-                          + (SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA=?)
-                     """)) {
-            query.setString(1, schema);
-            query.setString(2, TABLE);
-            query.setString(3, schema);
-            query.setString(4, schema);
-            query.setString(5, schema);
-            try (var row = query.executeQuery()) {
-                if (!row.next() || row.getInt(1) != 0) {
-                    throw new Rejected("An empty Flyway checkpoint contains application objects. Inspect for partial DDL before retrying.");
-                }
-            }
-        }
     }
 
     private static void reportFailure(Exception failure, PrintStream err) {
@@ -237,30 +170,12 @@ public final class MigrationRunner {
         return null;
     }
 
-    private static void verifyFlywayVersion() throws IOException {
-        try (var version = Flyway.class.getResourceAsStream("/org/flywaydb/core/internal/version.txt")) {
-            if (version == null || !FLYWAY_VERSION.equals(new String(version.readAllBytes(), StandardCharsets.UTF_8).strip())) {
-                throw new Rejected("The packaged Flyway version must be " + FLYWAY_VERSION + ".");
-            }
-        }
-    }
-
-    private static String label(MigrationVersion version) {
+    static String label(MigrationVersion version) {
         if (version == null) {
             return "empty";
         }
         String text = version.getVersion();
         return text.matches("[0-9]+(?:\\.[0-9]+)*") ? text : "unrecognized";
-    }
-
-    private record Applied(MigrationVersion version, int rank, int checksum, String script, String description,
-                           String installedBy) {
-    }
-
-    private record History(List<Applied> applied, List<MigrationVersion> pending) {
-        MigrationVersion current() {
-            return applied.isEmpty() ? null : applied.getLast().version();
-        }
     }
 
     private static final class AttemptFailure extends RuntimeException {
@@ -307,16 +222,9 @@ public final class MigrationRunner {
                 throw new Rejected("The active Flyway migration differs from the validated plan.");
             }
             try (var statement = context.getConnection().createStatement()) {
-                // Separate the SELECT permission check from the locking read's additional permission.
-                try (var rows = statement.executeQuery("SELECT installed_rank FROM " + TABLE)) {
-                    while (rows.next()) {
-                        // Fully consume the read before sending the locking query.
-                    }
-                }
-                try (var rows = statement.executeQuery("SELECT installed_rank FROM " + TABLE + " FOR UPDATE")) {
-                    while (rows.next()) {
-                        // Keep the locks in Flyway's transaction.
-                    }
+                readRanks(statement, false);
+                try {
+                    readRanks(statement, true);
                 } catch (SQLException denied) {
                     historyLockDenied = "42000".equals(denied.getSQLState())
                             && (denied.getErrorCode() == 1142 || denied.getErrorCode() == 1143);
