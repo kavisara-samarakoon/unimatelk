@@ -1,0 +1,24 @@
+[Unit]
+Description=UniMateLK reviewed first-install migration
+ConditionArchitecture=x86-64
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IS /opt/unimatelk-first-install/first-install.pyz apply
+ExecStopPost=/usr/bin/python3 -IS /opt/unimatelk-first-install/first-install.pyz contain
+Restart=no
+RuntimeMaxSec=600
+TimeoutStopSec=75
+KillMode=control-group
+KillSignal=SIGKILL
+OOMPolicy=stop
+MemoryMax=240M
+TasksMax=48
+LimitCORE=0
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/unimatelk-first-install
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
