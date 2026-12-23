@@ -946,8 +946,7 @@ def validate_seal(intent, base, seal):
             and isinstance(proposal["reservation"], str) and isinstance(proposal["enrollment"], str),
             "CLOSURE_PENDING")
     started, confirmed = seal["checkedBeforeNs"], seal["confirmedAtNs"]
-    require(0 < started <= confirmed < proposal["validUntil"] * NANOSECONDS
-            and confirmed <= time.time_ns(), "CLOSURE_PENDING")
+    require(0 < started <= confirmed < proposal["validUntil"] * NANOSECONDS, "CLOSURE_PENDING")
 
     reservation_raw = proposal["reservation"].encode("utf-8")
     enrollment_raw = proposal["enrollment"].encode("utf-8")
@@ -1001,6 +1000,7 @@ def committed_closure(intent, raw):
         closure = validate_seal(intent, base, seal)
         os.fsync(stream.fileno())
     sync_directory(intent.seal.parent)
+    require(closure["confirmedAtNs"] <= time.time_ns(), "CLOSURE_PENDING")
     return closure
 
 
@@ -1052,6 +1052,14 @@ def publish_closure(intent, proposal, db, freshness):
             provisional.unlink()
 
 
+def clear_publication(attempt):
+    authority = gate.ROOT / "operation.json"
+    if os.path.lexists(authority):
+        require(read(authority) == attempt.raw, "AUTHORITY_MISMATCH")
+        authority.unlink()
+    sync_directory(authority.parent)
+
+
 def close(attempt):
     freshness = ClosureFreshness()
     intent_path = closure_intent_path(attempt.id)
@@ -1059,7 +1067,9 @@ def close(attempt):
     if intent is not None:
         require(intent.receipt["authoritySha256"] == attempt.digest, "CLOSURE_PENDING")
         if os.path.lexists(intent.seal):
-            committed_closure(intent, ledger[1])
+            closure = committed_closure(intent, ledger[1])
+            clear_publication(attempt)
+            require(closure["confirmedAtNs"] <= time.time_ns(), "CLOSURE_PENDING")
             return
     paths, raw, active, previous, records, db, denied_at = containment_context(attempt, freshness.validity, ledger=ledger)
     envelope = independent(gate.AUDIT / "closure-review" / (attempt.id + ".json"), attempt.digest,
@@ -1109,11 +1119,7 @@ def close(attempt):
             os.fsync(stream.fileno())
         sync_directory(intent_path.parent)
     freshness.check()
-    authority = gate.ROOT / "operation.json"
-    if os.path.lexists(authority):
-        require(read(authority) == attempt.raw, "AUTHORITY_MISMATCH")
-        authority.unlink()
-    sync_directory(authority.parent)
+    clear_publication(attempt)
     for name in ("password", "tls-client.cnf"):
         path = attempt.directory / name
         if os.path.lexists(path):
@@ -1126,6 +1132,8 @@ def close(attempt):
                 "invalidatedAt": int(denied_at), "validUntil": int(min(freshness.validity)),
                 "beforeSchemaSha256": checkpoint["schemaBefore"]}
     publish_closure(intent, proposal, db, freshness)
+    sealed_ledger, _ = gate.read_ledgers(*paths)
+    committed_closure(intent, sealed_ledger)
 
 
 def observe(attempt, checkpoint):

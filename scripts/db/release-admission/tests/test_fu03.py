@@ -191,7 +191,8 @@ class ClosureTransaction(unittest.TestCase):
 
         refresh()
         with patch.object(authority.time, "time", side_effect=lambda: wall[0]), patch.object(
-                authority.time, "time_ns", side_effect=lambda: int(wall[0] * authority.NANOSECONDS)):
+                authority.time, "time_ns", side_effect=lambda: int(wall[0] * authority.NANOSECONDS)), patch.object(
+                launch, "boottime", return_value=0.0):
             with self.sync_fault(self.paths[1], after=lambda: wall.__setitem__(0, valid_until[0] + 1)):
                 with self.assertRaisesRegex(launch.Refusal, "EXTERNAL_EVIDENCE_UNVERIFIED"):
                     self.close()
@@ -352,6 +353,105 @@ class ClosureTransaction(unittest.TestCase):
             closure = self.prior()
             self.assertLess(closure["confirmedAtNs"], expiry * authority.NANOSECONDS)
             self.assertGreater(wall[0], expiry)
+
+    def close_with_seal_rollback(self):
+        wall = [int(time.time()) + 0.25]
+        self.enterContext(patch.object(time, "time", side_effect=lambda: wall[0]))
+        self.enterContext(patch.object(time, "time_ns", side_effect=lambda: int(wall[0] * authority.NANOSECONDS)))
+        rename = os.rename
+
+        def rollback(source, destination):
+            if launch.is_digest(destination.name):
+                wall[0] -= 1
+            rename(source, destination)
+
+        with patch.object(os, "rename", side_effect=rollback):
+            with self.assertRaisesRegex(launch.Refusal, "CLOSURE_PENDING"):
+                self.close()
+        intent = self.intent()
+        original = intent.seal.read_bytes()
+        confirmed = launch.decode(original)["confirmedAtNs"]
+        self.assertLess(time.time_ns(), confirmed)
+        issued_at = fixtures.stamp(datetime.fromtimestamp(confirmed // authority.NANOSECONDS + 1, timezone.utc))
+        self.assertGreater(launch.utc(issued_at) * authority.NANOSECONDS, confirmed)
+        return wall, intent, original, issued_at
+
+    def test_clock_rollback_during_seal_publication_leaves_close_pending(self):
+        publication = self.fixture.root / "operation.json"
+        publication.write_bytes(self.attempt.raw)
+        wall, intent, original, issued_at = self.close_with_seal_rollback()
+        self.assertFalse(publication.exists())
+        with self.assertRaisesRegex(launch.Refusal, "CLOSURE_PENDING"):
+            self.prior(issued_at)
+
+        wall[0] = launch.utc(issued_at)
+        with patch.object(authority, "independent", side_effect=AssertionError("already decided")):
+            self.close()
+        self.assertFalse(publication.exists())
+        self.assertEqual(intent.seal.read_bytes(), original)
+        self.assertEqual(self.prior(issued_at)["claimId"], self.fixture.claim)
+
+    def test_sealed_retry_refuses_replacement_after_clock_recovery(self):
+        publication = self.fixture.root / "operation.json"
+        publication.write_bytes(self.attempt.raw)
+        wall, intent, original, issued_at = self.close_with_seal_rollback()
+        closed_ledger = self.paths[0].read_bytes()
+        replacement = launch.encode({**self.attempt.record, "ownerAuthorization": "replacement"})
+        publication.write_bytes(replacement)
+        wall[0] = launch.utc(issued_at)
+        self.assertEqual(self.prior(issued_at)["claimId"], self.fixture.claim)
+
+        with self.assertRaisesRegex(launch.Refusal, "AUTHORITY_MISMATCH"):
+            self.close()
+
+        identity = {"attemptId": str(uuid.uuid4()), "generation": "2"}
+        following = previous.closure_attempt(self.fixture.root, identity, self.fixture.target,
+                                             previous_closure=intent.digest, issued_at=issued_at)
+        following.record["admittedAt"] = issued_at
+        following.raw = launch.encode(following.record)
+        following.digest = launch.sha(following.raw)
+        deadline = launch.Deadline(following.record, wall=time.time, elapsed=launch.boottime)
+        with patch.object(launch, "Deadline", return_value=deadline):
+            with self.assertRaisesRegex(launch.Refusal, "CLOSURE_PENDING"):
+                authority.reserve(following)
+        self.assertEqual(publication.read_bytes(), replacement)
+        self.assertEqual(intent.seal.read_bytes(), original)
+        self.assertEqual([path.read_bytes() for path in self.paths[:2]], [closed_ledger, closed_ledger])
+
+    def test_sealed_retry_clears_exact_reservation_only_with_retained_denial(self):
+        self.close()
+        intent = self.intent()
+        original = intent.seal.read_bytes()
+        publication = self.fixture.root / "operation.json"
+        publication.write_bytes(self.attempt.raw)
+        denial = authority.denial_path(self.fixture.identity)
+        denial_bytes = denial.read_bytes()
+        denial.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.close()
+        self.assertEqual(publication.read_bytes(), self.attempt.raw)
+
+        authority.publish_file(denial, denial_bytes)
+        self.close()
+        self.assertFalse(publication.exists())
+        self.assertEqual(intent.seal.read_bytes(), original)
+        self.assertEqual(self.prior()["claimId"], self.fixture.claim)
+
+    def test_replacement_publication_is_preserved_and_blocks_closure(self):
+        publication = self.fixture.root / "operation.json"
+        replacement = launch.encode({"formatVersion": 1, "state": "DENIED"})
+        publication.write_bytes(replacement)
+        with self.assertRaisesRegex(launch.Refusal, "AUTHORITY_MISMATCH"):
+            self.close()
+        intent = self.intent()
+        self.assertEqual(publication.read_bytes(), replacement)
+        self.assertEqual([path.read_bytes() for path in self.paths[:2]], [self.raw, self.raw])
+        self.assertFalse(intent.seal.exists())
+
+        publication.unlink()
+        self.close()
+        self.assertEqual(self.intent(), intent)
+        self.assertEqual(self.prior()["claimId"], self.fixture.claim)
 
     def test_child_exit_after_seal_rename_can_only_recover_the_existing_decision(self):
         rename = os.rename
