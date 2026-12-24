@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 const APP_ROUTE_PATTERN =
   /^\/welcome\/(?:signin|forgot-password|reset-password|register|onboarding|dashboard|profile|preferences|discover|friends|requests|messages(?:\/[1-9]\d*)?|notifications|safety|staff-security|admin|people\/[1-9]\d*)\/?$/
 const CEREMONY_ROUTE_PATTERN = /^\/welcome\/(?:(?:verify-email|migrate-account|confirm-email-change|confirm-account-deletion)\/?|verification\.html)$/
+const LEGAL_ROUTE_PATTERN = /^\/welcome\/(privacy|terms)$/
 const verificationDocument = new URL('./verification.html', import.meta.url)
 
 function verificationScriptHash(html: string) {
@@ -26,7 +27,10 @@ function spaRouteFallback(): Plugin {
     middlewares.use((req, res, next) => {
       if ((req.method === 'GET' || req.method === 'HEAD') && req.url) {
         const pathname = req.url.split('?')[0] ?? ''
-        if (CEREMONY_ROUTE_PATTERN.test(pathname)) {
+        const legal = LEGAL_ROUTE_PATTERN.exec(pathname)
+        if (legal) {
+          req.url = `/welcome/${legal[1]}.html`
+        } else if (CEREMONY_ROUTE_PATTERN.test(pathname)) {
           res.setHeader('Referrer-Policy', 'no-referrer')
           res.setHeader('Cache-Control', 'no-store')
           res.setHeader('Content-Security-Policy', [
@@ -74,6 +78,8 @@ export default defineConfig(({ mode }) => {
     build: { rolldownOptions: { input: {
       app: fileURLToPath(new URL('./index.html', import.meta.url)),
       verification: fileURLToPath(verificationDocument),
+      privacy: fileURLToPath(new URL('./privacy.html', import.meta.url)),
+      terms: fileURLToPath(new URL('./terms.html', import.meta.url)),
     } } },
     plugins: [spaRouteFallback(), react(), tailwind()],
     server: { host: '127.0.0.1', proxy },

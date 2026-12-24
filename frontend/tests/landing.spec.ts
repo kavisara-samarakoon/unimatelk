@@ -501,9 +501,10 @@ test('footer information dialogs preserve the route, scroll and keyboard focus',
   const footer = page.getByRole('contentinfo')
   await expect(footer.getByText('Designed & developed by UniMateLK Team', { exact: true })).toBeVisible()
   await expect(footer.getByText(`© ${new Date().getFullYear()} UniMateLK`)).toBeVisible()
+  await expect(footer.getByRole('link', { name: 'Privacy', exact: true })).toHaveAttribute('href', '/welcome/privacy')
+  await expect(footer.getByRole('link', { name: 'Terms', exact: true })).toHaveAttribute('href', '/welcome/terms')
   for (const [label, title] of [
-    ['About', 'About UniMateLK'], ['Privacy', 'Privacy Policy'],
-    ['Terms', 'Terms of Service'], ['Contact', 'Contact us'],
+    ['About', 'About UniMateLK'], ['Contact', 'Contact us'],
   ]) {
     const trigger = footer.getByRole('button', { name: label, exact: true })
     await trigger.scrollIntoViewIfNeeded()
@@ -516,23 +517,25 @@ test('footer information dialogs preserve the route, scroll and keyboard focus',
     const close = modal.getByRole('button', { name: 'Close' })
     await expect(close).toBeFocused()
     const reading = modal.getByRole('region', { name: 'Information text' })
+    const support = modal.getByRole('link', { name: 'unimatelk.official@gmail.com' })
     await page.keyboard.press('Shift+Tab')
+    if (label === 'Contact') {
+      await expect(support).toBeFocused()
+      await page.keyboard.press('Shift+Tab')
+    }
     await expect(reading).toBeFocused()
     await page.keyboard.press('Tab')
+    if (label === 'Contact') {
+      await expect(support).toBeFocused()
+      await page.keyboard.press('Tab')
+    }
     await expect(close).toBeFocused()
     await page.mouse.click(1, 1)
     await expect(modal).toBeVisible()
     await page.mouse.wheel(0, -550)
     expect(await page.evaluate(() => scrollY)).toBe(before.y)
-    if (label === 'Terms' || label === 'Privacy') {
-      await reading.focus()
-      await reading.press('End')
-      await expect.poll(() => reading.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
-      await expect(modal.getByText(/preliminary/i)).toBeVisible()
-    }
     if (label === 'Contact') {
-      await expect(modal.getByText(/support@example\.invalid/)).toBeVisible()
-      await expect(modal.getByRole('link')).toHaveCount(0)
+      await expect(support).toHaveAttribute('href', 'mailto:unimatelk.official@gmail.com')
       await close.click()
     } else {
       await page.keyboard.press('Escape')
@@ -542,6 +545,69 @@ test('footer information dialogs preserve the route, scroll and keyboard focus',
     await expect(page).toHaveURL(/\/welcome\/$/)
     expect(await page.evaluate(() => ({ y: scrollY, history: history.length }))).toEqual(before)
   }
+})
+
+test('standalone legal pages work without JavaScript from the home links or direct URLs', async ({ browser, baseURL, request }) => {
+  const context = await browser.newContext({ baseURL, javaScriptEnabled: false, viewport: { width: 320, height: 568 } })
+  try {
+    const page = await context.newPage()
+    await page.goto('/welcome/')
+    await page.getByRole('link', { name: 'Privacy Policy' }).click()
+    await expect(page).toHaveURL(/\/welcome\/privacy$/)
+    await expect(page.getByRole('heading', { name: 'Privacy Policy', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Closing your account' })).toBeVisible()
+    const response = await page.goto('/welcome/terms')
+    expect(response?.status()).toBe(200)
+    await expect(page.getByRole('heading', { name: 'Terms of Service', exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'unimatelk.official@gmail.com' }))
+      .toHaveAttribute('href', 'mailto:unimatelk.official@gmail.com')
+    for (const route of ['/welcome/privacy', '/welcome/terms']) {
+      const head = await request.head(route)
+      expect(head.ok()).toBe(true)
+      expect(head.headers()['content-type']).toContain('text/html')
+    }
+  } finally {
+    await context.close()
+  }
+})
+
+for (const [theme, width] of [['light', 320], ['dark', 1280]] as const) {
+  test(`legal pages are accessible at ${width}px in ${theme} mode`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 })
+    await page.addInitScript(value => localStorage.setItem('unimatelk-theme', value), theme)
+    for (const route of ['/welcome/privacy', '/welcome/terms']) {
+      await page.goto(route)
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+      expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag22aa']).analyze()).violations).toEqual([])
+    }
+  })
+}
+
+test('original star mark and favicon load on the homepage, legal and authentication screens', async ({ page, request }) => {
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/auth/session') return route.fulfill({ json: { state: 'anonymous' } })
+    if (path === '/api/auth/recovery-availability') return route.fulfill({ json: { enabled: true } })
+    if (path === '/api/auth/google-availability') return route.fulfill({ json: { enabled: true } })
+    return route.fulfill({ status: 401 })
+  })
+  for (const route of [
+    '/welcome/', '/welcome/signin', '/welcome/register', '/welcome/forgot-password',
+    '/welcome/verify-email', '/welcome/privacy', '/welcome/terms',
+  ]) {
+    await page.goto(route)
+    const brand = page.getByRole('link', { name: 'UniMateLK home' }).first().locator('svg.app-brand-mark, svg.legal-brand-mark')
+    await expect(brand).toBeVisible()
+    await expect(brand).toHaveAttribute('aria-hidden', 'true')
+    await expect(brand.locator('path')).toHaveAttribute('d', 'M19 2v34M2 19h34M7 7l24 24M7 31 31 7')
+    await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/welcome/favicon.svg')
+    if (route === '/welcome/signin') await expect(page.getByRole('link', { name: 'Continue with Google' })).toBeVisible()
+  }
+  const favicon = await request.get('/welcome/favicon.svg')
+  expect(favicon.ok()).toBe(true)
+  expect(favicon.headers()['content-type']).toContain('image/svg+xml')
 })
 
 test('main brand opens the public landing page with the session and theme intact', async ({ page }) => {

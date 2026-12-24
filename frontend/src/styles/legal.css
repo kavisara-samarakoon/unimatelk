@@ -1,0 +1,85 @@
+@import '@fontsource-variable/inter/wght.css';
+
+:root {
+  color-scheme: light dark;
+  font-family: 'Inter Variable', system-ui, sans-serif;
+  background: light-dark(#f7f1eb, #101c2c);
+  color: light-dark(#263b49, #e8eef5);
+  --legal-heading: light-dark(#153c60, #f8f3ef);
+  --legal-link: light-dark(#174f78, #ffcdb7);
+  --legal-line: light-dark(#d8cdc2, #35485a);
+}
+
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+
+body {
+  margin: 0;
+  line-height: 1.65;
+}
+
+.legal-header,
+.legal-content {
+  width: min(45rem, calc(100% - 2.5rem));
+  margin-inline: auto;
+}
+
+.legal-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .25rem 1rem;
+  padding-block: 1rem;
+  border-bottom: 1px solid var(--legal-line);
+}
+
+.legal-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1rem;
+}
+
+.legal-header a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+}
+
+.legal-brand {
+  gap: .5rem;
+  color: var(--legal-heading);
+  font-weight: 750;
+  text-decoration: none;
+}
+
+.legal-brand-mark { flex-shrink: 0; }
+.legal-brand-mark,
+.legal-brand-accent { color: var(--legal-link); }
+
+.legal-content {
+  box-sizing: border-box;
+  padding-block: clamp(1.65rem, 5vw, 3.4rem) 3.5rem;
+  overflow-wrap: anywhere;
+}
+
+h1,
+h2 {
+  color: var(--legal-heading);
+  line-height: 1.2;
+}
+
+h1 {
+  margin: 0 0 1.25rem;
+  font-size: clamp(2rem, 6vw, 3rem);
+  letter-spacing: -.035em;
+}
+
+h2 {
+  margin: 1.8rem 0 .55rem;
+  font-size: 1.2rem;
+}
+
+p { margin: 0 0 .85rem; }
+a { color: var(--legal-link); }
+a:focus-visible { outline: 3px solid var(--legal-link); outline-offset: 4px; }

@@ -1759,7 +1759,7 @@
 
 @media (forced-colors: none) {
   :is(.flow-view-all, .skybridge-preview, .identity-return, .circle-discover, .circle-shortcuts a,
-    .coast-text-link, .coast-footer-links button, .entry-switch a, .entry-form a:not(.btn),
+    .coast-text-link, .coast-footer-links :is(button, a), .entry-switch a, .entry-form a:not(.btn),
     .flow-suggestion-state a, .message-rail-links a, .flow-menu a:not([aria-current]),
     .circle-tabs a, .flow-nav :is(a, .flow-you):not(.coast-nav-primary, .coast-signin)),
   .flow-activity-list a strong {
@@ -1788,7 +1788,7 @@
 
   @media (hover: hover) and (pointer: fine) {
     :is(.flow-view-all, .skybridge-preview, .identity-return, .circle-discover, .circle-shortcuts a,
-      .coast-text-link, .coast-footer-links button, .entry-switch a, .entry-form a:not(.btn),
+      .coast-text-link, .coast-footer-links :is(button, a), .entry-switch a, .entry-form a:not(.btn),
       .flow-suggestion-state a, .message-rail-links a, .flow-menu a:not([aria-current]),
       .circle-tabs a, .flow-nav :is(a, .flow-you):not(.coast-nav-primary, .coast-signin),
       .identity-social-links a, .flow-activity-list a):hover {
@@ -1798,7 +1798,7 @@
     }
 
     /* Keep the selected labels, artwork-specific link ink and activity metadata distinct. */
-    :is(.flow-view-all, .skybridge .skybridge-preview, .coast-text-link, .coast-footer-links button,
+    :is(.flow-view-all, .skybridge .skybridge-preview, .coast-text-link, .coast-footer-links :is(button, a),
       .message-rail-links a, .flow-nav :is(a, .flow-you):not([aria-current], [aria-expanded="true"], .coast-nav-primary, .coast-signin),
       .circle-tabs a:not([aria-current])):hover,
     .flow-activity-list a:hover strong {

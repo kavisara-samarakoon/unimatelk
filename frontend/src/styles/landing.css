@@ -381,13 +381,17 @@ body {
 .coast-footer-identity { display: grid; justify-items: start; gap: .1rem; }
 .coast-footer .coast-brand { color: var(--coast-ink); font-size: 1.25rem; min-height: 44px; }
 .coast-footer-links { display: flex; flex-wrap: wrap; gap: .15rem .45rem; }
-.coast-footer-links button {
+.coast-footer-links :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 44px;
   min-height: 44px;
   padding-inline: .52rem;
   border-radius: .55rem;
   color: var(--coast-ink);
   font-weight: 620;
+  text-decoration: none;
   cursor: pointer;
 }
 .coast-footer-meta {
