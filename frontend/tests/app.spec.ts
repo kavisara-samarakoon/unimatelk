@@ -735,6 +735,55 @@ test.describe('F02 compact availability feedback', () => {
   }
 })
 
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [390, 1440]) {
+    test(`navbar keeps icon controls aligned with accessible labels at ${width}px in ${theme} mode`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await page.addInitScript(value => localStorage.setItem('unimatelk-theme', value), theme)
+      await setupMockBackend(page, { authenticated: true })
+      await page.goto('/welcome/dashboard')
+
+      const header = page.locator('.flow-header')
+      const bell = header.getByRole('link', { name: 'Notifications', exact: true })
+      const toggle = header.getByRole('button', { name: theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme' })
+      const account = header.getByRole('button', { name: 'Account menu', exact: true })
+      for (const control of [bell, account]) {
+        const label = control.locator('.app-sr-only')
+        await expect(label).toHaveCSS('position', 'absolute')
+        await expect(label).toHaveCSS('clip', 'rect(0px, 0px, 0px, 0px)')
+        await expect(label).toHaveCSS('width', '1px')
+      }
+      const bellBox = (await bell.boundingBox())!
+      const toggleBox = (await toggle.boundingBox())!
+      const accountBox = (await account.boundingBox())!
+      expect(bellBox.width).toBe(44)
+      expect(accountBox.width).toBeLessThan(80)
+      expect(toggleBox.x - bellBox.x - bellBox.width).toBeGreaterThan(0)
+      expect(accountBox.x - toggleBox.x - toggleBox.width).toBeGreaterThan(0)
+      const centerY = (box: typeof bellBox) => box.y + box.height / 2
+      expect(Math.abs(centerY(toggleBox) - centerY(bellBox))).toBeLessThan(1)
+      expect(Math.abs(centerY(accountBox) - centerY(bellBox))).toBeLessThan(1)
+      await expect(account.locator('.avatar')).toBeVisible()
+
+      await bell.focus()
+      await page.keyboard.press('Tab')
+      await expect(toggle).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(account).toBeFocused()
+      expect(await account.evaluate(button => button.matches(':focus-visible'))).toBe(true)
+      const trigger = width === 390 ? header.getByRole('button', { name: 'You' }) : account
+      await trigger.focus()
+      await page.keyboard.press('Space')
+      const menu = header.getByRole('group', { name: 'Account options' })
+      await expect(menu.getByRole('link', { name: 'My profile' })).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(menu).toBeHidden()
+      await expect(trigger).toBeFocused()
+    })
+  }
+}
+
 test('Living preferences opens from the account menu and saves a new rating', async ({ page }) => {
   await setupMockBackend(page, { authenticated: true })
   await page.goto('/welcome/dashboard')

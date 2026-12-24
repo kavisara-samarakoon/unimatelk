@@ -119,6 +119,18 @@
   left: 0.75rem;
 }
 
+.app-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* Header & Navigation */
 .app-header {
   position: sticky;
@@ -1475,18 +1487,6 @@
     grid-template-columns: minmax(0, 1fr);
     height: calc(100dvh - 12.5rem);
     min-height: 360px;
-  }
-
-  .app-sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
   }
 
   .app-main--mobile-thread {
