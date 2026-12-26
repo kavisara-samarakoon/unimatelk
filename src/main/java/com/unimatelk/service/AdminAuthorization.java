@@ -21,6 +21,7 @@ import java.util.Set;
 
 @Service
 public class AdminAuthorization {
+    public static final long MAIN_ADMIN_ID = 5L;
     private final CurrentUserService current;
     private final Set<Long> approvedAccountIds;
     private StaffApprovals approvals;
@@ -38,6 +39,23 @@ public class AdminAuthorization {
         return user;
     }
 
+    public AppUser requireMainAdmin(Authentication authentication) {
+        var actor = requireAdmin(authentication);
+        if (actor.getId() != MAIN_ADMIN_ID) throw new AccessDeniedException("Main administrator only");
+        return actor;
+    }
+
+    public static String roleOf(AppUser user) {
+        if (!"ADMIN".equals(user.getRole())) return "STUDENT";
+        return user.getId() != null && user.getId() == MAIN_ADMIN_ID ? "MAIN_ADMIN" : "ADMIN";
+    }
+
+    public static void requireStatusAuthority(long actorId, long targetId, String storedRole) {
+        if ("ADMIN".equals(storedRole) && (targetId == MAIN_ADMIN_ID || actorId != MAIN_ADMIN_ID)) {
+            throw new AccessDeniedException("Staff status is protected");
+        }
+    }
+
     @Autowired(required = false)
     void useDurableApprovals(StaffApprovals approvals) { this.approvals = approvals; }
 
@@ -47,7 +65,20 @@ public class AdminAuthorization {
         staffCredentials = credentials;
     }
 
-    public void verifyStaffConfiguration() { approvals.verifyConfiguration(approvedAccountIds); }
+    public void verifyStaffConfiguration() {
+        boolean configured = approvedAccountIds.contains(MAIN_ADMIN_ID);
+        approvals.verifyMainAdminConfiguration(configured, MAIN_ADMIN_ID);
+        if (configured) staffSession.requireMainAdminPin();
+    }
+
+    public boolean changeMembership(Authentication authentication, long targetId, boolean grant) {
+        requireMainAdmin(authentication);
+        if (targetId == MAIN_ADMIN_ID) throw new AccessDeniedException("Main administrator membership is protected");
+        if (grant) return approvals.grant(targetId);
+        if (!approvals.revoke(targetId)) return false;
+        staffCredentials.revokeAll(targetId);
+        return true;
+    }
 
     /** Lock actor and target by ID before dependent writes, then resolve staff authority again. */
     public AppUser requireWriteTarget(Authentication authentication, long targetId, AppUserRepository users) {
@@ -58,10 +89,14 @@ public class AdminAuthorization {
         var state = users.lockAccountState(evidence.accountId()).orElseThrow(AccountEvidence::unauthorized);
         evidence.checkLocked(state);
         if (target == null) target = lockTarget(users, targetId);
-        if (!"ADMIN".equals(state.getRole()) || !isApprovedAdmin(authentication, actor)) {
+        if (!"ADMIN".equals(state.getRole()) || !isStaffIdentity(authentication, actor)) {
             throw new AccessDeniedException("Admin only");
         }
-        if (!staffSession.authorized(actor.getId(), state.getCredentialVersion(), true)) {
+        var verifiedCredentials = staffCredentials.verifiedCredentialIds(actor.getId());
+        if (!staffSession.authorized(actor.getId(), state.getCredentialVersion(), false, verifiedCredentials)) {
+            throw new AccessDeniedException("Admin only");
+        }
+        if (!staffSession.authorized(actor.getId(), state.getCredentialVersion(), true, verifiedCredentials)) {
             throw new ResponseStatusException(HttpStatus.PRECONDITION_REQUIRED, "Fresh staff verification required");
         }
         return target;
@@ -74,8 +109,8 @@ public class AdminAuthorization {
     /** The account must come from the current-user resolver for this authentication. */
     public boolean isApprovedAdmin(Authentication authentication, AppUser user) {
         return isStaffIdentity(authentication, user) && staffSession != null
-                && staffSession.authorized(user.getId(), user.getCredentialVersion(), false)
-                && staffCredentials.verifiedCount(user.getId()) >= 2;
+                && staffSession.authorized(user.getId(), user.getCredentialVersion(), false,
+                        staffCredentials.verifiedCredentialIds(user.getId()));
     }
 
     public boolean isStaffIdentity(Authentication authentication, AppUser user) {
@@ -90,7 +125,7 @@ public class AdminAuthorization {
 
     /** Account-level requirements only. Each administrative request still requires a valid local principal. */
     public boolean eligibleForAdminAccess(AppUser user) {
-        return user.getId() != null && approvedAccountIds.contains(user.getId())
+        return user.getId() != null && (user.getId() != MAIN_ADMIN_ID || approvedAccountIds.contains(MAIN_ADMIN_ID))
                 && approvals != null && approvals.contains(user.getId()) && user.isEmailVerified()
                 && "LOCAL".equals(user.getAuthProvider()) && "ACTIVE".equals(user.getStatus())
                 && "ADMIN".equals(user.getRole());
@@ -98,11 +133,12 @@ public class AdminAuthorization {
 
     /** Identifies a server-issued local principal for an attempted action, even after revocation. */
     public boolean isConfiguredStaff(Long id) {
-        return id != null && approvedAccountIds.contains(id);
+        return id != null && (approvedAccountIds.contains(id) || isApprovedAccountId(id));
     }
 
     public boolean isApprovedAccountId(Long id) {
-        return id != null && (approvedAccountIds.contains(id) || approvals != null && approvals.contains(id));
+        return id != null && (id == MAIN_ADMIN_ID && approvedAccountIds.contains(MAIN_ADMIN_ID)
+                || approvals != null && approvals.contains(id));
     }
 
     private static Set<Long> parseApprovedIds(String accountIds) {

@@ -60,7 +60,7 @@ import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppC
 @SpringJUnitWebConfig(AdminAuthorizationSecurityTest.Fixture.class)
 @TestPropertySource(properties = {
         "app.admin-emails=synthetic-admin@example.invalid",
-        "app.approved-admin-account-ids=41"
+        "app.approved-admin-account-ids=5,41"
 })
 class AdminAuthorizationSecurityTest {
     private static final String EMAIL = "synthetic-admin@example.invalid";
@@ -123,7 +123,7 @@ class AdminAuthorizationSecurityTest {
     }
 
     @Test
-    void approvedLocalAdminCanUseBothFamiliesButGrantedRoleAloneDoesNotConferAccess() throws Exception {
+    void approvedLocalAdminCanModerateButCannotChangeAdministratorMembership() throws Exception {
         var admin = account(41L, "ADMIN");
         var session = login(admin);
         when(users.searchForAdministration(eq(""), isNull(), isNull(), any()))
@@ -146,11 +146,10 @@ class AdminAuthorizationSecurityTest {
         mvc.perform(get("/api/admin/users/42").session(session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("STUDENT"))
                 .andExpect(jsonPath("$.eligibleForAdminAccess").value(false));
-        mvc.perform(roleUpdate("ADMIN").session(session)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.eligibleForAdminAccess").value(false));
-        assertEquals("ADMIN", target.getRole());
+        mvc.perform(roleUpdate("ADMIN").session(session)).andExpect(status().isForbidden());
+        assertEquals("STUDENT", target.getRole());
         mvc.perform(get("/api/admin/users/42").session(session)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.role").value("ADMIN"))
+                .andExpect(jsonPath("$.role").value("STUDENT"))
                 .andExpect(jsonPath("$.eligibleForAdminAccess").value(false));
         var targetSession = login(target);
         mvc.perform(get("/api/admin/users").session(targetSession)).andExpect(status().isForbidden());
@@ -169,9 +168,9 @@ class AdminAuthorizationSecurityTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "ROLE_ADMIN", "SUPERADMIN", "admin", "ADMIN STUDENT"})
+    @ValueSource(strings = {"", "MAIN_ADMIN", "ROLE_ADMIN", "SUPERADMIN", "admin", "ADMIN STUDENT"})
     void rejectsInvalidRoleMutation(String role) throws Exception {
-        var session = login(account(41L, "ADMIN"));
+        var session = login(account(5L, "ADMIN"));
         var target = account(42L, "STUDENT");
         when(users.findById(42L)).thenReturn(Optional.of(target));
         clearInvocations(users);

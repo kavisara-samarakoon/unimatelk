@@ -36,7 +36,7 @@ public class AuthController {
         out.put("name", dbUser.getName());
         out.put("email", dbUser.getEmail());
         out.put("picture", dbUser.getPictureUrl());
-        out.put("role", dbUser.getRole());
+        out.put("role", AdminAuthorization.roleOf(dbUser));
         out.put("status", dbUser.getStatus());
         out.put("approvedAdmin", authorization.isApprovedAdmin(auth, dbUser));
         if (authorization.isStaffIdentity(auth, dbUser)) out.put("staffMfa", true);

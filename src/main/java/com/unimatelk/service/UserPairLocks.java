@@ -21,6 +21,10 @@ public class UserPairLocks {
             return "ACTIVE".equals(status);
         }
 
+        String role() {
+            return state == null ? user.getRole() : state.getRole();
+        }
+
         boolean roommateSeeking() {
             return state == null ? user.isRoommateSeeking() : state.getRoommateSeeking().intValue() == 1;
         }

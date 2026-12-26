@@ -13,6 +13,8 @@ import org.springframework.web.util.WebUtils;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.List;
 
 @Component
 public class StaffSession {
@@ -21,6 +23,7 @@ public class StaffSession {
     private static final Duration IDLE = Duration.ofMinutes(30);
     private static final Duration ABSOLUTE = Duration.ofHours(8);
     private static final Duration FRESH = Duration.ofMinutes(5);
+    private final StaffAuthenticatorPolicy policy;
     private final Clock clock;
 
     enum Purpose { SIGN_IN, STEP_UP, REGISTER }
@@ -47,17 +50,21 @@ public class StaffSession {
     }
 
     @Autowired
-    public StaffSession() { this(Clock.systemUTC()); }
+    public StaffSession(StaffAuthenticatorPolicy policy) { this(policy, Clock.systemUTC()); }
 
-    StaffSession(Clock clock) { this.clock = clock; }
+    StaffSession(StaffAuthenticatorPolicy policy, Clock clock) {
+        this.policy = policy;
+        this.clock = clock;
+    }
 
     public void begin(HttpSession session, long accountId, long version) {
         synchronized (WebUtils.getSessionMutex(session)) {
-            session.setAttribute(KEY, new State(accountId, version, clock.instant()));
+            var now = clock.instant();
+            session.setAttribute(KEY, new State(accountId, version, now));
         }
     }
 
-    public boolean authorized(long id, long version, boolean requireFresh) {
+    public boolean authorized(long id, long version, boolean requireFresh, List<byte[]> verifiedCredentials) {
         var request = currentRequest();
         if (request == null) return false;
         var session = request.getSession(false);
@@ -66,9 +73,23 @@ public class StaffSession {
             var now = clock.instant();
             var state = valid(session, id, version, now);
             if (state == null || !state.active || (requireFresh && !fresh(state, now))) return false;
+            if (!acceptsProof(id, state.provingKey)
+                    || verifiedCredentials.stream().noneMatch(key -> Arrays.equals(key, state.provingKey))) return false;
             state.lastActivity = now;
             return true;
         }
+    }
+
+    public void requireMainAdminPin() {
+        policy.requireMainAdminPin();
+    }
+
+    boolean acceptsProof(long id, byte[] verifiedProof) {
+        return policy.permits(id, verifiedProof);
+    }
+
+    boolean isPinned(long id, byte[] key) {
+        return policy.isPinned(id, key);
     }
 
     public boolean available(long id, long version) {
@@ -148,16 +169,16 @@ public class StaffSession {
         }
     }
 
-    private static State require(HttpSession session, long id, long version, Instant now) {
+    private State require(HttpSession session, long id, long version, Instant now) {
         var state = valid(session, id, version, now);
         if (state == null) throw denied();
         return state;
     }
 
-    private static State valid(HttpSession session, long id, long version, Instant now) {
+    private State valid(HttpSession session, long id, long version, Instant now) {
         try {
-            if (!(session.getAttribute(KEY) instanceof State state) || state.accountId != id || state.version != version
-                    || !now.isBefore(state.started.plus(ABSOLUTE))
+            if (!(session.getAttribute(KEY) instanceof State state) || state.accountId != id || state.version != version) return null;
+            if (!now.isBefore(state.started.plus(ABSOLUTE))
                     || !now.isBefore(state.lastActivity.plus(IDLE))
                     || (!state.active && state.assertion == null && !now.isBefore(state.started.plus(PRE_AUTH)))) return null;
             return state;

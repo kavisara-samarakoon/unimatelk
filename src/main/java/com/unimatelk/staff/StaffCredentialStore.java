@@ -10,13 +10,15 @@ import java.util.Optional;
 
 @Repository
 public class StaffCredentialStore {
-    private static final String CREDENTIALS = """
-            SELECT c.credential_id,c.public_key,c.aaguid,c.signature_count,c.backup_eligible,c.backed_up,
-                   e.operator_verified_at IS NOT NULL AS independently_verified
+    private static final String CURRENT_CREDENTIALS = """
             FROM staff_webauthn_credential c
             JOIN staff_mfa_enrollment e ON e.id=c.enrollment_id AND e.account_id=c.account_id
             WHERE c.account_id=? AND c.revoked_at IS NULL AND e.revoked_at IS NULL
             """;
+    private static final String CREDENTIALS = """
+            SELECT c.credential_id,c.public_key,c.aaguid,c.signature_count,c.backup_eligible,c.backed_up,
+                   e.operator_verified_at IS NOT NULL AS independently_verified
+            """ + CURRENT_CREDENTIALS;
     private final JdbcClient jdbc;
 
     StaffCredentialStore(JdbcClient jdbc) { this.jdbc = jdbc; }
@@ -29,9 +31,9 @@ public class StaffCredentialStore {
                 .param(accountId).query(StaffCredentialStore::map).list();
     }
 
-    public int verifiedCount(long accountId) {
-        return jdbc.sql("SELECT COUNT(*) FROM (" + CREDENTIALS + " AND e.operator_verified_at IS NOT NULL) AS verified")
-                .param(accountId).query(Integer.class).single();
+    public List<byte[]> verifiedCredentialIds(long accountId) {
+        return jdbc.sql("SELECT c.credential_id\n" + CURRENT_CREDENTIALS + " AND e.operator_verified_at IS NOT NULL")
+                .param(accountId).query((row, index) -> row.getBytes(1)).list();
     }
 
     Optional<byte[]> enrollment(long accountId, long version, byte[] digest) {
@@ -68,6 +70,13 @@ public class StaffCredentialStore {
                 UPDATE staff_webauthn_credential SET revoked_at=UTC_TIMESTAMP(6)
                 WHERE account_id=? AND credential_id=? AND revoked_at IS NULL
                 """).params(accountId, id).update() == 1;
+    }
+
+    public void revokeAll(long accountId) {
+        jdbc.sql("""
+                UPDATE staff_webauthn_credential SET revoked_at=UTC_TIMESTAMP(6)
+                WHERE account_id=? AND revoked_at IS NULL
+                """).param(accountId).update();
     }
 
     private static Credential map(ResultSet row, int ignored) throws SQLException {

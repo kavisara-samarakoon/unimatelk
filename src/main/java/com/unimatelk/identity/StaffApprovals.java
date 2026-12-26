@@ -4,8 +4,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
-import java.util.Set;
-
 @Component
 @ConditionalOnProperty(name = IdentityRollout.MODE, havingValue = IdentityRollout.ENFORCING)
 public class StaffApprovals {
@@ -18,10 +16,18 @@ public class StaffApprovals {
                 .param(id).query(Long.class).optional().isPresent();
     }
 
-    public void verifyConfiguration(Set<Long> ids) {
-        var approved = jdbc.sql("SELECT account_id FROM auth_staff_approval").query(Long.class).list();
-        if (!Set.copyOf(approved).equals(ids)) {
-            throw new IllegalStateException("Staff configuration and the durable approval set disagree. Use maintenance mode.");
+    public void verifyMainAdminConfiguration(boolean configured, long mainAdminId) {
+        if (contains(mainAdminId) != configured) {
+            throw new IllegalStateException("Main administrator configuration and durable approval disagree. Use maintenance mode.");
         }
+    }
+
+    public boolean grant(long id) {
+        if (contains(id)) return false;
+        return jdbc.sql("INSERT INTO auth_staff_approval (account_id) VALUES (?)").param(id).update() == 1;
+    }
+
+    public boolean revoke(long id) {
+        return jdbc.sql("DELETE FROM auth_staff_approval WHERE account_id=?").param(id).update() == 1;
     }
 }

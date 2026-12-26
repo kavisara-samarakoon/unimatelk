@@ -71,16 +71,16 @@ class StaffMfaOperations {
         sessions.check(session, attempt);
         var challenge = attempt.challenge();
         var keys = credentials.credentials(account.getId());
-        var key = keys.stream().filter(k -> k.verified() && Arrays.equals(k.id(), id)).findFirst()
+        var key = keys.stream().filter(k -> k.verified() && Arrays.equals(k.id(), id)
+                        && sessions.acceptsProof(account.getId(), k.id())).findFirst()
                 .orElseThrow(StaffSession::denied);
         var result = verifier.authenticate(challenge.value(), account.getId(), key, handle, data, client, signature);
         sessions.check(session, attempt);
         credentials.verified(account.getId(), id, result.counter(), result.backedUp());
-        boolean active = keys.stream().filter(StaffCredentialStore.Credential::verified).count() >= 2;
-        Action action = !active ? Action.STAFF_RECOVERY : challenge.purpose() == StaffSession.Purpose.STEP_UP
+        Action action = challenge.purpose() == StaffSession.Purpose.STEP_UP
                 ? Action.STAFF_MFA_STEP_UP : Action.STAFF_MFA_ASSERT;
         audit.mutation(account.getId(), action, account.getId(), null, null, null, null, true);
-        return active;
+        return true;
     }
 
     @Transactional(timeout = 5)
@@ -88,10 +88,11 @@ class StaffMfaOperations {
         var locked = lock(account);
         var keys = credentials.credentials(account.getId());
         var provingKey = sessions.provingKey(session, account.getId(), locked.getCredentialVersion());
-        if (provingKey == null || Arrays.equals(provingKey, id)
+        if (provingKey == null || Arrays.equals(provingKey, id) || sessions.isPinned(account.getId(), id)
+                || !sessions.acceptsProof(account.getId(), provingKey)
                 || keys.stream().noneMatch(k -> k.verified() && Arrays.equals(k.id(), provingKey))) throw StaffSession.denied();
-        long remaining = keys.stream().filter(k -> k.verified() && !Arrays.equals(k.id(), id)).count();
-        if (remaining < (lost ? 1 : 2) || !credentials.revoke(account.getId(), id)) throw StaffSession.denied();
+        // The freshly proving credential is distinct, verified and remains enrolled.
+        if (!credentials.revoke(account.getId(), id)) throw StaffSession.denied();
         long version = Math.incrementExact(locked.getCredentialVersion());
         if (accounts.advanceStaffVersion(account.getId(), locked.getCredentialVersion(), version) != 1) throw StaffSession.denied();
         audit.mutation(account.getId(), Action.STAFF_AUTHENTICATOR_REMOVE, account.getId(), null, null, null, null, true);

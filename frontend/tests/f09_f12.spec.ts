@@ -34,6 +34,7 @@ async function setupFullMockStack(
   page: Page,
   opts: {
     approvedAdmin?: boolean
+    mainAdmin?: boolean
     sessionStatus?: 200 | 401
     rejectNextWs?: boolean
     holdMessagesFetch?: Promise<void>
@@ -48,12 +49,12 @@ async function setupFullMockStack(
 
   const me = {
     authenticated: true as const,
-    id: 11,
-    userId: 11,
+    id: opts.mainAdmin ? 5 : 11,
+    userId: opts.mainAdmin ? 5 : 11,
     name: approvedAdmin ? 'Moderator Admin' : 'Kavindu Jayawardena',
     email: approvedAdmin ? 'admin@campus.invalid' : 'kavindu@campus.invalid',
     picture: null,
-    role: approvedAdmin ? 'ADMIN' : 'STUDENT',
+    role: approvedAdmin ? (opts.mainAdmin ? 'MAIN_ADMIN' : 'ADMIN') : 'STUDENT',
     status: 'ACTIVE' as const,
     approvedAdmin,
   }
@@ -647,7 +648,7 @@ test('Administrative user pagination resets to the first page when filters chang
 })
 
 test('Administrative directory refreshes filtered pagination after status and role changes', async ({ page }) => {
-  await setupFullMockStack(page, { approvedAdmin: true })
+  await setupFullMockStack(page, { approvedAdmin: true, mainAdmin: true })
   const directory = Array.from({ length: 21 }, (_, i) => ({
     id: 100 + i, name: `Fixture account ${i + 1}`, email: `fixture${i + 1}@example.invalid`,
     role: 'STUDENT', status: 'ACTIVE', authProvider: 'LOCAL', eligibleForAdminAccess: false,
@@ -688,13 +689,18 @@ test('Administrative directory refreshes filtered pagination after status and ro
   await page.getByLabel('Filter by status').selectOption('BANNED')
   await page.getByLabel('Filter by role').selectOption('STUDENT')
   await expect(page.getByText('Fixture account 21', { exact: true })).toBeVisible()
-  await page.getByLabel('Role for fixture21@example.invalid').selectOption('ADMIN')
+  await page.getByLabel('Status for fixture21@example.invalid').selectOption('ACTIVE')
   await expect(page.getByRole('heading', { name: 'No matching accounts' })).toBeVisible()
-  expect(requests.at(-1)).toEqual(['BANNED', 'STUDENT', 0, 0])
+  await page.getByLabel('Filter by status').selectOption('ACTIVE')
+  await page.getByRole('button', { name: 'Next' }).click()
+  await page.getByLabel('Role for fixture21@example.invalid').selectOption('ADMIN')
+  await expect(page.getByText('Fixture account 1', { exact: true })).toBeVisible()
+  await expect(page.getByText('Fixture account 21', { exact: true })).toHaveCount(0)
+  expect(requests.at(-1)).toEqual(['ACTIVE', 'STUDENT', 0, 20])
 })
 
 test('Administrative mutation refresh uses the latest filters and offers retry on failure', async ({ page }) => {
-  await setupFullMockStack(page, { approvedAdmin: true })
+  await setupFullMockStack(page, { approvedAdmin: true, mainAdmin: true })
   const began = deferred<void>()
   const finish = deferred<void>()
   let committed = false
@@ -735,6 +741,32 @@ test('Administrative mutation refresh uses the latest filters and offers retry o
   await expect(page.getByLabel('Filter by status')).toHaveValue('BANNED')
   expect(bannedReads).toBe(3)
 })
+
+for (const mainAdmin of [false, true]) {
+  test(`Only MAIN_ADMIN can change membership in the staff directory (mainAdmin=${mainAdmin})`, async ({ page }) => {
+    await setupFullMockStack(page, { approvedAdmin: true, mainAdmin })
+    await page.route('**/api/admin/users?*', route => route.fulfill({ json: {
+      items: [
+        { id: 5, name: 'Project owner', email: 'owner@example.invalid', role: 'MAIN_ADMIN', status: 'ACTIVE', authProvider: 'LOCAL' },
+        { id: 41, name: 'Moderator', email: 'staff@example.invalid', role: 'ADMIN', status: 'ACTIVE', authProvider: 'LOCAL' },
+        { id: 42, name: 'Student', email: 'student@example.invalid', role: 'STUDENT', status: 'ACTIVE', authProvider: 'LOCAL' },
+      ], page: 0, size: 20, totalItems: 3, totalPages: 1,
+    } }))
+    await page.goto('/welcome/admin?tab=users')
+    await expect(page.getByRole('row', { name: /Project owner/ })).toContainText('MAIN_ADMIN')
+    await expect(page.getByLabel('Role for owner@example.invalid')).toHaveCount(0)
+    await expect(page.getByLabel('Status for owner@example.invalid')).toBeDisabled()
+    if (mainAdmin) {
+      await expect(page.getByLabel('Role for staff@example.invalid')).toBeEnabled()
+      await expect(page.getByLabel('Role for student@example.invalid')).toBeEnabled()
+    } else {
+      await expect(page.getByLabel('Role for staff@example.invalid')).toHaveCount(0)
+      await expect(page.getByLabel('Role for student@example.invalid')).toHaveCount(0)
+      await expect(page.getByLabel('Status for staff@example.invalid')).toBeDisabled()
+      await expect(page.getByLabel('Status for student@example.invalid')).toBeEnabled()
+    }
+  })
+}
 
 test('Command Nexus uses one route-backed section navigation on desktop and mobile', async ({ page }) => {
   await setupFullMockStack(page, { approvedAdmin: true })
