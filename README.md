@@ -6,11 +6,14 @@
 
   <p><strong>Find your roommate. Build your circle. Stay connected.</strong></p>
 
-  <p>A university-focused platform for roommate matching, meaningful social connections and real-time communication.</p>
+  <p>A university-focused platform for roommate matching, social connections and real-time communication, engineered and hosted on Microsoft Azure.</p>
+
+  <a href="https://unimatelk.centralindia.cloudapp.azure.com/welcome/"><img alt="Visit UniMateLK" src="https://img.shields.io/badge/Visit-UniMateLK-153C60?style=for-the-badge" /></a>
+  <a href="#architecture"><img alt="Explore cloud architecture" src="https://img.shields.io/badge/Cloud-Architecture-0078D4?style=for-the-badge" /></a>
 
   <p>
     <a href="#features">Features</a> ·
-    <a href="#architecture">Architecture</a> ·
+    <a href="#architecture">Cloud architecture</a> ·
     <a href="#getting-started">Getting started</a> ·
     <a href="#testing">Testing</a> ·
     <a href="#documentation">Documentation</a>
@@ -21,7 +24,12 @@
   <img alt="React 19" src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black" />
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" />
   <img alt="MySQL 8.4" src="https://img.shields.io/badge/MySQL-8.4-4479A1?style=flat-square&logo=mysql&logoColor=white" />
-  <img alt="Microsoft Azure" src="https://img.shields.io/badge/Hosted_on-Azure-0078D4?style=flat-square" />
+  <br />
+  <img alt="Microsoft Azure" src="https://img.shields.io/badge/Cloud-Microsoft_Azure-0078D4?style=flat-square" />
+  <img alt="Ubuntu" src="https://img.shields.io/badge/Ubuntu-Linux-E95420?style=flat-square&logo=ubuntu&logoColor=white" />
+  <img alt="Nginx" src="https://img.shields.io/badge/Nginx-HTTPS-009639?style=flat-square&logo=nginx&logoColor=white" />
+  <img alt="WebAuthn" src="https://img.shields.io/badge/WebAuthn-Passkeys-6D4AFF?style=flat-square" />
+  <img alt="GnuPG" src="https://img.shields.io/badge/GnuPG-Encrypted_Backups-0093DD?style=flat-square&logo=gnuprivacyguard&logoColor=white" />
 
 </div>
 
@@ -36,6 +44,60 @@ Originally developed as a collaborative university group project for the DEA mod
 **Website:** [UniMateLK](https://unimatelk.centralindia.cloudapp.azure.com/welcome/)
 
 **Release:** `UNI-LR-05 rc3` — accepted on Azure through private ingress. Public availability is managed separately through the deployment process. The serving release uses verified email and password authentication; Google sign-in is disabled at the serving edge.
+
+## Architecture
+
+### Microsoft Azure cloud infrastructure
+
+UniMateLK is a practical cloud engineering project as well as a full-stack application. Its Azure deployment uses separate Linux compute instances for the application and database, a segmented virtual network, a hardened HTTPS edge and an independently protected backup destination.
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center"><strong>2 Azure VMs</strong><br />Separate application and database compute</td>
+      <td align="center"><strong>Private networking</strong><br />Isolated MySQL traffic</td>
+      <td align="center"><strong>Encrypted recovery</strong><br />Verified off-host backups</td>
+    </tr>
+  </table>
+</div>
+
+```mermaid
+flowchart TB
+    U["Student / Staff browser"] -->|HTTPS| EDGE
+    subgraph AZ["Microsoft Azure · Virtual network"]
+        EDGE["Azure NSG / host firewall"] --> N
+        subgraph APP["Application VM · Ubuntu ARM64"]
+            N["Nginx · TLS termination"]
+            N -->|/welcome/| F["React frontend"]
+            N -->|Loopback REST / WebSocket| S["Spring Boot · systemd"]
+            S --> M["Protected media"]
+        end
+        subgraph DB["Database VM · Ubuntu AMD64"]
+            D[("MySQL 8.4 · private access")]
+        end
+        S -->|Private network / verified TLS| D
+        D -.-> B["Encrypted checkpoint process"]
+        M -.-> B
+    end
+    S -->|Authenticated STARTTLS| E["Email delivery"]
+    B -->|Encrypted off-host copy| G["Google Drive"]
+```
+
+### Cloud engineering and security
+
+| Engineering area | Implemented design |
+| --- | --- |
+| **Compute and Linux** | Separate Azure VMs for application and data services, Ubuntu, ARM64 and AMD64 workloads, systemd service management. |
+| **Network security** | Azure network security groups, guest firewall rules, private database connectivity and no public database IP. |
+| **Web serving and TLS** | Canonical HTTPS endpoint, Nginx reverse proxy, loopback-only Spring Boot, trusted proxy boundaries and certificate renewal. |
+| **Identity and access** | Passkey-backed staff authentication, role-based application authorization and distinct restricted database runtime and migration privileges. |
+| **Operational visibility** | Health checks, security and audit events, query-free edge logging and service-level troubleshooting. |
+| **Backup and recovery** | Encrypted database and upload checkpoints copied off-host, verified read-back, isolated restoration and offline key custody. |
+| **Release engineering** | Versioned schema changes, verified release artifacts, controlled ingress changes and a tested private-ingress rollback. |
+
+The infrastructure follows a layered approach: protect the network edge, limit service exposure, enforce identity and authorization in the application, isolate database access, and maintain a recoverable release. Staff authority is based on verified account, session and passkey state rather than a fixed client IP.
+
+See the [database recovery guide](docs/operations/f04-c4-database-recovery.md), [release migration runbook](docs/operations/release-migration.md) and [runtime database grants](docs/operations/f04-c3-runtime-grants.md) for the operational design.
 
 ## Features
 
@@ -74,34 +136,6 @@ The interface combines a glass-inspired visual language with responsive layouts 
 | **Backup and recovery** | GPG-encrypted database and upload checkpoints, rclone, Google Drive |
 | **Quality engineering** | JUnit, Spring Boot Test, Node.js, Playwright, axe-core, ESLint |
 | **Build tools** | Maven Wrapper, npm, Vite |
-
-## Architecture
-
-UniMateLK uses a React frontend, a Spring Boot service and a separate MySQL database. The Azure deployment serves the frontend and application endpoints through one HTTPS origin.
-
-```mermaid
-flowchart LR
-    U["Student / Staff browser"] -->|HTTPS| N["Nginx"]
-    subgraph App["Azure application VM · Ubuntu ARM64"]
-        N -->|/welcome/| F["React frontend"]
-        N -->|REST / WebSocket| S["Spring Boot"]
-        S --> M["Protected media"]
-    end
-    subgraph DB["Azure database VM · Ubuntu AMD64"]
-        D[("MySQL 8.4")]
-    end
-    S -->|Private network / TLS| D
-    S -->|Authenticated SMTP| E["Email delivery"]
-    D -.-> B["Encrypted checkpoints"]
-    M -.-> B
-    B -.-> G["Google Drive"]
-```
-
-- Nginx terminates HTTPS, serves the compiled frontend and forwards application traffic to loopback-only Spring Boot.
-- The database is reached through the private Azure network with TLS server identity verification.
-- Runtime database privileges are separated from migration authority.
-- The application enforces authenticated media access, messaging authorization, durable staff auditing and security-email processing.
-- Staff authority depends on verified identity, session state and passkey verification rather than a fixed client IP.
 
 ## Security and privacy
 
@@ -277,7 +311,7 @@ The endpoint inventory and QA guide preserve their historical baselines alongsid
 
 ## Deployment and operations
 
-The accepted Azure environment uses separate application and database VMs, HTTPS through Nginx, systemd-managed services, private database connectivity and encrypted off-host backups. The initial production database installation and identity cutover are closed; rc3 introduced no schema migration.
+The Azure environment is independently operated and maintains a separation between application releases, database migrations and ingress changes. The initial production database installation and identity cutover are closed; rc3 introduced no schema migration.
 
 Release manifests, credential material, exact access procedures, recovery custody and operational approval records are kept in protected operator storage rather than the public repository. Deployments use the verified serving artifact; source and artifact provenance remain distinct.
 
@@ -292,6 +326,7 @@ See the [contributors](https://github.com/kavisara-samarakoon/unimatelk/graphs/c
 <div align="center">
   <strong>UniMateLK</strong>
   <p>Connecting university students through smarter roommate discovery and meaningful connections.</p>
+  <p><em>Full-stack engineering · Microsoft Azure · Security-focused design</em></p>
   <a href="mailto:unimatelk.official@gmail.com">Contact</a> ·
   <a href="https://github.com/kavisara-samarakoon/unimatelk/issues">Report an issue</a> ·
   <a href="https://github.com/kavisara-samarakoon/unimatelk">GitHub</a>
