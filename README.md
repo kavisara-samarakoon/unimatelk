@@ -1,21 +1,27 @@
 <div align="center">
 
-  <img src="frontend/public/favicon.svg" alt="UniMateLK logo" width="88" />
+  <img src="frontend/public/favicon.svg" alt="UniMateLK" width="96" />
 
   <h1>UniMateLK</h1>
 
   <p><strong>Find your roommate. Build your circle. Stay connected.</strong></p>
+  <p>Campus connections, thoughtfully designed.<br />Full-stack engineering on Microsoft Azure, with security at its core.</p>
 
-  <p>A university-focused platform for roommate matching, social connections and real-time communication, engineered and hosted on Microsoft Azure.</p>
-
-  <a href="https://unimatelk.centralindia.cloudapp.azure.com/welcome/"><img alt="Visit UniMateLK" src="https://img.shields.io/badge/Visit-UniMateLK-153C60?style=for-the-badge" /></a>
-  <a href="#architecture"><img alt="Explore cloud architecture" src="https://img.shields.io/badge/Cloud-Architecture-0078D4?style=for-the-badge" /></a>
+  <a href="https://unimatelk.centralindia.cloudapp.azure.com/"><img alt="Visit the live website" src="https://img.shields.io/badge/Visit_the_live_site-UniMateLK-153C60?style=for-the-badge" /></a>
+  <a href="#architecture"><img alt="Explore Azure cloud architecture" src="https://img.shields.io/badge/Explore-Cloud_Architecture-0078D4?style=for-the-badge" /></a>
 
   <p>
-    <a href="#features">Features</a> ·
+    <img alt="Public launch accepted" src="https://img.shields.io/badge/Production-Publicly_Launched-16836A?style=flat-square" />
+    <img alt="Release UNI-LR-05 rc3" src="https://img.shields.io/badge/Release-UNI--LR--05_rc3-153C60?style=flat-square" />
+    <img alt="HTTPS enabled" src="https://img.shields.io/badge/HTTPS-TLS-16836A?style=flat-square" />
+  </p>
+
+  <p>
+    <a href="#overview">Overview</a> ·
     <a href="#architecture">Cloud architecture</a> ·
-    <a href="#getting-started">Getting started</a> ·
-    <a href="#testing">Testing</a> ·
+    <a href="#features">Features</a> ·
+    <a href="#security-and-privacy">Security</a> ·
+    <a href="#getting-started">Quick start</a> ·
     <a href="#documentation">Documentation</a>
   </p>
 
@@ -41,9 +47,17 @@ Finding a compatible roommate involves more than finding someone looking for acc
 
 Originally developed as a collaborative university group project for the DEA module, UniMateLK has evolved into a full-stack student platform with a responsive interface, real-time communication, security-focused account management and independently managed cloud infrastructure.
 
-**Website:** [UniMateLK](https://unimatelk.centralindia.cloudapp.azure.com/welcome/)
+<div align="center">
+  <table>
+    <tr>
+      <td align="center" width="33%"><h3>2 Azure VMs</h3>Application and database isolation</td>
+      <td align="center" width="33%"><h3>3 Access roles</h3>Student, admin and main admin</td>
+      <td align="center" width="33%"><h3>22 Migrations</h3>Versioned database schema</td>
+    </tr>
+  </table>
+</div>
 
-**Release:** `UNI-LR-05 rc3` — accepted on Azure through private ingress. Public availability is managed separately through the deployment process. The serving release uses verified email and password authentication; Google sign-in is disabled at the serving edge.
+**Production launch:** [UniMateLK](https://unimatelk.centralindia.cloudapp.azure.com/) went public on **26 December 2026** using the accepted `UNI-LR-05 rc3` release. The live serving configuration uses verified email and password authentication; Google sign-in is disabled at the serving edge.
 
 ## Architecture
 
@@ -51,15 +65,6 @@ Originally developed as a collaborative university group project for the DEA mod
 
 UniMateLK is a practical cloud engineering project as well as a full-stack application. Its Azure deployment uses separate Linux compute instances for the application and database, a segmented virtual network, a hardened HTTPS edge and an independently protected backup destination.
 
-<div align="center">
-  <table>
-    <tr>
-      <td align="center"><strong>2 Azure VMs</strong><br />Separate application and database compute</td>
-      <td align="center"><strong>Private networking</strong><br />Isolated MySQL traffic</td>
-      <td align="center"><strong>Encrypted recovery</strong><br />Verified off-host backups</td>
-    </tr>
-  </table>
-</div>
 
 ```mermaid
 flowchart TB
@@ -81,6 +86,14 @@ flowchart TB
     end
     S -->|Authenticated STARTTLS| E["Email delivery"]
     B -->|Encrypted off-host copy| G["Google Drive"]
+    classDef edge fill:#153C60,color:#FFFFFF,stroke:#5B8FA8;
+    classDef platform fill:#EAF3F8,color:#153C60,stroke:#7099AC;
+    classDef secure fill:#0F766E,color:#FFFFFF,stroke:#0D9488;
+    classDef external fill:#F6E5DF,color:#573D35,stroke:#D59B88;
+    class EDGE,N,S edge;
+    class U,F,M platform;
+    class D,B secure;
+    class E,G external;
 ```
 
 ### Cloud engineering and security
@@ -101,26 +114,51 @@ See the [database recovery guide](docs/operations/f04-c4-database-recovery.md), 
 
 ## Features
 
-| Area | Capabilities |
-| --- | --- |
-| **Student profiles** | Personal profiles with portrait and cover images, availability settings and seven Living Preferences sections. |
-| **Roommate discovery** | Preference-based matching and compatibility, roommate-seeking controls and dedicated connection requests. |
-| **Social connections** | Discover other students and establish social connections separately from roommate matching. |
-| **Messaging** | Real-time private conversations, image sharing, conversation history, unread indicators and reconnect recovery. |
-| **Notifications** | Persistent in-app notifications for essential account and connection activity. |
-| **Privacy and safety** | Blocking, reporting, account restrictions, protected media and account closure. |
-| **Account management** | Email verification, password change and recovery, verified email changes and sign-out across sessions. |
-| **Administration** | Moderation workspace, administrator membership management, passkey verification and privileged-action auditing. |
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Roommate discovery</h3>
+      Find compatible roommates through lifestyle preferences, availability settings and dedicated roommate requests.
+    </td>
+    <td width="50%" valign="top">
+      <h3>Profiles and preferences</h3>
+      Personalize portrait and cover images and explore seven Living Preferences sections.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>Social connections</h3>
+      Discover other students and build social connections independently of roommate matching.
+    </td>
+    <td valign="top">
+      <h3>Real-time messaging</h3>
+      Private conversations, image sharing, conversation history, reconnect recovery and unread indicators.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>Notifications and account management</h3>
+      Persistent in-app notifications, email verification, password recovery, verified email changes and global sign-out.
+    </td>
+    <td valign="top">
+      <h3>Safety and administration</h3>
+      Blocking, reporting, account closure, protected media, moderation, passkey verification and privileged-action auditing.
+    </td>
+  </tr>
+</table>
 
 ### Coastal Aurora
 
 The interface combines a glass-inspired visual language with responsive layouts for desktop, tablet and mobile. Light and dark themes, mobile navigation, accessible interaction patterns and reduced-motion support provide a consistent experience across the platform.
 
-<div align="center">
-  <img src="frontend/public/coastal-library/library-dark-1280.webp" alt="Coastal Aurora dark library background" width="48%" />
-  <img src="frontend/public/coastal-library/library-light-1280.webp" alt="Coastal Aurora light library background" width="48%" />
-  <p><em>Original Coastal Aurora background artwork used by UniMateLK.</em></p>
-</div>
+<table>
+  <tr>
+    <td align="center" width="50%"><img src="frontend/public/coastal-library/library-dark-1280.webp" alt="Coastal Aurora dark library background" width="100%" /><br /><strong>Dark theme artwork</strong></td>
+    <td align="center" width="50%"><img src="frontend/public/coastal-library/library-light-1280.webp" alt="Coastal Aurora light library background" width="100%" /><br /><strong>Light theme artwork</strong></td>
+  </tr>
+</table>
+
+<p align="center"><em>Original Coastal Aurora background artwork used in the UniMateLK interface.</em></p>
 
 ## Technology stack
 
@@ -312,6 +350,16 @@ The endpoint inventory and QA guide preserve their historical baselines alongsid
 ## Deployment and operations
 
 The Azure environment is independently operated and maintains a separation between application releases, database migrations and ingress changes. The initial production database installation and identity cutover are closed; rc3 introduced no schema migration.
+
+| Production milestone | Recorded outcome |
+| --- | --- |
+| Sealed rc3 deployment | Accepted |
+| Public HTTPS cutover | Accepted — 26 December 2026 |
+| Email-only public routes and anonymous authorization checks | Passed |
+| Encrypted backup read-back and isolated recovery | Passed |
+| Ingress rollback | Tested; available for operations |
+
+Post-launch operational follow-up includes the owner-approved deferred MAIN_ADMIN browser check from another network and the independent recovery approver appointment. Complete staff credential loss remains fail-closed pending independent approval.
 
 Release manifests, credential material, exact access procedures, recovery custody and operational approval records are kept in protected operator storage rather than the public repository. Deployments use the verified serving artifact; source and artifact provenance remain distinct.
 
