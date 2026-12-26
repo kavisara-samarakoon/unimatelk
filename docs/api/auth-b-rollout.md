@@ -2,6 +2,8 @@
 
 Apply the additive schema with the [one-shot migration runner](../operations/f04-c1-migration-runner.md) before serving. The application starts in `app.identity.mode=compatibility` against a migrated database without a cutover marker so existing clients can keep using the legacy enrollment contract. Enforcing mode requires `app.identity.mode=enforcing` and a durable `auth_identity_cutover.enforcement_at` timestamp. A mismatch prevents startup. Use maintenance mode if an enforcing build cannot serve.
 
+The current Azure database has completed identity cutover and rc3 serves in enforcing mode. This section documents how to prepare a new target. Preserve the existing production marker and use a compatible enforcing build or maintenance for rollback.
+
 ## Client handoff
 
 All routes use the existing same-origin HTTPS session cookies and Spring CSRF. Fetch `GET /api/csrf` and send its header on each POST. Verification POSTs use JSON. A browser completing a ceremony starts signed out.
@@ -25,7 +27,7 @@ Set `app.identity.base-url` to the trusted HTTPS application origin. Email opens
 2. Inventory held rows and canonical-key conflicts by stable ID. The generated key retains original email in `users.email`, lowercases and trims the sign-in key, and compares keys with the binary NO PAD collation. Public input accepts ASCII dot-atom mailboxes with a local part of at most 64 bytes and a total of at most 254 bytes. Unsupported addresses, inconsistent identity bindings and unknown lifecycle values stay held. A normalization collision fails the atomic ALTER and stops the migration run. Investigate under owner control before repairing the failed migration state.
 3. When separately authorized, set the cutover timestamp in maintenance. Recovery issuance and consumption take a shared lock on that marker before touching an account. A cutover update waits for those transactions. A worker admitted before the barrier cannot issue a post-cutover grant. Ordinary recovery remains closed on every unverified account.
 4. Before any eligibility baseline, lock the account, clear the secure and legacy reset columns, and record that clearing in `auth_legacy_recovery_barrier`. Capture the stable ID, canonical email and current version only after this barrier. Eligibility requires an independent provenance reference, the current baseline version and address, and the recovery cutoff. A BCrypt hash, account age and a zero version provide no provenance. AUTH-B qualification uses synthetic eligibility fixtures only. Actual historical adjudication and staff enrollment stay under owner control.
-5. For staff approval changes, drain serving nodes, lock each affected stable account ID in ascending order and change the corresponding `auth_staff_approval` rows in the same transaction. Insertions and deletions advance both account versions and clear recovery grants. Distribute the identical `app.approved-admin-account-ids` setting before serving. Startup requires an exact match and live staff requests require both the configured stable ID and database approval. Staff authority still requires the local credential, verified mailbox, active account and stored administrator role. Record approval changes with the [SEC-02-B operator audit procedure](../operations/sec02b-privileged-audit.md#operator-approval-and-revocation).
+5. Use the [staff membership and bootstrap procedure](../operations/sec02c-staff-mfa.md#main-administrator-and-membership). rc3 checks the protected owner configuration against durable approval. MAIN_ADMIN changes ordinary ADMIN membership through the audited Users directory after fresh WebAuthn. The database triggers advance both account versions and clear recovery grants when approval changes.
 6. Reopen only after independent acceptance, compatible frontend and provider paths, coordinated rollback rehearsal, and the approved staff MFA or equivalent launch gate. After the cutover marker is set, use a compatible enforcing build or maintenance mode. Old binaries have no awareness of the marker and must stay out of the pool. Keep the additive schema and post-cutover writes through any recovery.
 
 ## Initial operating limits
@@ -36,7 +38,7 @@ Set `app.identity.base-url` to the trusted HTTPS application origin. Email opens
 - Source limits use the servlet connection address. Production defaults trust native forwarding from loopback proxies only. If a non-loopback proxy is required, set `APP_TRUSTED_PROXY_PATTERN` to its explicit addresses and configure the proxy to overwrite untrusted forwarded headers. Application counters are per process. The database locks, slot limits and cooldown apply across nodes.
 - The enforcing chat connector uses Tomcat HTTP/1.1 and the pinned Spring transport handlers. The default synchronous handoff deadline is 400 ms with four concurrent fences per node, adjustable as `app.identity.transport-write-ms` (50–1000 ms) and `app.identity.transport-writers` (1–8). A shared account lock covers one bounded frame or HTTP polling batch. The watchdog closes the physical connection when a write exceeds its deadline. The application checks a fresh account version, the exact servlet session and each included room. Bytes already handed to the network can arrive after revocation. Serving nodes need servlet-session affinity for all SockJS requests. Configure the reverse proxy to preserve streaming and WebSocket upgrades, and qualify it separately from loopback testing.
 
-These are initial settings for private qualification. Public launch remains on hold.
+These are baseline limits. Use the protected rc3 acceptance and public ingress runbook for the current Azure deployment and launch gates.
 
 ## Broker admission and migration failure
 
@@ -46,7 +48,7 @@ A rejected inbound dispatch takes the STOMP error path without scheduling the op
 
 The watchdog retains the configured absolute handoff deadline. The connector and native WebSocket send also use a stall timeout of one quarter of that setting, with a 10 ms minimum. This bounds the time a blocked Tomcat writer can keep the account lock after physical socket closure. A stalled connection can close before the absolute deadline.
 
-MySQL can commit earlier DDL statements before a later statement fails. Keep the application in maintenance if Flyway records a failed migration. Inspect Flyway history and the actual columns, constraints, indexes, triggers, and data before retrying, then compare them with the intended migration on a disposable copy. Obtain approval for a forward reconciliation or a verified restore that accounts for any committed writes. Flyway repair only changes migration history. Use it only as part of an approved, rehearsed recovery after reconciling and verifying the schema and data. Restart with an enforcing build after cutover. Production migration and rollback rehearsal remain release gates.
+MySQL can commit earlier DDL statements before a later statement fails. Keep the application in maintenance if Flyway records a failed migration. Inspect Flyway history and the actual columns, constraints, indexes, triggers, and data before retrying, then compare them with the intended migration on a disposable copy. Obtain approval for a forward reconciliation or a verified restore that accounts for any committed writes. Flyway repair only changes migration history. Use it only as part of an approved, rehearsed recovery after reconciling and verifying the schema and data. Restart with an enforcing build after cutover. Future schema changes follow the separate migration and rollback gates.
 
 ### Revoked transport cleanup
 
@@ -57,6 +59,8 @@ A native WebSocket closes without waiting for the peer to send a close frame. It
 The passive-peer loopback qualification requires EOF and permit recovery within two seconds of resuming the worker with two pending transports and one concurrent peer disconnect. Recovery time in a larger backlog depends on the close attempts already ahead in the rotation.
 
 ### Release qualification ledger
+
+These notes preserve earlier migration prerequisites. The production empty-schema first install is closed. Follow the [populated-target migration procedure](../operations/release-migration.md) for any future upgrade. An accepted first install does not qualify an upgrade of a populated target.
 
 Fresh installations still run the earlier AUTH-B migrations that create MySQL triggers. With binary logging enabled and `log_bin_trust_function_creators=OFF`, MySQL can reject that step for a schema-scoped Flyway account because trigger creation requires an elevated server privilege. The ACC-B migration itself adds only an InnoDB table and constraints. Qualify the production migration account and binary-logging configuration during the separately approved release rehearsal. The disposable ACC-B MySQL qualification uses binary logging disabled on its task-owned instance.
 

@@ -7,30 +7,26 @@
 ![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
 ![MySQL](https://img.shields.io/badge/MySQL-8.4-4479A1?style=flat-square&logo=mysql&logoColor=white)
-![Status](https://img.shields.io/badge/V1-Locally_Accepted-2EA44F?style=flat-square)
 
 UniMateLK helps university students discover compatible roommates,
 manage accommodation preferences, build social connections and
 communicate through a dedicated university-focused platform.
 
 Originally developed as a collaborative university group project
-for the DEA module, UniMateLK has undergone an extensive revival
-focused on user experience, reliability, privacy and application security.
+for the DEA module, UniMateLK is now an independently operated student platform.
 
 ## Project Status
 
-**V1 development is complete and independently accepted for local
-technical qualification, with documented non-blocking findings.**
-
-Production qualification and deployment preparation remain outstanding.
-Public launch remains on hold.
+**UNI-LR-05 rc3 (`UNI-LR-05-rc3-09a91fdd1fb2`) is deployed and accepted on private Azure ingress.**
+The private release uses email and password. Google sign-in remains disabled at the serving edge.
+The public launch is pending. This guide describes the rc3 contract where identified.
+Use the release manifest to identify the deployed bytes and use Git to identify the source checkout.
 
 ## Features
 
 ### Student Experience
 
 - Local registration and email verification.
-- Google OAuth2 / OpenID Connect authentication.
 - Student profiles with portrait and cover images.
 - Seven Living Preferences sections.
 - Preference-based roommate matching and compatibility.
@@ -62,6 +58,14 @@ Public launch remains on hold.
 - Least-privilege database access.
 - Controlled database migrations and recovery procedures.
 
+UniMateLK presents three roles. `STUDENT` has student permissions. `ADMIN` moderates
+student accounts and reports. `MAIN_ADMIN` has full staff access and is the only role
+that can grant or remove administrator membership. Staff use verified LOCAL sign-in and
+one operator-verified WebAuthn passkey. The main administrator uses the designated Apple
+Passwords passkey. Sensitive operations require a fresh assertion.
+See the [authorization contract](docs/api/safety-and-admin.md)
+and [staff enrollment and recovery](docs/operations/sec02c-staff-mfa.md).
+
 ## User Experience
 
 The Coastal Aurora interface provides responsive desktop,
@@ -74,11 +78,13 @@ visual design, mobile navigation and reduced-motion support.
 | --- | --- |
 | Frontend | React 19, TypeScript, Vite, Tailwind CSS |
 | Backend | Java 25, Spring Boot 4.0.10 |
-| Security | Spring Security, OAuth2/OIDC, WebAuthn4J |
-| Database | MySQL 8.4, Spring Data JPA, Hibernate |
+| Security | Spring Security, server-side sessions and CSRF, WebAuthn4J, optional Google OIDC |
+| Database | MySQL 8.4.13, Spring Data JPA, Hibernate |
 | Migrations | Flyway |
 | Communication | WebSocket, STOMP, SockJS |
-| Email | SMTP with STARTTLS |
+| Serving | Nginx and systemd on Azure Ubuntu ARM64 application VM, separate Ubuntu AMD64 database VM |
+| Email | Authenticated Gmail SMTP with required STARTTLS in production |
+| Recovery | GPG-encrypted database and upload checkpoints, rclone to Google Drive |
 | Backend testing | JUnit, Spring Boot Test |
 | Frontend testing | Node.js, Playwright, axe-core |
 | Build tools | Maven Wrapper, npm, Vite |
@@ -88,23 +94,22 @@ visual design, mobile navigation and reduced-motion support.
     Browser
        |
        v
-    Same-origin frontend and application routes
+    Nginx HTTPS on the application VM
+       |-- /welcome/ serves the compiled frontend
        |
        v
-    Spring Security / REST API / WebSocket
+    Loopback-only Spring Boot REST API / WebSocket / SockJS
        |
        v
-    Application services
-       |
-       v
-    MySQL database
+    MySQL over the private Azure network with TLS identity verification
 
 The application also includes private media storage,
 security email processing, persistent notifications
 and privileged audit records.
 
-Database migration authority is separated from normal
-application runtime authority.
+Database migration authority is separate from runtime access. Nginx overwrites forwarded client
+headers, and Spring trusts only the loopback proxy. The private HTTPS allowlist is an ingress
+control. Staff authorization uses account, session and passkey state.
 
 ## Project Structure
 
@@ -146,58 +151,21 @@ The Maven Wrapper is included.
     git clone https://github.com/kavisara-samarakoon/unimatelk.git
     cd unimatelk
 
-### Frontend Preview
+### Local development
 
-    cd frontend
-    npm ci
-    npm run build
-    npm run preview -- --port 4184
+For a UI-only session, follow the [frontend preview](frontend/README.md). For signed-in
+development, prepare a loopback-only disposable MySQL 8.4.13 instance and follow the
+[local setup and database guide](docs/local-development.md). It covers separate migration
+and runtime accounts, the default compatibility mode, and the extra requirements for an
+enforcing-mode fixture with email verification or WebAuthn.
 
-Open http://127.0.0.1:4184/welcome/ in your browser.
+### Database and migrations
 
-For development with hot reload:
-
-    npm run dev
-
-Authenticated application functionality requires a configured
-Spring Boot backend.
-
-See the [frontend development guide](frontend/README.md)
-for backend proxy and same-origin hosting requirements.
-
-### Database and Backend Configuration
-
-Normal application startup expects an appropriately prepared
-database schema. Automatic Flyway migration is disabled by default.
-
-Review these operational guides before configuring a database:
-
-- [One-shot migration runner](docs/operations/f04-c1-migration-runner.md)
-- [Database runtime grants](docs/operations/f04-c3-runtime-grants.md)
-- [Migration grant lifecycle](docs/operations/f04-c2-grant-lifecycle.md)
-- [Database recovery](docs/operations/f04-c4-database-recovery.md)
-
-Database configuration uses the following environment variables:
-
-| Variable | Purpose |
-| --- | --- |
-| DB_URL | JDBC connection URL |
-| DB_USERNAME | Database application account |
-| DB_PASSWORD | Private database password |
-
-The explicit local-migrate Spring profile supports local
-development migrations where appropriate.
-
-After preparing the schema and required application configuration,
-start the backend locally from the repository root:
-
-    ./mvnw spring-boot:run -Dspring-boot.run.arguments=--server.address=127.0.0.1
-
-Do not expose this development configuration publicly.
-
-Enforcing identity behavior requires the corresponding database
-cutover and configuration documented in the
-[identity rollout guide](docs/api/auth-b-rollout.md).
+[Versioned SQL](src/main/resources/db/migration) is the schema authority. The
+[schema map](docs/local-development.md#schema-and-migration-map) locates identity
+and closure, profiles and messaging, moderation, staff approval, audit and notifications.
+Normal serving startup leaves Flyway disabled. Local development, empty production
+first install, and a populated release migration each have a separate entry point.
 
 ## Testing
 
@@ -207,8 +175,9 @@ Use isolated development databases and synthetic accounts.
 
     ./mvnw test
 
-Additional integration and enforcing-mode suites require their
-documented disposable database fixtures.
+MySQL integration suites are opt-in. See the
+[disposable fixture requirements](docs/local-development.md#backend-tests) and the
+[current QA checklist](docs/qa/manual-smoke-checklist.md).
 
 ### Frontend
 
@@ -220,12 +189,12 @@ documented disposable database fixtures.
     npm run build
     npm run test:browser
 
-Browser testing requires the appropriate installed browser
-and Playwright configuration.
+Run the build before the browser suite. The [frontend guide](frontend/README.md#checks)
+documents the installed Chrome channel and preview requirements.
 
 ### V1 Local Qualification
 
-The independently accepted local V1 candidate recorded:
+The historical local V1 candidate recorded:
 
 | Qualification | Result |
 | --- | --- |
@@ -262,39 +231,35 @@ Operational documentation:
 Never commit credentials, private configuration, authentication
 tokens, database dumps or runtime user uploads.
 
-Report sensitive security findings privately to the maintainer.
+Report sensitive security findings privately to
+[unimatelk.official@gmail.com](mailto:unimatelk.official@gmail.com).
+The privacy and terms pages are served at `/welcome/privacy` and `/welcome/terms`.
 
 ## Documentation
 
-- [API endpoint inventory](docs/api-endpoint-inventory.md)
-- [Manual QA smoke checklist](docs/qa/manual-smoke-checklist.md)
+- [API route guide and historical inventory](docs/api-endpoint-inventory.md)
+- [Current React QA and historical checklist](docs/qa/manual-smoke-checklist.md)
 - [Profiles, preferences and matching](docs/api/profiles-preferences-matching.md)
 - [Connections and messaging](docs/api/friends-requests-messaging.md)
 - [Safety and administration](docs/api/safety-and-admin.md)
 
-The original endpoint inventory and manual smoke checklist preserve
-earlier contributor work. Consult current API contracts and
-implementation when historical documentation differs.
+The API guide includes a disposable Postman session example. The original endpoint
+inventory and static-frontend QA cases remain available as historical records.
 
-## Development Roadmap
+## Release and Operations Records
 
-| Milestone | Status |
-| --- | --- |
-| Project recovery and revival | Complete |
-| Coastal Aurora UI/UX redesign | Complete |
-| Authentication and identity security | Locally accepted |
-| Account lifecycle management | Locally accepted |
-| Database security and recovery | Locally accepted |
-| Staff MFA and privileged auditing | Locally accepted |
-| Security notices and notifications | Locally accepted |
-| Performance optimization | Locally accepted |
-| Integrated quality assurance | Locally accepted |
-| Production release preparation | Pending |
-| Deployment and controlled pilot | Pending |
+The production first install and identity cutover are closed. rc3 required no new
+schema migration. This repository contains the reusable [first-install authority](docs/operations/first-install.md),
+[populated-database release admission](docs/operations/release-migration.md), and
+[database and serving recovery guidance](docs/operations/f04-c4-database-recovery.md).
+Use the protected rc3 operations record for the active release, public launch approvals
+and exact private ingress rollback.
 
-Production qualification includes hosting, HTTPS, database
-provider compatibility, SMTP delivery, native Safari,
-physical authenticators, operational security and backup recovery.
+The operator-held package has three separate verification records.
+`CANDIDATE.json` identifies its source baseline and artifact. `CANDIDATE.SHA256SUMS`
+seals the package, and `SERVING.SHA256SUMS` verifies the serving payload.
+Exact access procedures, recovery custody, approval records and production evidence
+stay in the protected operations record outside Git.
 
 ## Contributing
 

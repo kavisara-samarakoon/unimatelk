@@ -1,5 +1,36 @@
 # UniMateLK backend API endpoint inventory
 
+## Current route guide
+
+Use these canonical routes for the React client and the reviewed rc3 contract. Implementation and deployment have separate baselines. The accepted private Azure edge has Google entry and callback blocked, serves the React app at `/welcome/`, and keeps operational endpoints off ingress. Controller mappings alone do not establish public reachability.
+
+| Area | Canonical routes | Contract |
+| --- | --- | --- |
+| Session | `GET /api/csrf`, `GET /api/auth/session` (enforcing), `GET /api/me`, `POST /logout` | [Authentication and CSRF](api/auth-and-security.md) |
+| Enrollment and login | `POST /api/auth/signup`, `POST /api/auth/verification/resend`, `POST /api/auth/verification/confirm`, `POST /api/auth/login` | [Enforcing signup and compatibility differences](api/auth-b-rollout.md#client-handoff) |
+| Account recovery and lifecycle | `GET /api/auth/recovery-availability`, `POST /api/auth/forgot`, `POST /api/auth/reset`, `POST /api/auth/change-password`, `POST /api/auth/logout-all`, `POST /api/auth/account-deletion/local` | [Password recovery and account management](api/auth-and-security.md#5-password-recovery) |
+| Staff authentication | `GET /api/auth/staff`, `POST /api/auth/staff/register/options`, `POST /api/auth/staff/register/finish`, `POST /api/auth/staff/sign-in/options`, `POST /api/auth/staff/sign-in/finish`, `POST /api/auth/staff/step-up/options`, `POST /api/auth/staff/step-up/finish`, `POST /api/auth/staff/remove` | [Staff eligibility, WebAuthn and recovery](operations/sec02c-staff-mfa.md#staff-api) |
+| Profile and discovery | `GET/PUT /api/my/profile`, `GET/PUT /api/my/prefs`, `GET/PUT /api/my/roommate-availability`, `GET /api/profiles/{userId}`, `GET /api/matches/feed`, `GET /api/matches/explain/{userId}` | [Profiles, preferences and matching](api/profiles-preferences-matching.md) |
+| Connections and chat | `GET /api/friends`, `GET /api/requests/incoming`, `GET /api/requests/outgoing`, `POST /api/requests/{toUserId}`, `GET /api/chat/rooms`, `GET /api/chat/rooms/{roomId}/messages` | [Requests, messaging and WebSocket/STOMP](api/friends-requests-messaging.md) |
+| Notifications | `GET /api/notifications`, `GET /api/notifications/unread`, `POST /api/notifications/{id}/read` | [Essential notifications](operations/sec02e-notifications.md) |
+| Safety and moderation | `GET /api/safety/blocks`, `POST /api/safety/report/{userId}`, `GET /api/admin/reports`, `POST /api/admin/reports/{id}/resolve`, `GET /api/admin/cases` | [Safety and moderation](api/safety-and-admin.md) |
+| Staff membership | `GET /api/admin/users`, `PATCH /api/admin/users/{id}/role`, `PATCH /api/admin/users/{id}/status` | [Role and step-up requirements](api/safety-and-admin.md#3-administrator-api-apiadmin) |
+
+Protected media under `/uploads/` uses session and resource-specific authorization. OpenAPI and Swagger UI depend on local configuration. See the [operational endpoint contract](api/auth-and-security.md#6-operational--documentation-endpoints).
+
+### Postman session example
+
+Import the [collection](../UniMateLK.postman_collection.json) for individual requests against a disposable instance. Its default `baseUrl` is loopback Spring. For enforcing-mode mail tests, set the base URL to the disposable HTTPS origin and use that same host and scheme throughout. Retain the cookie jar. Remove old cookies before a signed-out flow. Keep synthetic mailbox credentials and live CSRF or email tokens only in local input. Leave exported collection and environment values empty.
+
+1. Send **Get CSRF** and copy the response's `headerName` and `token` into the local `csrfHeader` and `csrfToken` values. Each sample write uses that header. Keep its cookies with the request.
+2. Choose **Start enforcing signup** for a mailbox flow or **Compatibility signup** for direct enrollment on a compatibility-only fixture. Enforcing signup returns 202 and leaves the browser signed out. Use the normal browser verification page with the delivered email, or use **Confirm enforcing signup** with a disposable token and current CSRF. Success returns 204 and requires a separate login. Compatibility signup establishes a session immediately.
+3. When signed out, fetch CSRF and send **Local login**. After login, compatibility signup, or logout, fetch CSRF again because authentication changes can rotate session and token state. Use **Current account** to confirm the session. **Session state (enforcing)** returns the smaller ceremony state.
+4. Use **Request password reset (student)** and **Complete password reset (student)** only when recovery is configured and you control the synthetic inbox. Refresh CSRF before writes and sign in separately after reset. Staff administration still requires a live WebAuthn ceremony in the browser. Run staff reads only in an approved disposable staff session. Use an authorized synthetic report if exercising the resolution request.
+
+## Historical inventory
+
+The following section preserves the original controller inventory and verification status for its pinned pre-React baseline. Use the current guide above for integration.
+
 Related issue: [#71](https://github.com/kavisara-samarakoon/unimatelk/issues/71)
 
 ## Scope and verification status

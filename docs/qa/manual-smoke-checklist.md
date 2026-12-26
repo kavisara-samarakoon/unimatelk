@@ -1,5 +1,26 @@
 # UniMateLK — Manual QA smoke-test checklist
 
+## Current React and enforcing-mode checks
+
+This is a checklist for a new test run. Earlier accepted qualification belongs to its own release record. Run only against an approved disposable environment with synthetic accounts, a trusted HTTPS origin and isolated test inboxes. Prepare it with the [local development guide](../local-development.md#compatibility-and-enforcing-modes). Use separate browser profiles for two students, a peer without access, and any authorized staff fixture. Keep mail links, passwords, CSRF values, cookies and WebAuthn payloads out of screenshots, traces and reports.
+
+| Check | Action and expected result |
+| --- | --- |
+| Routing and accessibility | Open `/welcome/`, `/welcome/signin`, `/welcome/register`, `/welcome/privacy` and `/welcome/terms`. Verify direct loads, responsive navigation, keyboard focus, and light and dark themes. Privacy and terms render without JavaScript. |
+| Registration and verification | Start from `/welcome/register`. The request acknowledges generically and leaves the browser signed out. Open `/welcome/verify-email` from the delivered message. The page removes the token fragment, and loading it alone does not create an account. Completing confirmation creates one verified LOCAL student. Reusing the link fails and separate login succeeds. |
+| Login, session and CSRF | Check the anonymous result from `GET /api/auth/session`; `GET /api/me` denies anonymous access. Sign in through the React form. Confirm protected pages work and an ordinary synthetic write needs a current CSRF token. Verify logout and sign-out-all with a second browser session. |
+| Password recovery | Use `/welcome/forgot-password` and the email link to `/welcome/reset-password`. Check generic request acknowledgement, single-use completion, old password and stale session rejection, and login with the new password. Use an active verified LOCAL STUDENT fixture. Staff complete supervised recovery. |
+| Profile, discovery and media | Update a synthetic profile, preferences and roommate availability. Verify discoverability changes as expected and check the profile and private media as the owner, an eligible peer and a denied caller. Use synthetic images only. |
+| Requests, messaging and safety | Accept a synthetic request, exchange a message and image, and verify unread state and authorized reconnect. Block the peer and verify access is restricted. Report a separate synthetic account and use an approved disposable moderation fixture for resolution. |
+| Staff roles and fresh assertion | Confirm STUDENT is denied. A password-only ADMIN or MAIN_ADMIN must complete staff WebAuthn before the admin API succeeds. Use `/welcome/staff-security` and `/welcome/admin`. Verify fresh step-up for sensitive writes and that only MAIN_ADMIN can change ordinary ADMIN membership. A removed ADMIN’s old session must fail. |
+| Email-only edge | On a representative edge configured for the email-only release, Google availability is false. The exact Google entry and callback return 404 without redirects. Verify protected uploads and staff APIs deny anonymous access. Check no-store and no-referrer headers on sensitive mail routes and keep actual tokens out of access-log probes. |
+
+Use `PASS`, `FAIL`, `BLOCKED` or `NOT RUN` for the new run. Record the artifact identity, environment, UTC timestamp and sanitized observations. These rows supply expected results only.
+
+## Historical static frontend checklist
+
+This section preserves the original plan and its recorded execution status. Its legacy page names, startup assumptions and expected behaviors apply to its pinned source baseline.
+
 **Issue:** [#72](https://github.com/kavisara-samarakoon/unimatelk/issues/72)
 **Scope:** Future manual smoke testing of the existing static HTML/JavaScript frontend and Spring Boot backend.
 **Source baseline:** `main` at [`59403d057fa7ad1920f0fbef19d761a587754cab`](https://github.com/kavisara-samarakoon/unimatelk/commit/59403d057fa7ad1920f0fbef19d761a587754cab).

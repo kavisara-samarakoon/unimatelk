@@ -23,35 +23,36 @@ All routes require an authenticated `ACTIVE` Spring Security session (`401` if u
   - `details`: optional, max `4000` characters.
   - Reporter identity is always taken from the trusted authenticated session; duplicate `(reporter, reported)` reports and self-reports return `400`.
 - **Response (`200 OK`)**: `{ "ok": true, "reportId": 12 }`
-- **Automated Threshold Rule**: Reaching `app.report-threshold` (default `5`) reports within `app.report-window-days` (default `7`) transitions an `ACTIVE` reported account to `TEMP_BLOCKED` and opens a `ModerationCase`.
+- **Automated Threshold Rule**: Reaching `app.report-threshold` (default `5`) reports within `app.report-window-days` (default `7`) transitions an active `STUDENT` to `TEMP_BLOCKED` and opens a moderation case. Staff account status is protected from automated report restrictions.
 
 ---
 
 ## 3. Administrator API (`/api/admin/**`)
 
-All `/api/admin/**` routes enforce `AdminAuthorization.requireAdmin`:
-- Authenticated `LOCAL` session with valid `credentialVersion`, `ACTIVE` status, database `role === "ADMIN"`, and account ID present in `app.approved-admin-account-ids`.
-- Unauthenticated callers receive `401`; non-approved students, Google accounts, inactive accounts, and unapproved `ADMIN`-role rows receive `403`. Authentication secrets are never returned.
+Administration requires an active `MAIN_ADMIN` or `ADMIN` staff session. The server checks the verified LOCAL identity, current credential version, durable approval and valid WebAuthn assertion. Only MAIN_ADMIN can grant or remove ADMIN membership. Its protected configuration binds the owner and designated passkey. Ordinary ADMIN membership comes from the database, and STUDENT accounts have no staff authority. Sensitive writes to an account require a fresh assertion once the affected rows are locked and return `428` when step-up is required.
+
+Anonymous or stale sessions receive `401`. An authenticated session without the required staff authority receives `403`. See the [staff onboarding and recovery runbook](../operations/sec02c-staff-mfa.md).
 
 ### User Management
 - **`GET /api/admin/users?query=&status=&role=&page=0&size=20`**
-  - Filters optionally by name/email substring (`query`), `status` (`ACTIVE`, `TEMP_BLOCKED`, `BANNED`), and `role` (`STUDENT`, `ADMIN`), ordered by `id ASC`. `page` is zero-based and `size` is 1 through 100.
-  - Response (`200 OK`): `{ "items": [{ id, name, email, role, eligibleForAdminAccess, status, authProvider, createdAt, lastActiveAt }], page, size, totalItems, totalPages }`. `role` is the stored role. `eligibleForAdminAccess` reflects the account-level requirements from `AdminAuthorization`. A requesting administrator must also have a valid current local session.
+  - Filters optionally by name/email substring (`query`), `status` (`ACTIVE`, `TEMP_BLOCKED`, `BANNED`) and effective `role` (`STUDENT`, `ADMIN`, `MAIN_ADMIN`), ordered by `id ASC`. `page` is zero-based and `size` is 1 through 100.
+  - Response (`200 OK`): `{ "items": [{ id, name, email, role, eligibleForAdminAccess, status, authProvider, createdAt, lastActiveAt }], page, size, totalItems, totalPages }`. `role` is the effective role. `eligibleForAdminAccess` reflects account eligibility before a live staff assertion.
 - **`GET /api/admin/users/{id}`**
   - Returns a single user object (`404` if not found).
 - **`PATCH /api/admin/users/{id}/role`**
-  - Body: `{ "role": "STUDENT" | "ADMIN" }` (`400` for unsupported roles or self-demotion; `404` if user missing). Returns `{ "ok": true, "eligibleForAdminAccess": boolean }`.
+  - MAIN_ADMIN and fresh WebAuthn only. The body accepts `{ "role": "STUDENT" | "ADMIN" }`. MAIN_ADMIN membership is protected. Granting ADMIN requires an active, verified LOCAL account. Role, durable approval and the audit event commit together. Removing membership invalidates old sessions and retires staff credentials. A subsequent grant requires supervised enrollment again.
+  - Returns `{ "ok": true, "eligibleForAdminAccess": boolean }`, `400` for an unsupported role, `403` for unauthorized changes, `404` for a missing account, or `409` for a closed account or an ineligible grant target.
 - **`PATCH /api/admin/users/{id}/status`**
-  - Body: `{ "status": "ACTIVE" | "TEMP_BLOCKED" | "BANNED" }` (`400` for unsupported status or self-restriction; `404` if user missing). Temporary restrictions remain in force until an authorized administrator sets the account to `ACTIVE`. Returns `{ "ok": true, "eligibleForAdminAccess": boolean }`.
+  - Body: `{ "status": "ACTIVE" | "TEMP_BLOCKED" | "BANNED" }`. ADMIN may moderate students. Only MAIN_ADMIN can change another administrator's status. MAIN_ADMIN is protected from these status changes. Temporary restrictions remain until authorized restoration. Returns `{ "ok": true, "eligibleForAdminAccess": boolean }`.
 
 ### Reports & Moderation Cases
 - **`GET /api/admin/reports?status=OPEN&query=&page=0&size=20`**
   - `status`: `OPEN` | `RESOLVED` (`400` otherwise). `size` is clamped to `1..100` (defaults to `20`).
   - `query`: optional case-insensitive search on `reason` and `details`.
-  - Response (`200 OK`): `{ items: [{ id, reporterUserId, reporterEmail, reportedUserId, reportedEmail, reason, details, status, createdAt, resolvedAt, resolvedByUserId }], page, size, totalItems, totalPages }`.
+  - Response (`200 OK`): `{ items: [{ id, reporterUserId, reporterEmail, reportedUserId, reportedEmail, reportedRole, reason, details, status, createdAt, resolvedAt, resolvedByUserId }], page, size, totalItems, totalPages }`.
 - **`POST /api/admin/reports/{id}/resolve`**
   - Optional Body: `{ "action": "NO_ACTION" | "TEMP_BLOCK" | "BAN" | "UNBLOCK", "note": "..." }` (defaults `action` to `"NO_ACTION"`; `note` max `1000` chars).
-  - Transitions one `OPEN` report to `RESOLVED` and applies the selected account and moderation case changes in the same transaction. Returns `200 { "ok": true }`. A competing or repeated resolution of the same resolved report returns `409 Conflict` with no changes from that request.
+  - Transitions one `OPEN` report to `RESOLVED` and applies the selected account and moderation case changes in the same transaction. Account restrictions use the same staff-target protection as the status endpoint. Returns `200 { "ok": true }`. A competing or repeated resolution of the same resolved report returns `409 Conflict` with no changes from that request.
 - **`GET /api/admin/cases?status=OPEN&page=0&size=20`**
   - `status`: `OPEN` | `RESOLVED`.
   - Response (`200 OK`): `{ items: [{ id, reportedUserId, reportedEmail, reportedName, userStatus, caseStatus, action, resolutionNote, createdAt, resolvedAt, resolvedBy }], page, size, totalItems, totalPages }`.
