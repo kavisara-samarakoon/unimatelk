@@ -12,8 +12,9 @@
 
   <p>
     <img alt="Public launch accepted" src="https://img.shields.io/badge/Production-Publicly_Launched-16836A?style=flat-square" />
-    <img alt="Release UNI-LR-05 rc3" src="https://img.shields.io/badge/Release-UNI--LR--05_rc3-153C60?style=flat-square" />
+    <img alt="Release UNI-LR-05 rc3 Google" src="https://img.shields.io/badge/Release-rc3--google-153C60?style=flat-square" />
     <img alt="HTTPS enabled" src="https://img.shields.io/badge/HTTPS-TLS-16836A?style=flat-square" />
+    <img alt="Google Sign-In enabled" src="https://img.shields.io/badge/Google_Sign--In-Enabled-4285F4?style=flat-square&logo=google&logoColor=white" />
   </p>
 
   <p>
@@ -57,7 +58,7 @@ Originally developed as a collaborative university group project for the DEA mod
   </table>
 </div>
 
-**Production launch:** [UniMateLK](https://unimatelk.centralindia.cloudapp.azure.com/) went public on **26 December 2026** using the accepted `UNI-LR-05 rc3` release. The live serving configuration uses verified email and password authentication; Google sign-in is disabled at the serving edge.
+**Production launch:** [UniMateLK](https://unimatelk.centralindia.cloudapp.azure.com/) went public on **26 December 2026**. The active release is `UNI-LR-05-rc3-google-7352b523a7fc`, deployed on 27 December 2026 (Sri Lanka time). Student authentication offers both verified email/password and Google Sign-In. The Google availability endpoint and authorization redirect are live; end-to-end Google browser acceptance and provider publishing/branding review remain pending.
 
 ## Architecture
 
@@ -84,6 +85,7 @@ flowchart TB
         D -.-> B["Encrypted checkpoint process"]
         M -.-> B
     end
+    S -->|OIDC identity / token revocation| O["Google Identity"]
     S -->|Authenticated STARTTLS| E["Email delivery"]
     B -->|Encrypted off-host copy| G["Google Drive"]
     classDef edge fill:#153C60,color:#FFFFFF,stroke:#5B8FA8;
@@ -93,7 +95,7 @@ flowchart TB
     class EDGE,N,S edge;
     class U,F,M platform;
     class D,B secure;
-    class E,G external;
+    class E,G,O external;
 ```
 
 ### Cloud engineering and security
@@ -103,7 +105,7 @@ flowchart TB
 | **Compute and Linux** | Separate Azure VMs for application and data services, Ubuntu, ARM64 and AMD64 workloads, systemd service management. |
 | **Network security** | Azure network security groups, guest firewall rules, private database connectivity and no public database IP. |
 | **Web serving and TLS** | Canonical HTTPS endpoint, Nginx reverse proxy, loopback-only Spring Boot, trusted proxy boundaries and certificate renewal. |
-| **Identity and access** | Passkey-backed staff authentication, role-based application authorization and distinct restricted database runtime and migration privileges. |
+| **Identity and access** | Google OIDC and verified email/password for students, passkey-backed staff authentication, role-based authorization and separate database privileges. |
 | **Operational visibility** | Health checks, security and audit events, query-free edge logging and service-level troubleshooting. |
 | **Backup and recovery** | Encrypted database and upload checkpoints copied off-host, verified read-back, isolated restoration and offline key custody. |
 | **Release engineering** | Versioned schema changes, verified release artifacts, controlled ingress changes and a tested private-ingress rollback. |
@@ -138,7 +140,7 @@ See the [database recovery guide](docs/operations/f04-c4-database-recovery.md), 
   <tr>
     <td valign="top">
       <h3>Notifications and account management</h3>
-      Persistent in-app notifications, email verification, password recovery, verified email changes and global sign-out.
+      Persistent in-app notifications, Google Sign-In, email verification, password recovery, verified email changes and global sign-out.
     </td>
     <td valign="top">
       <h3>Safety and administration</h3>
@@ -167,7 +169,7 @@ The interface combines a glass-inspired visual language with responsive layouts 
 | **Frontend** | React 19, TypeScript, Vite, Tailwind CSS |
 | **Backend** | Java 25, Spring Boot 4.0.10, Spring Data JPA, Hibernate |
 | **Database** | MySQL 8.4.13, Flyway |
-| **Authentication** | Spring Security, server-side sessions, CSRF protection, WebAuthn4J |
+| **Authentication** | Spring Security, Google OAuth 2.0 / OpenID Connect, verified email/password, server-side sessions, CSRF protection, WebAuthn4J |
 | **Real-time communication** | WebSocket, STOMP, SockJS |
 | **Cloud and infrastructure** | Microsoft Azure, Ubuntu, Nginx, systemd |
 | **Transactional email** | Authenticated Gmail SMTP with STARTTLS |
@@ -196,7 +198,9 @@ Security controls include:
 - Durable privileged-action auditing and transactional security email.
 - Least-privilege database access, controlled migrations and verified encrypted recovery checkpoints.
 
-Optional Google OIDC support exists in the source; Google entry and callback are disabled in the accepted email-only deployment.
+### Student sign-in
+
+Students can choose Google Sign-In or verified email/password registration and login. The Google flow uses OpenID Connect with basic identity scopes, state and nonce validation, issuer/subject identity binding and session rotation. It rejects collisions with an existing LOCAL identity rather than silently linking accounts. In the deployed Google release, provider grants are revoked after identity verification before establishing the application session; UniMateLK does not use downstream Google APIs. Google authentication cannot grant staff authority.
 
 Report sensitive security findings privately to [unimatelk.official@gmail.com](mailto:unimatelk.official@gmail.com). Never publish credentials, tokens, protected configurations, database exports or user media.
 
@@ -315,7 +319,9 @@ The accepted rc3 source integration recorded the following focused local results
 | Rebuilt frontend serving files | 195 matched the accepted release |
 | Historical SQL migrations | 22 preserved |
 
-These are recorded release qualification results, not a live CI badge or production benchmark. The sealed rc3 backend artifact remains the deployment reference; the local rebuild differed in archive metadata and classpath index ordering, while application classes and nested dependencies matched.
+These are recorded release qualification results, not a live CI badge or production benchmark. The baseline rc3 local rebuild differed from its sealed artifact in archive metadata and classpath index ordering; application classes and nested dependencies matched.
+
+The subsequent Google Sign-In candidate passed **33 focused Maven tests** (including 12 disposable MySQL integration tests) and **2 focused Chromium Playwright tests**, reused all 195 accepted frontend files, and passed package integrity and native Nginx validation. Public availability and authorization redirect probes passed after deployment. Real-browser Google sign-in acceptance is tracked separately.
 
 <details>
 <summary>Historical V1 qualification baseline</summary>
@@ -345,7 +351,7 @@ Browser results include retained passes and focused reruns. Accessibility checks
 | [QA checklist](docs/qa/manual-smoke-checklist.md) · [Performance engineering](docs/operations/v1-performance.md) | Testing, usability and performance |
 | [First installation](docs/operations/first-install.md) · [Release migration](docs/operations/release-migration.md) · [Database recovery](docs/operations/f04-c4-database-recovery.md) | Deployment, migration and recovery procedures |
 
-The endpoint inventory and QA guide preserve their historical baselines alongside the maintained implementation guidance.
+The endpoint inventory and QA guide preserve their historical baselines alongside the maintained implementation guidance. The baseline rc3 guides may describe the original email-only launch; the Google-enabled production update is recorded here.
 
 ## Deployment and operations
 
@@ -355,13 +361,15 @@ The Azure environment is independently operated and maintains a separation betwe
 | --- | --- |
 | Sealed rc3 deployment | Accepted |
 | Public HTTPS cutover | Accepted — 26 December 2026 |
-| Email-only public routes and anonymous authorization checks | Passed |
+| Initial email-only public routes and anonymous authorization checks | Passed at original launch |
+| Google Sign-In restoration | Deployed; availability and provider redirect verified |
+| Google browser acceptance and provider publishing/branding | Pending |
 | Encrypted backup read-back and isolated recovery | Passed |
 | Ingress rollback | Tested; available for operations |
 
 Post-launch operational follow-up includes the owner-approved deferred MAIN_ADMIN browser check from another network and the independent recovery approver appointment. Complete staff credential loss remains fail-closed pending independent approval.
 
-Release manifests, credential material, exact access procedures, recovery custody and operational approval records are kept in protected operator storage rather than the public repository. Deployments use the verified serving artifact; source and artifact provenance remain distinct.
+Release manifests, credential material, exact access procedures, recovery custody and operational approval records are kept in protected operator storage rather than the public repository. Deployments use verified serving artifacts; source and artifact provenance remain distinct. The Google backend update was deployed from a separately sealed candidate; its source integration into this repository is tracked independently.
 
 ## Contributing
 
