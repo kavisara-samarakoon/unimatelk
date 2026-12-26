@@ -1,281 +1,298 @@
-# UniMateLK
+<div align="center">
 
-**A university roommate matching, social connection and real-time communication platform with security-focused engineering.**
+  <img src="frontend/public/favicon.svg" alt="UniMateLK logo" width="88" />
 
-![Java](https://img.shields.io/badge/Java-25-E76F00?style=flat-square&logo=openjdk&logoColor=white)
-![Spring Boot](https://img.shields.io/badge/Spring_Boot-4.0.10-6DB33F?style=flat-square&logo=springboot&logoColor=white)
-![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black)
-![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
-![MySQL](https://img.shields.io/badge/MySQL-8.4-4479A1?style=flat-square&logo=mysql&logoColor=white)
+  <h1>UniMateLK</h1>
 
-UniMateLK helps university students discover compatible roommates,
-manage accommodation preferences, build social connections and
-communicate through a dedicated university-focused platform.
+  <p><strong>Find your roommate. Build your circle. Stay connected.</strong></p>
 
-Originally developed as a collaborative university group project
-for the DEA module, UniMateLK is now an independently operated student platform.
+  <p>A university-focused platform for roommate matching, meaningful social connections and real-time communication.</p>
 
-## Project Status
+  <p>
+    <a href="#features">Features</a> ·
+    <a href="#architecture">Architecture</a> ·
+    <a href="#getting-started">Getting started</a> ·
+    <a href="#testing">Testing</a> ·
+    <a href="#documentation">Documentation</a>
+  </p>
 
-**UNI-LR-05 rc3 (`UNI-LR-05-rc3-09a91fdd1fb2`) is deployed and accepted on private Azure ingress.**
-The private release uses email and password. Google sign-in remains disabled at the serving edge.
-The public launch is pending. This guide describes the rc3 contract where identified.
-Use the release manifest to identify the deployed bytes and use Git to identify the source checkout.
+  <img alt="Java 25" src="https://img.shields.io/badge/Java-25-E76F00?style=flat-square&logo=openjdk&logoColor=white" />
+  <img alt="Spring Boot 4.0.10" src="https://img.shields.io/badge/Spring_Boot-4.0.10-6DB33F?style=flat-square&logo=springboot&logoColor=white" />
+  <img alt="React 19" src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black" />
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" />
+  <img alt="MySQL 8.4" src="https://img.shields.io/badge/MySQL-8.4-4479A1?style=flat-square&logo=mysql&logoColor=white" />
+  <img alt="Microsoft Azure" src="https://img.shields.io/badge/Hosted_on-Azure-0078D4?style=flat-square" />
+
+</div>
+
+---
+
+## Overview
+
+Finding a compatible roommate involves more than finding someone looking for accommodation. UniMateLK brings student profiles, lifestyle preferences, compatibility-based discovery and communication into one dedicated platform.
+
+Originally developed as a collaborative university group project for the DEA module, UniMateLK has evolved into a full-stack student platform with a responsive interface, real-time communication, security-focused account management and independently managed cloud infrastructure.
+
+**Website:** [UniMateLK](https://unimatelk.centralindia.cloudapp.azure.com/welcome/)
+
+**Release:** `UNI-LR-05 rc3` — accepted on Azure through private ingress. Public availability is managed separately through the deployment process. The serving release uses verified email and password authentication; Google sign-in is disabled at the serving edge.
 
 ## Features
 
-### Student Experience
+| Area | Capabilities |
+| --- | --- |
+| **Student profiles** | Personal profiles with portrait and cover images, availability settings and seven Living Preferences sections. |
+| **Roommate discovery** | Preference-based matching and compatibility, roommate-seeking controls and dedicated connection requests. |
+| **Social connections** | Discover other students and establish social connections separately from roommate matching. |
+| **Messaging** | Real-time private conversations, image sharing, conversation history, unread indicators and reconnect recovery. |
+| **Notifications** | Persistent in-app notifications for essential account and connection activity. |
+| **Privacy and safety** | Blocking, reporting, account restrictions, protected media and account closure. |
+| **Account management** | Email verification, password change and recovery, verified email changes and sign-out across sessions. |
+| **Administration** | Moderation workspace, administrator membership management, passkey verification and privileged-action auditing. |
 
-- Local registration and email verification.
-- Student profiles with portrait and cover images.
-- Seven Living Preferences sections.
-- Preference-based roommate matching and compatibility.
-- Separate roommate and social connection requests.
-- Roommate seeking and paused availability.
-- Persistent notifications and unread indicators.
-- Real-time private messaging and image sharing.
-- Conversation history and reconnect recovery.
-- Blocking, reporting and account safety controls.
+### Coastal Aurora
 
-### Account Management
+The interface combines a glass-inspired visual language with responsive layouts for desktop, tablet and mobile. Light and dark themes, mobile navigation, accessible interaction patterns and reduced-motion support provide a consistent experience across the platform.
 
-- Secure password change and recovery.
-- Verified email address changes.
-- Sign out of all sessions.
-- Account closure with identity redaction.
-- Preservation of authorized conversation history.
+<div align="center">
+  <img src="frontend/public/coastal-library/library-dark-1280.webp" alt="Coastal Aurora dark library background" width="48%" />
+  <img src="frontend/public/coastal-library/library-light-1280.webp" alt="Coastal Aurora light library background" width="48%" />
+  <p><em>Original Coastal Aurora background artwork used by UniMateLK.</em></p>
+</div>
 
-### Administration and Security
-
-- Staff-only WebAuthn multi-factor authentication.
-- Supervised authenticator enrollment and recovery.
-- Sensitive-action verification and staff session controls.
-- Administrative moderation and account restrictions.
-- Durable privileged-action auditing.
-- Transactional security email outbox.
-- Request and report abuse prevention.
-- Protected private media and WebSocket authorization.
-- Least-privilege database access.
-- Controlled database migrations and recovery procedures.
-
-UniMateLK presents three roles. `STUDENT` has student permissions. `ADMIN` moderates
-student accounts and reports. `MAIN_ADMIN` has full staff access and is the only role
-that can grant or remove administrator membership. Staff use verified LOCAL sign-in and
-one operator-verified WebAuthn passkey. The main administrator uses the designated Apple
-Passwords passkey. Sensitive operations require a fresh assertion.
-See the [authorization contract](docs/api/safety-and-admin.md)
-and [staff enrollment and recovery](docs/operations/sec02c-staff-mfa.md).
-
-## User Experience
-
-The Coastal Aurora interface provides responsive desktop,
-tablet and mobile layouts, light and dark themes, glass-inspired
-visual design, mobile navigation and reduced-motion support.
-
-## Technology Stack
+## Technology stack
 
 | Layer | Technologies |
 | --- | --- |
-| Frontend | React 19, TypeScript, Vite, Tailwind CSS |
-| Backend | Java 25, Spring Boot 4.0.10 |
-| Security | Spring Security, server-side sessions and CSRF, WebAuthn4J, optional Google OIDC |
-| Database | MySQL 8.4.13, Spring Data JPA, Hibernate |
-| Migrations | Flyway |
-| Communication | WebSocket, STOMP, SockJS |
-| Serving | Nginx and systemd on Azure Ubuntu ARM64 application VM, separate Ubuntu AMD64 database VM |
-| Email | Authenticated Gmail SMTP with required STARTTLS in production |
-| Recovery | GPG-encrypted database and upload checkpoints, rclone to Google Drive |
-| Backend testing | JUnit, Spring Boot Test |
-| Frontend testing | Node.js, Playwright, axe-core |
-| Build tools | Maven Wrapper, npm, Vite |
+| **Frontend** | React 19, TypeScript, Vite, Tailwind CSS |
+| **Backend** | Java 25, Spring Boot 4.0.10, Spring Data JPA, Hibernate |
+| **Database** | MySQL 8.4.13, Flyway |
+| **Authentication** | Spring Security, server-side sessions, CSRF protection, WebAuthn4J |
+| **Real-time communication** | WebSocket, STOMP, SockJS |
+| **Cloud and infrastructure** | Microsoft Azure, Ubuntu, Nginx, systemd |
+| **Transactional email** | Authenticated Gmail SMTP with STARTTLS |
+| **Backup and recovery** | GPG-encrypted database and upload checkpoints, rclone, Google Drive |
+| **Quality engineering** | JUnit, Spring Boot Test, Node.js, Playwright, axe-core, ESLint |
+| **Build tools** | Maven Wrapper, npm, Vite |
 
 ## Architecture
 
-    Browser
-       |
-       v
-    Nginx HTTPS on the application VM
-       |-- /welcome/ serves the compiled frontend
-       |
-       v
-    Loopback-only Spring Boot REST API / WebSocket / SockJS
-       |
-       v
-    MySQL over the private Azure network with TLS identity verification
+UniMateLK uses a React frontend, a Spring Boot service and a separate MySQL database. The Azure deployment serves the frontend and application endpoints through one HTTPS origin.
 
-The application also includes private media storage,
-security email processing, persistent notifications
-and privileged audit records.
+```mermaid
+flowchart LR
+    U["Student / Staff browser"] -->|HTTPS| N["Nginx"]
+    subgraph App["Azure application VM · Ubuntu ARM64"]
+        N -->|/welcome/| F["React frontend"]
+        N -->|REST / WebSocket| S["Spring Boot"]
+        S --> M["Protected media"]
+    end
+    subgraph DB["Azure database VM · Ubuntu AMD64"]
+        D[("MySQL 8.4")]
+    end
+    S -->|Private network / TLS| D
+    S -->|Authenticated SMTP| E["Email delivery"]
+    D -.-> B["Encrypted checkpoints"]
+    M -.-> B
+    B -.-> G["Google Drive"]
+```
 
-Database migration authority is separate from runtime access. Nginx overwrites forwarded client
-headers, and Spring trusts only the loopback proxy. The private HTTPS allowlist is an ingress
-control. Staff authorization uses account, session and passkey state.
+- Nginx terminates HTTPS, serves the compiled frontend and forwards application traffic to loopback-only Spring Boot.
+- The database is reached through the private Azure network with TLS server identity verification.
+- Runtime database privileges are separated from migration authority.
+- The application enforces authenticated media access, messaging authorization, durable staff auditing and security-email processing.
+- Staff authority depends on verified identity, session state and passkey verification rather than a fixed client IP.
 
-## Project Structure
+## Security and privacy
 
-    unimatelk/
-    ├── frontend/
-    │   ├── src/
-    │   ├── tests/
-    │   └── package.json
-    ├── src/
-    │   ├── main/
-    │   │   ├── java/com/unimatelk/
-    │   │   └── resources/
-    │   │       ├── db/migration/
-    │   │       └── static/
-    │   └── test/
-    ├── scripts/db/
-    ├── docs/
-    ├── pom.xml
-    ├── mvnw
-    └── mvnw.cmd
+### Access model
 
-The React frontend is maintained separately from the
-Spring Boot static resources and compatibility routes.
+| Role | Responsibility |
+| --- | --- |
+| `STUDENT` | Manage a personal profile, discover roommates, connect, communicate and use safety controls. |
+| `ADMIN` | Moderate student accounts and reports under staff authorization. |
+| `MAIN_ADMIN` | Full administrative authority, including granting and removing administrator membership. |
 
-## Getting Started
+Staff use a verified local account and an operator-verified WebAuthn passkey. MAIN_ADMIN authentication is bound to the designated credential, and sensitive staff operations require fresh verification. Enrollment, credential replacement and recovery are supervised.
+
+Security controls include:
+
+- Server-side sessions, CSRF protection and authorization checks.
+- Verified email enrollment and single-use password recovery.
+- Passkey-backed staff authentication and session invalidation.
+- Protected media, WebSocket authorization, abuse prevention and account closure with identity redaction.
+- Durable privileged-action auditing and transactional security email.
+- Least-privilege database access, controlled migrations and verified encrypted recovery checkpoints.
+
+Optional Google OIDC support exists in the source; Google entry and callback are disabled in the accepted email-only deployment.
+
+Report sensitive security findings privately to [unimatelk.official@gmail.com](mailto:unimatelk.official@gmail.com). Never publish credentials, tokens, protected configurations, database exports or user media.
+
+See the [authentication contract](docs/api/auth-and-security.md), [staff MFA runbook](docs/operations/sec02c-staff-mfa.md) and [authorization contract](docs/api/safety-and-admin.md).
+
+## Getting started
 
 ### Prerequisites
 
-- Git
-- JDK 25
-- Node.js 22.18 or newer
-- npm
-- MySQL 8.4.13 for the qualified local database environment
+| Requirement | Version |
+| --- | --- |
+| JDK | 25 |
+| Node.js | 22.18 or newer |
+| MySQL | 8.4.13 for connected local development |
+| Git and npm | Installed |
+| Maven | Wrapper included in the repository |
 
-The Maven Wrapper is included.
+Clone the repository:
 
-### Clone the Repository
+```sh
+git clone https://github.com/kavisara-samarakoon/unimatelk.git
+cd unimatelk
+```
 
-    git clone https://github.com/kavisara-samarakoon/unimatelk.git
-    cd unimatelk
+### Quick UI preview
 
-### Local development
+Preview the compiled frontend without a database or running backend:
 
-For a UI-only session, follow the [frontend preview](frontend/README.md). For signed-in
-development, prepare a loopback-only disposable MySQL 8.4.13 instance and follow the
-[local setup and database guide](docs/local-development.md). It covers separate migration
-and runtime accounts, the default compatibility mode, and the extra requirements for an
-enforcing-mode fixture with email verification or WebAuthn.
+```sh
+cd frontend
+npm ci
+npm run build
+npm run preview -- --port 4184
+```
 
-### Database and migrations
+Open [http://127.0.0.1:4184/welcome/](http://127.0.0.1:4184/welcome/). Keep `LEGACY_ORIGIN` unset for a UI-only preview. Signed-in features require the connected application.
 
-[Versioned SQL](src/main/resources/db/migration) is the schema authority. The
-[schema map](docs/local-development.md#schema-and-migration-map) locates identity
-and closure, profiles and messaging, moderation, staff approval, audit and notifications.
-Normal serving startup leaves Flyway disabled. Local development, empty production
-first install, and a populated release migration each have a separate entry point.
+### Full-stack development
+
+1. Follow the [local development guide](docs/local-development.md) to prepare a disposable, loopback-only MySQL database and separate migration and runtime accounts.
+2. Apply the schema using the documented `local-migrate` profile, then start Spring Boot with the runtime account.
+3. In a second terminal, run:
+
+```sh
+cd frontend
+npm ci
+LEGACY_ORIGIN=http://127.0.0.1:8080 npm run dev
+```
+
+Open [http://127.0.0.1:5173/welcome/](http://127.0.0.1:5173/welcome/). The development proxy connects the frontend and backend through one browser origin.
+
+Local compatibility mode supports synthetic direct signup. Email verification and WebAuthn ceremonies use dedicated enforcing-mode fixtures as described in the development guide.
+
+The [versioned SQL migrations](src/main/resources/db/migration) are the schema authority. Normal serving startup leaves Flyway disabled. See the [schema map](docs/local-development.md#schema-and-migration-map) for identity, profiles, messaging, moderation, audit and notification tables.
+
+## Project structure
+
+```text
+unimatelk/
+├── frontend/
+│   ├── public/                     # Brand and visual assets
+│   ├── src/                        # React application
+│   ├── tests/                      # Unit and browser tests
+│   └── package.json
+├── src/
+│   ├── main/
+│   │   ├── java/com/unimatelk/      # Spring Boot application
+│   │   └── resources/
+│   │       ├── db/migration/       # Versioned SQL migrations
+│   │       └── static/             # Compatibility frontend
+│   └── test/                       # Backend and integration tests
+├── scripts/db/                     # Database and release tooling
+├── docs/                           # API, QA and operations guides
+├── UniMateLK.postman_collection.json
+├── pom.xml
+├── mvnw
+└── mvnw.cmd
+```
 
 ## Testing
 
-Use isolated development databases and synthetic accounts.
+Run checks against isolated development databases and synthetic accounts, not production.
 
-### Backend
+**Backend**
 
-    ./mvnw test
+```sh
+./mvnw test
+```
 
-MySQL integration suites are opt-in. See the
-[disposable fixture requirements](docs/local-development.md#backend-tests) and the
-[current QA checklist](docs/qa/manual-smoke-checklist.md).
+The MySQL integration suites are opt-in. See [backend fixture requirements](docs/local-development.md#backend-tests).
 
-### Frontend
+**Frontend**
 
-    cd frontend
-    npm ci
-    npm run typecheck
-    npm run lint
-    npm test
-    npm run build
-    npm run test:browser
+```sh
+cd frontend
+npm ci
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npm run test:browser
+```
 
-Run the build before the browser suite. The [frontend guide](frontend/README.md#checks)
-documents the installed Chrome channel and preview requirements.
+Build before running the browser suite. The [frontend guide](frontend/README.md#checks) documents the installed Chrome channel and preview configuration.
 
-### V1 Local Qualification
+### Release verification
 
-The historical local V1 candidate recorded:
+The accepted rc3 source integration recorded the following focused local results:
 
-| Qualification | Result |
+| Check | Result |
 | --- | --- |
-| Backend test invocations | 617 passed |
-| Backend method identities | 378 |
+| Maven backend tests | 51 passed |
+| Focused frontend API unit tests | 18 passed |
+| Chrome Playwright tests | 38 passed |
+| TypeScript, ESLint, frontend build and Maven packaging | Passed |
+| Rebuilt frontend serving files | 195 matched the accepted release |
+| Historical SQL migrations | 22 preserved |
+
+These are recorded release qualification results, not a live CI badge or production benchmark. The sealed rc3 backend artifact remains the deployment reference; the local rebuild differed in archive metadata and classpath index ordering, while application classes and nested dependencies matched.
+
+<details>
+<summary>Historical V1 qualification baseline</summary>
+
+| Check | Recorded result |
+| --- | --- |
+| Backend test invocations | 617 passed, 378 method identities |
 | Frontend unit tests | 33 passed |
 | Chromium and WebKit results | 79 passed |
 | Targeted accessibility and layout checks | 30 passed |
-| Database migrations | 22 successfully qualified |
+| Database migrations | 22 qualified |
 
-Browser results combine retained passes and focused final reruns.
-Accessibility coverage overlaps some browser scenarios.
-One Chromium-specific zoom test was intentionally skipped in WebKit.
+Browser results include retained passes and focused reruns. Accessibility checks overlap some browser scenarios; one Chromium-specific zoom test was intentionally skipped in WebKit.
 
-These are recorded local qualification results, not live CI
-results or production benchmarks.
-
-## Security and Privacy
-
-UniMateLK incorporates defense-in-depth controls across identity,
-application authorization, database privileges, private media,
-real-time communication and administrative operations.
-
-Operational documentation:
-
-- [Authentication and security](docs/api/auth-and-security.md)
-- [Identity rollout](docs/api/auth-b-rollout.md)
-- [Privileged auditing](docs/operations/sec02b-privileged-audit.md)
-- [Staff MFA](docs/operations/sec02c-staff-mfa.md)
-- [Security email](docs/operations/sec02d-security-notices.md)
-- [Notifications and abuse prevention](docs/operations/sec02e-notifications.md)
-- [Performance engineering](docs/operations/v1-performance.md)
-
-Never commit credentials, private configuration, authentication
-tokens, database dumps or runtime user uploads.
-
-Report sensitive security findings privately to
-[unimatelk.official@gmail.com](mailto:unimatelk.official@gmail.com).
-The privacy and terms pages are served at `/welcome/privacy` and `/welcome/terms`.
+</details>
 
 ## Documentation
 
-- [API route guide and historical inventory](docs/api-endpoint-inventory.md)
-- [Current React QA and historical checklist](docs/qa/manual-smoke-checklist.md)
-- [Profiles, preferences and matching](docs/api/profiles-preferences-matching.md)
-- [Connections and messaging](docs/api/friends-requests-messaging.md)
-- [Safety and administration](docs/api/safety-and-admin.md)
+| Guide | Purpose |
+| --- | --- |
+| [Local development](docs/local-development.md) · [Frontend guide](frontend/README.md) | Environment setup, schema navigation, preview and development modes |
+| [API route guide](docs/api-endpoint-inventory.md) · [Postman collection](UniMateLK.postman_collection.json) | Endpoint navigation, request examples and session handling |
+| [Authentication and security](docs/api/auth-and-security.md) · [Identity rollout](docs/api/auth-b-rollout.md) | Account lifecycle, authentication and identity migration |
+| [Profiles and matching](docs/api/profiles-preferences-matching.md) · [Connections and messaging](docs/api/friends-requests-messaging.md) | Student profile, discovery, connection and chat behavior |
+| [Safety and administration](docs/api/safety-and-admin.md) · [Staff MFA](docs/operations/sec02c-staff-mfa.md) | Moderation, role permissions and staff recovery |
+| [Privileged audit](docs/operations/sec02b-privileged-audit.md) · [Security notices](docs/operations/sec02d-security-notices.md) · [Notifications](docs/operations/sec02e-notifications.md) | Audit, security email and notification controls |
+| [QA checklist](docs/qa/manual-smoke-checklist.md) · [Performance engineering](docs/operations/v1-performance.md) | Testing, usability and performance |
+| [First installation](docs/operations/first-install.md) · [Release migration](docs/operations/release-migration.md) · [Database recovery](docs/operations/f04-c4-database-recovery.md) | Deployment, migration and recovery procedures |
 
-The API guide includes a disposable Postman session example. The original endpoint
-inventory and static-frontend QA cases remain available as historical records.
+The endpoint inventory and QA guide preserve their historical baselines alongside the maintained implementation guidance.
 
-## Release and Operations Records
+## Deployment and operations
 
-The production first install and identity cutover are closed. rc3 required no new
-schema migration. This repository contains the reusable [first-install authority](docs/operations/first-install.md),
-[populated-database release admission](docs/operations/release-migration.md), and
-[database and serving recovery guidance](docs/operations/f04-c4-database-recovery.md).
-Use the protected rc3 operations record for the active release, public launch approvals
-and exact private ingress rollback.
+The accepted Azure environment uses separate application and database VMs, HTTPS through Nginx, systemd-managed services, private database connectivity and encrypted off-host backups. The initial production database installation and identity cutover are closed; rc3 introduced no schema migration.
 
-The operator-held package has three separate verification records.
-`CANDIDATE.json` identifies its source baseline and artifact. `CANDIDATE.SHA256SUMS`
-seals the package, and `SERVING.SHA256SUMS` verifies the serving payload.
-Exact access procedures, recovery custody, approval records and production evidence
-stay in the protected operations record outside Git.
+Release manifests, credential material, exact access procedures, recovery custody and operational approval records are kept in protected operator storage rather than the public repository. Deployments use the verified serving artifact; source and artifact provenance remain distinct.
 
 ## Contributing
 
-- Use the branch and scope agreed with the maintainer.
-- Keep changes focused and independently reviewable.
-- Preserve historical database migrations.
-- Include actual validation results and known limitations.
-- Submit changes through pull requests.
-- Obtain maintainer approval before merging.
+UniMateLK welcomes constructive feedback through [GitHub issues](https://github.com/kavisara-samarakoon/unimatelk/issues). Coordinate implementation scope with the maintainer, keep changes focused, preserve historical migrations, and include actual test results and known limitations in pull requests.
 
-## Acknowledgments
+See the [contributors](https://github.com/kavisara-samarakoon/unimatelk/graphs/contributors) who laid the foundation for the project and its continued development.
 
-UniMateLK originated as a collaborative university group project.
-The original contributors' work forms the foundation of the
-application and its ongoing evolution.
+---
 
-See the [contributors](https://github.com/kavisara-samarakoon/unimatelk/graphs/contributors)
-and [development issues](https://github.com/kavisara-samarakoon/unimatelk/issues)
-for project history and activity.
+<div align="center">
+  <strong>UniMateLK</strong>
+  <p>Connecting university students through smarter roommate discovery and meaningful connections.</p>
+  <a href="mailto:unimatelk.official@gmail.com">Contact</a> ·
+  <a href="https://github.com/kavisara-samarakoon/unimatelk/issues">Report an issue</a> ·
+  <a href="https://github.com/kavisara-samarakoon/unimatelk">GitHub</a>
+</div>
