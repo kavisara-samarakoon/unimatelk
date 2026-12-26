@@ -12,9 +12,11 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.List;
 
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -32,14 +34,14 @@ public final class StaffMfaTestFixtures {
         @Bean @Primary
         StaffSession verifiedStaffSession() {
             StaffSession sessions = mock(StaffSession.class);
-            when(sessions.authorized(anyLong(), anyLong(), anyBoolean())).thenReturn(true);
+            when(sessions.authorized(anyLong(), anyLong(), anyBoolean(), anyList())).thenReturn(true);
             return sessions;
         }
 
         @Bean @Primary
         StaffCredentialStore verifiedStaffCredentials() {
             StaffCredentialStore credentials = mock(StaffCredentialStore.class);
-            when(credentials.verifiedCount(anyLong())).thenReturn(2);
+            when(credentials.verifiedCredentialIds(anyLong())).thenReturn(List.of(new byte[]{1}, new byte[]{2}));
             return credentials;
         }
     }

@@ -130,8 +130,8 @@ public class SafetyService {
         Instant since = Instant.now().minus(days, ChronoUnit.DAYS);
         long count = reportRepo.countReportsSince(reported, since);
 
-        if (count >= threshold && pair.second().active()) {
-            var locked = pair.second();
+        var locked = pair.second();
+        if (count >= threshold && locked.active() && "STUDENT".equals(locked.role())) {
             long nextVersion = Math.incrementExact(locked.credentialVersion());
             if (userRepo.changeLockedStatus(reportedUserId, locked.status(), locked.credentialVersion(),
                     "TEMP_BLOCKED", nextVersion) != 1) {

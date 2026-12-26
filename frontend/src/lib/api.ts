@@ -216,7 +216,7 @@ export type SafetyReportInput = {
   details?: string
 }
 
-export type AdminUserRole = 'STUDENT' | 'ADMIN'
+export type AdminUserRole = 'STUDENT' | 'ADMIN' | 'MAIN_ADMIN'
 export type AdminUserStatus = 'ACTIVE' | 'TEMP_BLOCKED' | 'BANNED'
 
 export type AdminUserItem = {
@@ -241,6 +241,7 @@ export type AdminReportItem = {
   reporterEmail?: string | null
   reportedUserId?: number | null
   reportedEmail?: string | null
+  reportedRole?: AdminUserRole | null
   reason: string
   details?: string | null
   status: AdminReportStatus | string
@@ -674,7 +675,7 @@ export function createApiClient(
     },
     adminUser: (userId: number, signal?: AbortSignal) =>
       read<AdminUserItem>(`/api/admin/users/${encodeURIComponent(String(userId))}`, signal),
-    adminUpdateUserRole: (userId: number, role: AdminUserRole, signal?: AbortSignal) =>
+    adminUpdateUserRole: (userId: number, role: Exclude<AdminUserRole, 'MAIN_ADMIN'>, signal?: AbortSignal) =>
       mutate<AdminUserUpdate>(`/api/admin/users/${encodeURIComponent(String(userId))}/role`, 'PATCH', { role }, signal),
     adminUpdateUserStatus: (userId: number, status: AdminUserStatus, signal?: AbortSignal) =>
       mutate<AdminUserUpdate>(`/api/admin/users/${encodeURIComponent(String(userId))}/status`, 'PATCH', { status }, signal),

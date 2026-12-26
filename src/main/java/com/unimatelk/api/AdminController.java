@@ -13,6 +13,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -82,26 +83,37 @@ public class AdminController {
     public Map<String, Object> setRole(Authentication auth,
                                        @PathVariable Long id,
                                        @RequestBody(required = false) Map<String, String> body) {
-        AppUser admin = authorization.requireAdmin(auth);
-
+        AppUser admin = authorization.requireMainAdmin(auth);
         String role = body != null ? body.get("role") : null;
         if (!"STUDENT".equals(role) && !"ADMIN".equals(role)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported role");
         }
-        if (admin.getId().equals(id) && !"ADMIN".equals(role)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot remove your own administrator role");
+        if (id == AdminAuthorization.MAIN_ADMIN_ID) {
+            throw new AccessDeniedException("Main administrator membership is protected");
         }
         AppUser u = authorization.requireWriteTarget(auth, id, userRepo);
         if ("DELETED".equals(u.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Account is closed");
+        boolean grant = "ADMIN".equals(role);
+        if (grant && (!"LOCAL".equals(u.getAuthProvider()) || !u.isEmailVerified() || u.isIdentityHeld()
+                || !"ACTIVE".equals(u.getStatus()) || u.getPasswordHash() == null)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Administrator membership requires an active verified local account");
+        }
         long previous = u.getCredentialVersion();
         String from = u.getRole();
         u.changeRole(role);
-        userRepo.save(u);
+        // Flush the role before the approval trigger advances the locked account's versions.
+        userRepo.saveAndFlush(u);
+        boolean membershipChanged = authorization.changeMembership(auth, id, grant);
+        long version = userRepo.lockAccountState(id).orElseThrow().getCredentialVersion();
         audit.mutation(admin.getId(), Action.ACCOUNT_ROLE_CHANGE, id, null,
-                State.known(from), State.known(role), null, u.getCredentialVersion() != previous);
-        if (u.getCredentialVersion() != previous) {
+                State.known(from), State.known(role), null, !role.equals(from));
+        if (membershipChanged) {
+            audit.mutation(admin.getId(), grant ? Action.STAFF_APPROVAL_GRANT : Action.STAFF_APPROVAL_REVOKE,
+                    id, null, null, null, null, true);
+        }
+        if (version != previous) {
             SecurityNotice.publish(events, SecurityNotice.Template.STAFF_ROLE_CHANGED, u);
-            events.publishEvent(AccountRevocation.of(u));
+            events.publishEvent(new AccountRevocation(id, version));
         }
 
         return Map.of("ok", true, "eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));
@@ -122,6 +134,7 @@ public class AdminController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot restrict your own administrator account");
         }
         AppUser u = authorization.requireWriteTarget(auth, id, userRepo);
+        AdminAuthorization.requireStatusAuthority(admin.getId(), id, u.getRole());
         if ("DELETED".equals(u.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Account is closed");
         long previous = u.getCredentialVersion();
         String from = u.getStatus();
@@ -144,7 +157,7 @@ public class AdminController {
         item.put("id", u.getId());
         item.put("name", u.getName());
         item.put("email", u.getEmail());
-        item.put("role", u.getRole());
+        item.put("role", AdminAuthorization.roleOf(u));
         item.put("eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));
         item.put("status", u.getStatus());
         item.put("authProvider", u.getAuthProvider());

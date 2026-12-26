@@ -41,7 +41,10 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
     String DIRECTORY_FILTER = """
             where (:query = '' or locate(:query, lower(u.name)) > 0 or locate(:query, lower(u.email)) > 0)
                 and (:status is null or u.status = :status)
-                and (:role is null or u.role = :role)
+                and (:role is null
+                    or (:role = 'MAIN_ADMIN' and u.id = 5 and u.role = 'ADMIN')
+                    or (:role = 'ADMIN' and u.id <> 5 and u.role = 'ADMIN')
+                    or (:role = 'STUDENT' and u.role = 'STUDENT'))
             """;
 
     @Query("select u from AppUser u " + DIRECTORY_FILTER)

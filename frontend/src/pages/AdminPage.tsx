@@ -70,7 +70,8 @@ export function AdminPage() {
   const [deniedUserId, setDeniedUserId] = useState<number | null>(null)
 
   if (user?.approvedAdmin && user.userId !== deniedUserId) {
-    return <AdminWorkspace key={user.userId} userId={user.userId} onForbidden={setDeniedUserId} />
+    return <AdminWorkspace key={user.userId} userId={user.userId} isMainAdmin={user.role === 'MAIN_ADMIN'}
+      onForbidden={setDeniedUserId} />
   }
 
   if (user?.staffMfa) return <Navigate to="/staff-security" replace />
@@ -90,7 +91,9 @@ export function AdminPage() {
   )
 }
 
-function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: (id: number) => void }) {
+function AdminWorkspace({ userId, isMainAdmin, onForbidden }: {
+  userId: number; isMainAdmin: boolean; onForbidden: (id: number) => void
+}) {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
 
@@ -340,8 +343,8 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
     }
   }
 
-  async function handleRoleChange(target: AdminUserItem, nextRole: AdminUserRole) {
-    if (mutatingUserId !== null || target.id === userId) return
+  async function handleRoleChange(target: AdminUserItem, nextRole: Exclude<AdminUserRole, 'MAIN_ADMIN'>) {
+    if (!isMainAdmin || mutatingUserId !== null || target.role === 'MAIN_ADMIN' || target.id === userId) return
     setMutatingUserId(target.id)
     setErrorBanner(null)
     setSuccessBanner(null)
@@ -657,7 +660,7 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
             {!activeError && activeTab === 'users' && (
               <section className="nexus-section" aria-label="User management">
                 <h2 className="nexus-heading"><FlowIcon name="people" /> Users</h2>
-                <p className="app-caption">Assigning ADMIN changes the stored role. Admin access also requires an approved, active local account and a valid local sign-in.</p>
+                {isMainAdmin && <p className="app-caption">Grant administrator membership to an active verified LOCAL account. Staff access begins after supervised passkey verification.</p>}
                 <form
                   className="btn-row"
                   onSubmit={(event) => {
@@ -697,6 +700,7 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
                     }}
                   >
                     <option value="">All roles</option>
+                  <option value="MAIN_ADMIN">MAIN_ADMIN</option>
                     <option value="STUDENT">STUDENT</option>
                     <option value="ADMIN">ADMIN</option>
                   </select>
@@ -734,23 +738,25 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
                               </td>
                               <td><span className="badge">{account.authProvider}</span></td>
                               <td>
-                                <select
-                                  aria-label={`Role for ${account.email}`}
-                                  className="select"
-                                  disabled={busy || isSelf}
-                                  value={account.role}
-                                  onChange={(event) => void handleRoleChange(account, event.target.value as AdminUserRole)}
-                                >
-                                  <option value="STUDENT">STUDENT</option>
-                                  <option value="ADMIN">ADMIN</option>
-                                </select>
-                                {account.role === 'ADMIN' && <div className="app-caption">{adminAccessLabel(account.eligibleForAdminAccess)}</div>}
+                                {isMainAdmin && !isSelf && account.role !== 'MAIN_ADMIN' ? (
+                                  <select
+                                    aria-label={`Role for ${account.email}`}
+                                    className="select"
+                                    disabled={busy}
+                                    value={account.role}
+                                    onChange={(event) => void handleRoleChange(account, event.target.value === 'ADMIN' ? 'ADMIN' : 'STUDENT')}
+                                  >
+                                    <option value="STUDENT">STUDENT</option>
+                                    <option value="ADMIN">ADMIN</option>
+                                  </select>
+                                ) : <span>{account.role}</span>}
+                                {account.role !== 'STUDENT' && <div className="app-caption">{adminAccessLabel(account.eligibleForAdminAccess)}</div>}
                               </td>
                               <td>
                                 <select
                                   aria-label={`Status for ${account.email}`}
                                   className="select"
-                                  disabled={busy || isSelf}
+                                  disabled={busy || isSelf || account.role === 'MAIN_ADMIN' || (!isMainAdmin && account.role === 'ADMIN')}
                                   value={account.status}
                                   onChange={(event) => {
                                     const nextStatus = event.target.value as AdminUserStatus
@@ -818,9 +824,14 @@ function AdminWorkspace({ userId, onForbidden }: { userId: number; onForbidden: 
                   onChange={(event) => setResolveAction(event.target.value as AdminResolveAction)}
                 >
                   <option value="NO_ACTION">NO_ACTION (Dismiss report)</option>
-                  <option value="TEMP_BLOCK">TEMP_BLOCK (Temporarily block account)</option>
-                  <option value="BAN">BAN (Ban account)</option>
-                  <option value="UNBLOCK">UNBLOCK (Restore to ACTIVE)</option>
+                  {selectedReport.reportedUserId !== userId && selectedReport.reportedRole !== 'MAIN_ADMIN'
+                    && (isMainAdmin || selectedReport.reportedRole !== 'ADMIN') && (
+                    <>
+                      <option value="TEMP_BLOCK">TEMP_BLOCK (Temporarily block account)</option>
+                      <option value="BAN">BAN (Ban account)</option>
+                      <option value="UNBLOCK">UNBLOCK (Restore to ACTIVE)</option>
+                    </>
+                  )}
                 </select>
               </Field>
 

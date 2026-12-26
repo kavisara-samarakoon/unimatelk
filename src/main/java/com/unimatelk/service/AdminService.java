@@ -51,6 +51,7 @@ public class AdminService {
         if (targetStatus == null) return;
         var locked = userRepo.lockAccountState(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        AdminAuthorization.requireStatusAuthority(staffId, userId, locked.getRole());
         String from = locked.getStatus();
         if ("DELETED".equals(from)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Account is closed");

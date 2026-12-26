@@ -13,7 +13,8 @@ public final class AuditEvent {
         PROFILE_MEDIA_EXCEPTION_READ(Target.ACCOUNT),
         STAFF_MFA_ASSERT(Target.ACCOUNT), STAFF_MFA_STEP_UP(Target.ACCOUNT),
         STAFF_AUTHENTICATOR_REGISTER(Target.ACCOUNT), STAFF_AUTHENTICATOR_REMOVE(Target.ACCOUNT),
-        STAFF_RECOVERY(Target.ACCOUNT), STAFF_SESSION_REVOKE(Target.ACCOUNT);
+        STAFF_RECOVERY(Target.ACCOUNT), STAFF_SESSION_REVOKE(Target.ACCOUNT),
+        STAFF_APPROVAL_GRANT(Target.ACCOUNT), STAFF_APPROVAL_REVOKE(Target.ACCOUNT);
 
         final Target target;
         Action(Target target) { this.target = target; }

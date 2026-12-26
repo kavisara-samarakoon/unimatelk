@@ -58,6 +58,7 @@ public class AdminReportController {
 
         public Long reportedUserId;
         public String reportedEmail;
+        public String reportedRole;
 
         public String reason;
         public String details;
@@ -269,6 +270,7 @@ public class AdminReportController {
         if (r.getReported() != null) {
             it.reportedUserId = r.getReported().getId();
             it.reportedEmail = r.getReported().getEmail();
+            it.reportedRole = AdminAuthorization.roleOf(r.getReported());
         }
 
         it.reason = r.getReason();

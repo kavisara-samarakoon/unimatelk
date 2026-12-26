@@ -63,7 +63,7 @@ public class StaffMfaController {
         @Override public String toString() { return "Staff WebAuthn response"; }
     }
     record Removal(String id, boolean lost) {}
-    record Key(String id, boolean verified, boolean backupEligible) {}
+    record Key(String id, boolean verified, boolean backupEligible, boolean pinned) {}
 
     @GetMapping
     public ResponseEntity<?> status(Authentication auth, HttpServletRequest request) {
@@ -71,9 +71,11 @@ public class StaffMfaController {
         HttpSession session = request.getSession(false);
         boolean available = sessions.available(account.getId(), account.getCredentialVersion());
         var keys = available ? credentials.credentials(account.getId()).stream()
-                .map(k -> new Key(encode(k.id()), k.verified(), k.backupEligible())).toList() : List.of();
+                .map(k -> new Key(encode(k.id()), k.verified(), k.backupEligible(),
+                        sessions.isPinned(account.getId(), k.id()))).toList() : List.of();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of(
                 "configured", webAuthn.configured(), "available", available,
+                "requiredVerifiedAuthenticators", 1,
                 "active", admins.isApprovedAdmin(auth, account), "fresh", available && session != null
                         && sessions.fresh(session, account.getId(), account.getCredentialVersion()), "keys", keys));
     }
@@ -107,7 +109,8 @@ public class StaffMfaController {
     public ResponseEntity<?> assertionOptions(Authentication auth, HttpServletRequest request, @PathVariable String purpose) {
         var account = identity(auth);
         var session = admit(request, account);
-        var keys = credentials.credentials(account.getId()).stream().filter(StaffCredentialStore.Credential::verified).toList();
+        var keys = credentials.credentials(account.getId()).stream()
+                .filter(k -> k.verified() && sessions.acceptsProof(account.getId(), k.id())).toList();
         if (keys.isEmpty()) throw StaffSession.denied();
         byte[] challenge = issue(session, account, assertionPurpose(purpose), null);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of(

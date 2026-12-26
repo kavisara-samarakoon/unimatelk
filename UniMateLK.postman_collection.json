@@ -1,210 +1,752 @@
 {
   "info": {
-    "name": "UniMateLK API",
+    "name": "UniMateLK Disposable API Examples",
+    "description": "Run individual requests against an isolated UniMateLK instance with synthetic data. Use one origin and cookie jar. First send Get CSRF, then put its headerName and token in local csrfHeader and csrfToken values. Fetch CSRF again after authentication or logout. Keep all passwords and live tokens out of exports, logs and shared environments. See docs/api-endpoint-inventory.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "http://localhost:8080" },
-    { "key": "userId", "value": "1" },
-    { "key": "requestId", "value": "1" },
-    { "key": "roomId", "value": "1" },
-    { "key": "caseId", "value": "1" }
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8080"
+    },
+    {
+      "key": "csrfHeader",
+      "value": "X-XSRF-TOKEN"
+    },
+    {
+      "key": "csrfToken",
+      "value": ""
+    },
+    {
+      "key": "syntheticEmail",
+      "value": ""
+    },
+    {
+      "key": "syntheticName",
+      "value": "Synthetic Student"
+    },
+    {
+      "key": "localPassword",
+      "value": ""
+    },
+    {
+      "key": "newPassword",
+      "value": ""
+    },
+    {
+      "key": "verificationToken",
+      "value": ""
+    },
+    {
+      "key": "resetToken",
+      "value": ""
+    },
+    {
+      "key": "userId",
+      "value": ""
+    },
+    {
+      "key": "requestId",
+      "value": ""
+    },
+    {
+      "key": "roomId",
+      "value": ""
+    },
+    {
+      "key": "notificationId",
+      "value": ""
+    },
+    {
+      "key": "reportId",
+      "value": ""
+    }
   ],
   "item": [
     {
-      "name": "Health",
-      "request": {
-        "method": "GET",
-        "url": "{{baseUrl}}/api/health"
-      }
-    },
-    {
-      "name": "CSRF Token",
-      "request": {
-        "method": "GET",
-        "url": "{{baseUrl}}/api/csrf"
-      }
-    },
-    {
-      "name": "Me",
-      "request": {
-        "method": "GET",
-        "url": "{{baseUrl}}/api/me"
-      }
-    },
-    {
-      "name": "Profile - Get My Profile",
-      "request": {
-        "method": "GET",
-        "url": "{{baseUrl}}/api/profile/me"
-      }
-    },
-    {
-      "name": "Profile - Update My Profile",
-      "request": {
-        "method": "PUT",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" },
-          { "key": "X-XSRF-TOKEN", "value": "<copy XSRF-TOKEN cookie here>" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"campus\":\"NSBM\",\n  \"degree\":\"BSc Software Engineering\",\n  \"yearOfStudy\":1,\n  \"gender\":\"Male\",\n  \"genderPreference\":\"Any\",\n  \"moveInMonth\":\"February\",\n  \"bio\":\"Hello!\",\n  \"phone\":\"\",\n  \"facebookUrl\":\"\",\n  \"instagramUrl\":\"\"\n}"
+      "name": "Session and enrollment",
+      "item": [
+        {
+          "name": "Loopback health",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/actuator/health",
+            "description": "Check Spring directly on a disposable loopback listener. The accepted rc3 edge does not expose this endpoint."
+          }
         },
-        "url": "{{baseUrl}}/api/profile/me"
-      }
-    },
-    {
-      "name": "Preferences - Get My Preferences",
-      "request": {
-        "method": "GET",
-        "url": "{{baseUrl}}/api/preferences/me"
-      }
-    },
-    {
-      "name": "Preferences - Update My Preferences",
-      "request": {
-        "method": "PUT",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" },
-          { "key": "X-XSRF-TOKEN", "value": "<copy XSRF-TOKEN cookie here>" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"sleepSchedule\":3,\n  \"cleanliness\":4,\n  \"noiseTolerance\":3,\n  \"guests\":2,\n  \"smokingOk\":false,\n  \"drinkingOk\":true,\n  \"introvert\":3\n}"
+        {
+          "name": "Get CSRF",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/csrf",
+            "description": "Copy headerName and token to the local csrfHeader and csrfToken values. Keep the cookie jar. Fetch again after authentication or logout."
+          }
         },
-        "url": "{{baseUrl}}/api/preferences/me"
-      }
-    },
-    {
-      "name": "Match Feed",
-      "request": {
-        "method": "GET",
-        "url": "{{baseUrl}}/api/matches/feed?page=0&size=10"
-      }
-    },
-    {
-      "name": "Match Explain (by userId)",
-      "request": {
-        "method": "GET",
-        "url": "{{baseUrl}}/api/matches/explain/{{userId}}"
-      }
-    },
-    {
-      "name": "Public Profile (by userId)",
-      "request": {
-        "method": "GET",
-        "url": "{{baseUrl}}/api/profiles/{{userId}}"
-      }
-    },
-    {
-      "name": "Send Roommate Request (to userId)",
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "X-XSRF-TOKEN", "value": "<copy XSRF-TOKEN cookie here>" },
-          { "key": "Content-Type", "value": "application/json" }
-        ],
-        "body": { "mode": "raw", "raw": "{\"purpose\":\"ROOMMATE\"}" },
-        "url": "{{baseUrl}}/api/requests/{{userId}}"
-      }
-    },
-    {
-      "name": "Send Friend Request (to userId)",
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "X-XSRF-TOKEN", "value": "<copy XSRF-TOKEN cookie here>" },
-          { "key": "Content-Type", "value": "application/json" }
-        ],
-        "body": { "mode": "raw", "raw": "{\"purpose\":\"SOCIAL\"}" },
-        "url": "{{baseUrl}}/api/requests/{{userId}}"
-      }
-    },
-    {
-      "name": "Incoming Requests",
-      "request": {
-        "method": "GET",
-        "url": "{{baseUrl}}/api/requests/incoming"
-      }
-    },
-    {
-      "name": "Outgoing Requests",
-      "request": {
-        "method": "GET",
-        "url": "{{baseUrl}}/api/requests/outgoing"
-      }
-    },
-    {
-      "name": "Accept Request (requestId)",
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "X-XSRF-TOKEN", "value": "<copy XSRF-TOKEN cookie here>" }
-        ],
-        "url": "{{baseUrl}}/api/requests/{{requestId}}/accept"
-      }
-    },
-    {
-      "name": "Chat Rooms",
-      "request": {
-        "method": "GET",
-        "url": "{{baseUrl}}/api/chat/rooms"
-      }
-    },
-    {
-      "name": "Chat Messages (roomId)",
-      "request": {
-        "method": "GET",
-        "url": "{{baseUrl}}/api/chat/rooms/{{roomId}}/messages?page=0&size=50"
-      }
-    },
-    {
-      "name": "Report User (userId)",
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" },
-          { "key": "X-XSRF-TOKEN", "value": "<copy XSRF-TOKEN cookie here>" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"reason\": \"Spam / inappropriate\"\n}"
+        {
+          "name": "Session state (enforcing)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/session",
+            "description": "Returns the signed-in or ceremony state in enforcing mode."
+          }
         },
-        "url": "{{baseUrl}}/api/safety/report/{{userId}}"
-      }
-    },
-    {
-      "name": "Block User (userId)",
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "X-XSRF-TOKEN", "value": "<copy XSRF-TOKEN cookie here>" }
-        ],
-        "url": "{{baseUrl}}/api/safety/block/{{userId}}"
-      }
-    },
-    {
-      "name": "Admin - Open Cases",
-      "request": {
-        "method": "GET",
-        "url": "{{baseUrl}}/api/admin/cases?status=OPEN&page=0&size=50"
-      }
-    },
-    {
-      "name": "Admin - Resolve Case (caseId)",
-      "request": {
-        "method": "POST",
-        "header": [
-          { "key": "Content-Type", "value": "application/json" },
-          { "key": "X-XSRF-TOKEN", "value": "<copy XSRF-TOKEN cookie here>" }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"action\": \"UNBLOCK\",\n  \"note\": \"Reviewed and cleared\"\n}"
+        {
+          "name": "Current account",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/me",
+            "description": "Requires an authenticated active account."
+          }
         },
-        "url": "{{baseUrl}}/api/admin/cases/{{caseId}}/resolve"
-      }
+        {
+          "name": "Start enforcing signup",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/signup",
+            "description": "Signed out. Returns 202; verify through the disposable inbox.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{syntheticEmail}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Confirm enforcing signup",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/verification/confirm",
+            "description": "Signed out. Supply only a disposable enrollment token. Returns 204. Sign in separately.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{verificationToken}}\",\n  \"name\": \"{{syntheticName}}\",\n  \"password\": \"{{localPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Compatibility signup",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/signup",
+            "description": "Compatibility mode only. Returns 200 and establishes a session. Fetch fresh CSRF.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{syntheticName}}\",\n  \"email\": \"{{syntheticEmail}}\",\n  \"password\": \"{{localPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Local login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/login",
+            "description": "Signed out. After a successful login, fetch fresh CSRF.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{syntheticEmail}}\",\n  \"password\": \"{{localPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/logout",
+            "description": "The server redirects. Refresh CSRF before the next write."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Student recovery (opt-in)",
+      "item": [
+        {
+          "name": "Recovery availability",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/recovery-availability",
+            "description": "Returns whether recovery is enabled."
+          }
+        },
+        {
+          "name": "Request password reset (student)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/forgot",
+            "description": "Use a verified synthetic LOCAL student and an isolated inbox. Returns a neutral 202.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{syntheticEmail}}\",\n  \"modern\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Complete password reset (student)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/reset",
+            "description": "Use the disposable reset token once. Returns 204 on success. Sign in separately.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{resetToken}}\",\n  \"newPassword\": \"{{newPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Student workspace",
+      "item": [
+        {
+          "name": "My profile",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/my/profile",
+            "description": "Read the signed-in account's profile."
+          }
+        },
+        {
+          "name": "Update my profile",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/my/profile",
+            "description": "Change only the provided fields on the synthetic self-profile.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bio\": \"Synthetic profile example\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "My preferences",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/my/prefs",
+            "description": "Read the signed-in account's preferences."
+          }
+        },
+        {
+          "name": "Update my preferences",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/my/prefs",
+            "description": "Change the provided preference on the synthetic account.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"cleanliness\": 4\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Match feed",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/matches/feed",
+            "description": "Requires an eligible signed-in fixture."
+          }
+        },
+        {
+          "name": "Student profile",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/profiles/{{userId}}",
+            "description": "Select an authorized synthetic peer."
+          }
+        },
+        {
+          "name": "Incoming requests",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/requests/incoming",
+            "description": "Read incoming requests for the session account."
+          }
+        },
+        {
+          "name": "Outgoing requests",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/requests/outgoing",
+            "description": "Read outgoing requests for the session account."
+          }
+        },
+        {
+          "name": "Send social request",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/requests/{{userId}}",
+            "description": "Submit only for an approved synthetic peer.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"purpose\": \"SOCIAL\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Accept request",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/requests/{{requestId}}/accept",
+            "description": "Use the receiving synthetic account and expected pending request."
+          }
+        },
+        {
+          "name": "Chat rooms",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/chat/rooms",
+            "description": "Lists the session account's accessible chat rooms."
+          }
+        },
+        {
+          "name": "Chat history",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/chat/rooms/{{roomId}}/messages",
+            "description": "Requires an authorized room member."
+          }
+        },
+        {
+          "name": "Notifications",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/notifications",
+            "description": "Read the session account's notifications."
+          }
+        },
+        {
+          "name": "Unread count",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/notifications/unread",
+            "description": "Read the session account's unread notification count."
+          }
+        },
+        {
+          "name": "Mark notification read",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/notifications/{{notificationId}}/read",
+            "description": "Use a notification owned by the synthetic session account."
+          }
+        },
+        {
+          "name": "Report synthetic peer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/safety/report/{{userId}}",
+            "description": "Use a disposable reporting fixture.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Synthetic moderation example\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Block synthetic peer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/safety/block/{{userId}}",
+            "description": "Use a separate, authorized disposable blocking fixture. This changes peer visibility and interaction."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Staff examples (separate authorized fixture)",
+      "item": [
+        {
+          "name": "Staff verification state",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/auth/staff",
+            "description": "Requires an eligible LOCAL staff session. Complete WebAuthn in the browser."
+          }
+        },
+        {
+          "name": "List reports",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/reports",
+            "description": "Requires a live authorized staff session."
+          }
+        },
+        {
+          "name": "List moderation cases",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/cases",
+            "description": "Requires a live authorized staff session."
+          }
+        },
+        {
+          "name": "Resolve synthetic report",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "{{csrfHeader}}",
+                "value": "{{csrfToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/admin/reports/{{reportId}}/resolve",
+            "description": "Use an approved synthetic report and a staff session with fresh WebAuthn. Run this individually.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"NO_ACTION\",\n  \"note\": \"Synthetic moderation example\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

@@ -28,8 +28,11 @@ export type StaffState = {
   available: boolean
   active: boolean
   fresh: boolean
-  keys: { id: string; verified: boolean; backupEligible: boolean }[]
+  requiredVerifiedAuthenticators?: number
+  keys: { id: string; verified: boolean; backupEligible: boolean; pinned?: boolean }[]
 }
+
+export type StaffRegistrationMethod = 'default' | 'android'
 
 export function staffState(signal?: AbortSignal) {
   return api.read<StaffState>('/api/auth/staff', signal)
@@ -55,15 +58,28 @@ export async function assertStaffKey(purpose: 'sign-in' | 'step-up') {
   })
 }
 
-export async function registerStaffKey(authorization: string, clearAuthorization: () => void) {
+export async function registerStaffKey(
+  authorization: string, clearAuthorization: () => void, method: StaffRegistrationMethod = 'default',
+) {
   const path = '/api/auth/staff/register'
   const options = await api.mutate<RegistrationOptions>(path + '/options', 'POST', { authorization })
   clearAuthorization()
   if (!options) throw new Error('Staff enrollment is unavailable.')
-  const credential = await navigator.credentials.create({
-    publicKey: { ...options, challenge: decode(options.challenge), user: { ...options.user, id: decode(options.user.id) },
-      excludeCredentials: descriptors(options.excludeCredentials) },
-  })
+  const publicKey: PublicKeyCredentialCreationOptions & { hints?: string[] } = {
+    ...options,
+    challenge: decode(options.challenge),
+    user: { ...options.user, id: decode(options.user.id) },
+    excludeCredentials: descriptors(options.excludeCredentials),
+  }
+  if (method === 'android') {
+    publicKey.authenticatorSelection = {
+      ...publicKey.authenticatorSelection,
+      authenticatorAttachment: 'cross-platform',
+      residentKey: 'preferred',
+    }
+    publicKey.hints = ['hybrid']
+  }
+  const credential = await navigator.credentials.create({ publicKey })
   if (!(credential instanceof PublicKeyCredential) || !(credential.response instanceof AuthenticatorAttestationResponse)) {
     throw new Error('Staff enrollment was cancelled.')
   }
