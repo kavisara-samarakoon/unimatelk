@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useLocation } from 'react-router'
 import { AppShell } from '../components/AppShell'
 import { FlowIcon } from '../components/FlowIcon'
 import { Button, ModalDialog, StatusBanner } from '../components/ui'
@@ -12,6 +12,8 @@ import {
 
 export function StaffSecurityPage() {
   const session = useSession()
+  const location = useLocation()
+  const stepUpRequired = location.state?.sensitiveActionVerificationRequired === true
   const staff = session.status === 'authenticated' && session.user.staffMfa
   const isMainAdmin = session.status === 'authenticated' && session.user.role === 'MAIN_ADMIN'
   const [state, setState] = useState<StaffState | null>(null)
@@ -82,6 +84,11 @@ export function StaffSecurityPage() {
         {!staff && <p>Staff access is unavailable for this account.</p>}
         {error && <StatusBanner kind="danger">{error}</StatusBanner>}
         {notice && <StatusBanner kind="success">{notice}</StatusBanner>}
+        {staff && stepUpRequired && !state?.fresh && (
+          <StatusBanner kind="warning">
+            Sensitive-action verification is required. Select “Verify again for sensitive actions,” then return to administration and submit the change again.
+          </StatusBanner>
+        )}
         {staff && !supported && <p>This browser or connection does not support WebAuthn. Use a supported browser over HTTPS.</p>}
         {staff && state && !state.configured && <p>Staff authentication has not been configured.</p>}
         {staff && state?.configured && !state.available && (

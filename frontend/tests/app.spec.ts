@@ -16,7 +16,7 @@ type MockOptions = {
   contactVisiblePeer?: boolean
   firstMatchPhoto?: string
   secondMatchPhoto?: string
-  accountPicture?: string
+  accountPicture?: string | null
   linkedPortrait?: string
   savedPhotos?: boolean
 }
@@ -30,7 +30,7 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
     userId: 11,
     name: 'Kasun Perera',
     email: 'kasun@campus.invalid',
-    picture: opts.accountPicture ?? initialPortrait,
+    picture: opts.accountPicture === undefined ? initialPortrait : opts.accountPicture,
     role: opts.approvedAdmin ? 'ADMIN' : 'STUDENT',
     status: 'ACTIVE' as const,
     approvedAdmin: opts.approvedAdmin ?? false,
@@ -499,6 +499,81 @@ for (const failure of ['404', 'decode', 'network'] as const) {
   })
 }
 
+for (const width of [1440, 390]) {
+  test(`navigation portrait follows the uploaded profile across upload, refresh and sign-in at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    const first = '/uploads/profiles/11/profile-10.png'
+    const updated = '/uploads/profiles/11/profile-11.png'
+    await setupMockBackend(page, { authenticated: true, accountPicture: null, linkedPortrait: first })
+    let profileReads = 0
+    let firstImageReads = 0
+    page.on('request', request => {
+      if (request.method() !== 'GET') return
+      const path = new URL(request.url()).pathname
+      if (path === '/api/my/profile') profileReads++
+      if (path === first) firstImageReads++
+    })
+    const header = page.getByRole('button', { name: 'Account menu', exact: true })
+    const dock = page.getByRole('button', { name: 'You', exact: true })
+    const avatar = header.locator('.avatar img')
+    const dockAvatar = dock.locator('.avatar img')
+    await page.goto('/welcome/dashboard')
+    await expect(avatar).toHaveAttribute('src', first)
+    await expect(avatar).toHaveJSProperty('naturalWidth', 1)
+    await expect(avatar).toHaveCSS('object-fit', 'cover')
+    if (width === 390) {
+      await expect(dockAvatar).toHaveAttribute('src', first)
+      await expect(dockAvatar).toHaveJSProperty('naturalWidth', 1)
+      await expect(dockAvatar).toHaveCSS('object-fit', 'cover')
+    }
+    expect(profileReads).toBe(1)
+    expect(firstImageReads).toBe(1)
+
+    await (width === 390 ? dock : header).click()
+    await page.getByRole('link', { name: 'My profile', exact: true }).click()
+    const portrait = page.locator('.skybridge-portrait img')
+    await expect(portrait).toHaveAttribute('src', first)
+    await page.getByRole('button', { name: 'Academic & photographs' }).click()
+    await page.locator('#upload-profile-photo').setInputFiles({
+      name: 'replacement.png', mimeType: 'image/png', buffer: ONE_BY_ONE_PNG,
+    })
+    await expect(portrait).toHaveAttribute('src', updated)
+    await expect(avatar).toHaveAttribute('src', updated)
+    await expect(avatar).toHaveJSProperty('naturalWidth', 1)
+    if (width === 390) await expect(dockAvatar).toHaveAttribute('src', updated)
+    expect(profileReads).toBe(2)
+
+    await page.reload()
+    await expect(portrait).toHaveAttribute('src', updated)
+    await expect(avatar).toHaveAttribute('src', updated)
+    if (width === 390) await expect(dockAvatar).toHaveAttribute('src', updated)
+    expect(profileReads).toBe(3)
+
+    await header.click()
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+    await expect(page).toHaveURL(/\/welcome\/signin$/)
+    await page.locator('#signin-email').fill('kasun@campus.invalid')
+    await page.locator('#signin-password').fill('synthetic-password')
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(page).toHaveURL(/\/welcome\/dashboard$/)
+    await expect(avatar).toHaveAttribute('src', updated)
+    if (width === 390) await expect(dockAvatar).toHaveAttribute('src', updated)
+    expect(profileReads).toBe(4)
+  })
+}
+
+test('mobile navigation uses initials when the authenticated profile has no portrait', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 })
+  await setupMockBackend(page, { authenticated: true, accountPicture: null })
+  await page.goto('/welcome/dashboard')
+  for (const name of ['Account menu', 'You']) {
+    const avatar = page.getByRole('button', { name, exact: true }).locator('.avatar')
+    await expect(avatar).toBeVisible()
+    await expect(avatar).toHaveText('KP')
+    await expect(avatar.locator('img')).toHaveCount(0)
+  }
+})
+
 for (const previous of ['failed', 'pending'] as const) {
   test(`UNI-QA-01-F002 account avatar accepts a new source after a ${previous} image`, async ({ page }) => {
     const oldUrl = '/uploads/profiles/11/profile-10.png'
@@ -519,7 +594,7 @@ for (const previous of ['failed', 'pending'] as const) {
       await page.locator('#upload-profile-photo').setInputFiles({
         name: 'replacement.png', mimeType: 'image/png', buffer: ONE_BY_ONE_PNG,
       })
-      const replacement = avatar.getByRole('img', { name: 'Kasun Perera avatar' })
+      const replacement = avatar.locator('img')
       await expect(replacement).toHaveJSProperty('naturalWidth', 1)
       release.resolve()
       await settled.promise

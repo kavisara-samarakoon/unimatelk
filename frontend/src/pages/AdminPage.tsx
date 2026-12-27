@@ -26,6 +26,7 @@ const sections = [
   { id: 'users', label: 'Users', icon: 'people' },
 ] as const
 
+const adminMembershipRequirement = 'Administrator membership requires an active, verified LOCAL account.'
 const manualRestoration = 'Access remains restricted until an authorized administrator restores it.'
 
 const resolutionDescriptions: Record<AdminResolveAction, string> = {
@@ -56,6 +57,22 @@ function statusBadgeClass(status: string): string {
   if (status === 'ACTIVE' || status === 'RESOLVED') return 'badge badge--ok'
   if (status === 'TEMP_BLOCKED' || status === 'OPEN') return 'badge badge--warm'
   return 'badge badge--accent'
+}
+
+function userStatusLabel(status: AdminUserItem['status']): string {
+  switch (status) {
+    case 'ACTIVE': return 'Active'
+    case 'TEMP_BLOCKED': return 'Temporarily blocked'
+    case 'BANNED': return 'Banned'
+    case 'DELETED': return 'Deleted'
+  }
+}
+
+function membershipRestriction(account: AdminUserItem): string | null {
+  if (account.status === 'DELETED' || account.role === 'MAIN_ADMIN' || account.meetsAdminMembershipRequirements) return null
+  return account.authProvider === 'GOOGLE'
+    ? 'Admin access requires a verified LOCAL account.'
+    : adminMembershipRequirement
 }
 
 function adminAccessLabel(eligible?: boolean): string {
@@ -102,7 +119,7 @@ function AdminWorkspace({ userId, isMainAdmin, onForbidden }: {
 
   // Shared banners
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
-  const [successBanner, setSuccessBanner] = useState<string | null>(null)
+  const [successBanner, setSuccessBanner] = useState<{ message: string; autoDismiss?: boolean } | null>(null)
   const [loadError, setLoadError] = useState<{ key: string; message: string } | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
 
@@ -153,21 +170,35 @@ function AdminWorkspace({ userId, isMainAdmin, onForbidden }: {
   const inspectRequest = useRef<AbortController | null>(null)
   const [mutatingUserId, setMutatingUserId] = useState<number | null>(null)
 
-  const handleApiFailure = useCallback((err: unknown, fallback: string, showError: (message: string) => void = setErrorBanner) => {
+  const handleApiFailure = useCallback((err: unknown, fallback: string, showError: (message: string) => void = setErrorBanner,
+    userMutation = false) => {
     if (err instanceof DOMException && err.name === 'AbortError') return
     if (err instanceof ApiError && err.status === 401) {
       navigate('/signin?next=%2Fadmin', { replace: true })
       return
     }
     if (err instanceof ApiError && err.status === 428) {
-      navigate('/staff-security')
+      navigate('/staff-security', { state: { sensitiveActionVerificationRequired: true } })
       return
+    }
+    if (userMutation && err instanceof ApiError && err.status === 409) {
+      switch (err.code) {
+        case 'ACCOUNT_DELETED':
+          showError('This account has been deleted. Its role and status cannot be changed.')
+          return
+        case 'ADMIN_MEMBERSHIP_INELIGIBLE':
+          showError(adminMembershipRequirement)
+          return
+        default:
+          showError('The account’s current state conflicts with this change. Refresh the user list before trying again.')
+          return
+      }
     }
     if (err instanceof ApiError && err.status === 403) {
       onForbidden(userId)
       return
     }
-    showError(err instanceof Error ? err.message : fallback)
+    showError(!userMutation && err instanceof Error ? err.message : fallback)
   }, [navigate, onForbidden, userId])
 
   const loadCases = useCallback(async (signal?: AbortSignal) => {
@@ -259,7 +290,9 @@ function AdminWorkspace({ userId, isMainAdmin, onForbidden }: {
   const reportsData = reportsState?.key === reportsKey ? reportsState.data : null
   const usersLoading = activeTab === 'users' && usersState?.key !== usersKey
   const usersData = usersState?.key === usersKey ? usersState.data : null
-  const usersList = usersData?.items ?? []
+  const usersList = usersData?.items.filter(account =>
+    userStatusFilter === 'DELETED' || account.status !== 'DELETED',
+  ) ?? []
 
   function switchTab(tab: AdminTab) {
     setErrorBanner(null)
@@ -271,6 +304,14 @@ function AdminWorkspace({ userId, isMainAdmin, onForbidden }: {
     else next.set('tab', tab)
     setSearchParams(next)
   }
+
+  useEffect(() => {
+    if (!successBanner?.autoDismiss) return
+    const timer = window.setTimeout(() => {
+      setSuccessBanner(current => current === successBanner ? null : current)
+    }, 10_000)
+    return () => window.clearTimeout(timer)
+  }, [successBanner])
 
   useEffect(() => () => inspectRequest.current?.abort(), [])
 
@@ -312,7 +353,7 @@ function AdminWorkspace({ userId, isMainAdmin, onForbidden }: {
         action: resolveAction,
         note: resolveNote.trim() || undefined,
       })
-      setSuccessBanner(`Report #${selectedReport.id} resolved (${resolveAction}).`)
+      setSuccessBanner({ message: `Report #${selectedReport.id} resolved (${resolveAction}).` })
       setSelectedReport(null)
       setResolveNote('')
       setResolveAction('NO_ACTION')
@@ -325,38 +366,47 @@ function AdminWorkspace({ userId, isMainAdmin, onForbidden }: {
   }
 
   async function handleStatusChange(target: AdminUserItem, nextStatus: AdminUserStatus) {
-    if (mutatingUserId !== null || target.id === userId) return
+    if (mutatingUserId !== null || target.id === userId || target.status === 'DELETED') return
     setMutatingUserId(target.id)
     setErrorBanner(null)
     setSuccessBanner(null)
     try {
       const result = await api.adminUpdateUserStatus(target.id, nextStatus)
       if (!result?.ok) throw new Error('Could not confirm account status update.')
-      const update = { status: nextStatus, eligibleForAdminAccess: result.eligibleForAdminAccess }
-      setSuccessBanner(`Updated ${target.email} status to ${nextStatus}.`)
+      const update = {
+        status: nextStatus,
+        eligibleForAdminAccess: result.eligibleForAdminAccess,
+        meetsAdminMembershipRequirements: result.meetsAdminMembershipRequirements,
+      }
+      setSuccessBanner({ message: `Updated ${target.email} status to ${nextStatus}.`, autoDismiss: true })
       setUserRefresh(refresh => refresh + 1)
       setInspectedUser(previous => previous?.id === target.id ? { ...previous, ...update } : previous)
     } catch (err) {
-      handleApiFailure(err, 'Could not update user status.')
+      handleApiFailure(err, 'Could not update user status.', setErrorBanner, true)
     } finally {
       setMutatingUserId(null)
     }
   }
 
   async function handleRoleChange(target: AdminUserItem, nextRole: Exclude<AdminUserRole, 'MAIN_ADMIN'>) {
-    if (!isMainAdmin || mutatingUserId !== null || target.role === 'MAIN_ADMIN' || target.id === userId) return
+    if (!isMainAdmin || mutatingUserId !== null || target.role === 'MAIN_ADMIN' || target.id === userId
+      || target.status === 'DELETED' || (nextRole === 'ADMIN' && !target.meetsAdminMembershipRequirements)) return
     setMutatingUserId(target.id)
     setErrorBanner(null)
     setSuccessBanner(null)
     try {
       const result = await api.adminUpdateUserRole(target.id, nextRole)
       if (!result?.ok) throw new Error('Could not confirm account role update.')
-      const update = { role: nextRole, eligibleForAdminAccess: result.eligibleForAdminAccess }
-      setSuccessBanner(`Updated ${target.email} role to ${nextRole}.`)
+      const update = {
+        role: nextRole,
+        eligibleForAdminAccess: result.eligibleForAdminAccess,
+        meetsAdminMembershipRequirements: result.meetsAdminMembershipRequirements,
+      }
+      setSuccessBanner({ message: `Updated ${target.email} role to ${nextRole}.`, autoDismiss: true })
       setUserRefresh(refresh => refresh + 1)
       setInspectedUser(previous => previous?.id === target.id ? { ...previous, ...update } : previous)
     } catch (err) {
-      handleApiFailure(err, 'Could not update user role.')
+      handleApiFailure(err, 'Could not update user role.', setErrorBanner, true)
     } finally {
       setMutatingUserId(null)
     }
@@ -382,7 +432,7 @@ function AdminWorkspace({ userId, isMainAdmin, onForbidden }: {
         </header>
         {successBanner && (
           <StatusBanner kind="success" confirmed>
-            <p>{successBanner}</p>
+            <p>{successBanner.message}</p>
           </StatusBanner>
         )}
         {!selectedReport && resolveError && <StatusBanner kind="danger"><p>{resolveError}</p></StatusBanner>}
@@ -685,10 +735,11 @@ function AdminWorkspace({ userId, isMainAdmin, onForbidden }: {
                       setUserStatusFilter(event.target.value)
                     }}
                   >
-                    <option value="">All statuses</option>
+                    <option value="">All non-deleted</option>
                     <option value="ACTIVE">Active</option>
                     <option value="TEMP_BLOCKED">Temporarily blocked</option>
                     <option value="BANNED">Banned</option>
+                    <option value="DELETED">Deleted</option>
                   </select>
                   <select
                     aria-label="Filter by role"
@@ -711,8 +762,8 @@ function AdminWorkspace({ userId, isMainAdmin, onForbidden }: {
                   <div role="status" aria-label="Loading"><SkeletonCard /></div>
                 ) : usersList.length === 0 ? (
                   <EmptyState
-                    title="No matching accounts"
-                    description="Try clearing search or filter criteria."
+                    title={usersData?.items.length ? 'No visible accounts on this page' : 'No matching accounts'}
+                    description={usersData?.items.length ? 'Select Deleted to inspect closed accounts.' : 'Try clearing search or filter criteria.'}
                   />
                 ) : (
                   <div className="table-scroll" role="region" aria-label="Users table" tabIndex={0}>
@@ -730,44 +781,52 @@ function AdminWorkspace({ userId, isMainAdmin, onForbidden }: {
                         {usersList.map((account) => {
                           const isSelf = account.id === userId
                           const busy = mutatingUserId !== null
+                          const deleted = account.status === 'DELETED'
+                          const restriction = membershipRestriction(account)
                           return (
                             <tr key={account.id}>
                               <td>
                                 <div className="field-label">{account.name}</div>
-                                <div className="app-caption">{account.email} (#{account.id})</div>
+                                <div className="app-caption">{account.email ? `${account.email} (#${account.id})` : `#${account.id}`}</div>
                               </td>
-                              <td><span className="badge">{account.authProvider}</span></td>
+                              <td><span className="badge">{account.authProvider ?? '—'}</span></td>
                               <td>
-                                {isMainAdmin && !isSelf && account.role !== 'MAIN_ADMIN' ? (
+                                {isMainAdmin && !isSelf && !deleted && account.role !== 'MAIN_ADMIN' ? (
                                   <select
-                                    aria-label={`Role for ${account.email}`}
+                                    aria-label={`Role for ${account.email ?? `account #${account.id}`}`}
+                                    aria-describedby={restriction ? `membership-restriction-${account.id}` : undefined}
                                     className="select"
-                                    disabled={busy}
+                                    disabled={busy || (account.role === 'STUDENT' && !account.meetsAdminMembershipRequirements)}
                                     value={account.role}
                                     onChange={(event) => void handleRoleChange(account, event.target.value === 'ADMIN' ? 'ADMIN' : 'STUDENT')}
                                   >
                                     <option value="STUDENT">STUDENT</option>
-                                    <option value="ADMIN">ADMIN</option>
+                                    <option value="ADMIN" disabled={!account.meetsAdminMembershipRequirements}>ADMIN</option>
                                   </select>
                                 ) : <span>{account.role}</span>}
+                                {restriction && <div id={`membership-restriction-${account.id}`} className="app-caption">{restriction}</div>}
                                 {account.role !== 'STUDENT' && <div className="app-caption">{adminAccessLabel(account.eligibleForAdminAccess)}</div>}
                               </td>
                               <td>
-                                <select
-                                  aria-label={`Status for ${account.email}`}
-                                  className="select"
-                                  disabled={busy || isSelf || account.role === 'MAIN_ADMIN' || (!isMainAdmin && account.role === 'ADMIN')}
-                                  value={account.status}
-                                  onChange={(event) => {
-                                    const nextStatus = event.target.value as AdminUserStatus
-                                    if (nextStatus === 'TEMP_BLOCKED') setTemporaryRestriction(account)
-                                    else void handleStatusChange(account, nextStatus)
-                                  }}
-                                >
-                                  <option value="ACTIVE">Active</option>
-                                  <option value="TEMP_BLOCKED">Temporarily blocked</option>
-                                  <option value="BANNED">Banned</option>
-                                </select>
+                                {deleted ? (
+                                  <span className={statusBadgeClass(account.status)}>Deleted</span>
+                                ) : (
+                                  <select
+                                    aria-label={`Status for ${account.email}`}
+                                    className="select"
+                                    disabled={busy || isSelf || account.role === 'MAIN_ADMIN' || (!isMainAdmin && account.role === 'ADMIN')}
+                                    value={account.status}
+                                    onChange={(event) => {
+                                      const nextStatus = event.target.value as AdminUserStatus
+                                      if (nextStatus === 'TEMP_BLOCKED') setTemporaryRestriction(account)
+                                      else void handleStatusChange(account, nextStatus)
+                                    }}
+                                  >
+                                    <option value="ACTIVE">Active</option>
+                                    <option value="TEMP_BLOCKED">Temporarily blocked</option>
+                                    <option value="BANNED">Banned</option>
+                                  </select>
+                                )}
                                 {account.status === 'TEMP_BLOCKED' && <div className="app-caption">{manualRestoration}</div>}
                               </td>
                               <td>
@@ -791,7 +850,7 @@ function AdminWorkspace({ userId, isMainAdmin, onForbidden }: {
                   <div className="btn-row" aria-label="User directory pagination">
                     <Button kind="secondary" size="sm" disabled={userPage === 0}
                       onClick={() => setUserPage(page => page - 1)}>Previous</Button>
-                    <span className="app-caption">Page {userPage + 1} ({usersData.totalItems} total)</span>
+                    <span className="app-caption">Page {userPage + 1}{userStatusFilter && ` (${usersData.totalItems} total)`}</span>
                     <Button kind="secondary" size="sm" disabled={userPage + 1 >= usersData.totalPages}
                       onClick={() => setUserPage(page => page + 1)}>Next</Button>
                   </div>
@@ -875,15 +934,19 @@ function AdminWorkspace({ userId, isMainAdmin, onForbidden }: {
           ) : inspectedUser && (
             <div className="app-stack-sm">
               {errorBanner && <StatusBanner kind="danger"><p>{errorBanner}</p></StatusBanner>}
-              <p className="app-muted">Email: {inspectedUser.email}</p>
-              <p className="app-muted">Provider: {inspectedUser.authProvider}</p>
-              <p className="app-muted">Stored role: {inspectedUser.role} · Status: {inspectedUser.status === 'TEMP_BLOCKED' ? 'Temporarily blocked' : inspectedUser.status}</p>
-              <p className="app-caption">{adminAccessLabel(inspectedUser.eligibleForAdminAccess)}</p>
+              <p className="app-muted">Email: {inspectedUser.email ?? '—'}</p>
+              <p className="app-muted">Provider: {inspectedUser.authProvider ?? '—'}</p>
+              <p className="app-muted">Stored role: {inspectedUser.role} · Status: {userStatusLabel(inspectedUser.status)}</p>
+              {inspectedUser.status === 'DELETED' ? (
+                <p className="app-caption">Deleted accounts are read-only.</p>
+              ) : (
+                <p className="app-caption">{membershipRestriction(inspectedUser) ?? adminAccessLabel(inspectedUser.eligibleForAdminAccess)}</p>
+              )}
               {inspectedUser.status === 'TEMP_BLOCKED' && <p className="app-muted">{manualRestoration}</p>}
               <p className="app-caption">Created: {formatDateTime(inspectedUser.createdAt)}</p>
               <p className="app-caption">Last active: {formatDateTime(inspectedUser.lastActiveAt)}</p>
 
-              {inspectedUser.id !== userId && (
+              {inspectedUser.id !== userId && inspectedUser.status !== 'DELETED' && (
                 <div className="btn-row" style={{ marginTop: '0.5rem' }}>
                   <Button
                     type="button"

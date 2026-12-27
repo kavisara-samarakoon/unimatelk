@@ -1,5 +1,6 @@
 package com.unimatelk.config;
 
+import com.unimatelk.security.StudentSessions;
 import jakarta.servlet.http.HttpSession;
 import jakarta.servlet.http.HttpSessionBindingEvent;
 import jakarta.servlet.http.HttpSessionBindingListener;
@@ -45,7 +46,8 @@ final class ChatHttpSessionBinding implements HttpSessionBindingListener {
     }
 
     boolean active(Principal principal) {
-        if (revoked || !(principal instanceof Authentication socket) || !socket.isAuthenticated()) return false;
+        if (revoked || !(principal instanceof Authentication socket) || !socket.isAuthenticated()
+                || StudentSessions.isExpired(http)) return false;
         try {
             Object value = http.getAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
             if (http.getAttribute(ATTRIBUTE) != this || !(value instanceof SecurityContext context)) return false;

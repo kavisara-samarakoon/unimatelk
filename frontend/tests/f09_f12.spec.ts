@@ -35,6 +35,7 @@ async function setupFullMockStack(
   opts: {
     approvedAdmin?: boolean
     mainAdmin?: boolean
+    staffMfa?: boolean
     sessionStatus?: 200 | 401
     rejectNextWs?: boolean
     holdMessagesFetch?: Promise<void>
@@ -57,6 +58,7 @@ async function setupFullMockStack(
     role: approvedAdmin ? (opts.mainAdmin ? 'MAIN_ADMIN' : 'ADMIN') : 'STUDENT',
     status: 'ACTIVE' as const,
     approvedAdmin,
+    staffMfa: opts.staffMfa ?? false,
   }
 
   let incoming = [
@@ -629,17 +631,30 @@ test('Administrative user pagination resets to the first page when filters chang
     const params = new URL(route.request().url()).searchParams
     seen.push({ page: params.get('page'), status: params.get('status') })
     const current = Number(params.get('page'))
+    const tombstones = Array.from({ length: 20 }, (_, id) => ({
+      id: id + 50, name: 'Closed account', email: null, role: 'STUDENT', status: 'DELETED',
+      authProvider: null, meetsAdminMembershipRequirements: false,
+    }))
+    const banned = {
+      id: 80, name: 'Restricted account', email: 'restricted@example.invalid', role: 'STUDENT', status: 'BANNED',
+      authProvider: 'LOCAL', meetsAdminMembershipRequirements: false,
+    }
+    const accounts = params.has('status') ? [banned] : [...tombstones, banned]
     return route.fulfill({ json: {
-      items: [], page: current, size: 20, totalItems: 21, totalPages: 2,
+      items: accounts.slice(current * 20, (current + 1) * 20), page: current, size: 20,
+      totalItems: accounts.length, totalPages: Math.ceil(accounts.length / 20),
     } })
   })
   await page.goto('/welcome/admin?tab=users')
-  await expect(page.getByText('Page 1 (21 total)')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'No visible accounts on this page' })).toBeVisible()
+  await expect(page.getByText('Page 1', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Next' }).click()
-  await expect(page.getByText('Page 2 (21 total)')).toBeVisible()
+  await expect(page.getByText('Page 2', { exact: true })).toBeVisible()
+  await expect(page.getByText('Restricted account', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Next' })).toBeDisabled()
   await page.getByLabel('Filter by status').selectOption('BANNED')
-  await expect(page.getByText('Page 1 (21 total)')).toBeVisible()
+  await expect(page.getByText('Restricted account', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(0)
   expect(seen).toEqual([
     { page: '0', status: null },
     { page: '1', status: null },
@@ -652,6 +667,7 @@ test('Administrative directory refreshes filtered pagination after status and ro
   const directory = Array.from({ length: 21 }, (_, i) => ({
     id: 100 + i, name: `Fixture account ${i + 1}`, email: `fixture${i + 1}@example.invalid`,
     role: 'STUDENT', status: 'ACTIVE', authProvider: 'LOCAL', eligibleForAdminAccess: false,
+    meetsAdminMembershipRequirements: true,
   }))
   const requests: Array<[string, string, number, number]> = []
   await page.route('**/api/admin/users?*', route => {
@@ -672,7 +688,9 @@ test('Administrative directory refreshes filtered pagination after status and ro
     const body = route.request().postDataJSON()
     if (new URL(route.request().url()).pathname.endsWith('/status')) last.status = body.status
     else last.role = body.role
-    return route.fulfill({ json: { ok: true, eligibleForAdminAccess: false } })
+    return route.fulfill({ json: {
+      ok: true, eligibleForAdminAccess: false, meetsAdminMembershipRequirements: last.status === 'ACTIVE',
+    } })
   })
 
   await page.goto('/welcome/admin?tab=users')
@@ -707,7 +725,8 @@ test('Administrative mutation refresh uses the latest filters and offers retry o
   let failRefresh = true
   let bannedReads = 0
   const target = { id: 120, name: 'Original filter account', email: 'original@example.invalid',
-    role: 'STUDENT', status: 'ACTIVE', authProvider: 'LOCAL', eligibleForAdminAccess: false }
+    role: 'STUDENT', status: 'ACTIVE', authProvider: 'LOCAL', eligibleForAdminAccess: false,
+    meetsAdminMembershipRequirements: true }
   const other = { ...target, id: 121, name: 'Current filter account', email: 'current@example.invalid', status: 'BANNED' }
   await page.route('**/api/admin/users?*', route => {
     const status = new URL(route.request().url()).searchParams.get('status')
@@ -725,7 +744,7 @@ test('Administrative mutation refresh uses the latest filters and offers retry o
     began.resolve()
     await finish.promise
     committed = true
-    await route.fulfill({ json: { ok: true, eligibleForAdminAccess: false } })
+    await route.fulfill({ json: { ok: true, eligibleForAdminAccess: false, meetsAdminMembershipRequirements: true } })
   })
 
   await page.goto('/welcome/admin?tab=users')
@@ -747,9 +766,9 @@ for (const mainAdmin of [false, true]) {
     await setupFullMockStack(page, { approvedAdmin: true, mainAdmin })
     await page.route('**/api/admin/users?*', route => route.fulfill({ json: {
       items: [
-        { id: 5, name: 'Project owner', email: 'owner@example.invalid', role: 'MAIN_ADMIN', status: 'ACTIVE', authProvider: 'LOCAL' },
-        { id: 41, name: 'Moderator', email: 'staff@example.invalid', role: 'ADMIN', status: 'ACTIVE', authProvider: 'LOCAL' },
-        { id: 42, name: 'Student', email: 'student@example.invalid', role: 'STUDENT', status: 'ACTIVE', authProvider: 'LOCAL' },
+        { id: 5, name: 'Project owner', email: 'owner@example.invalid', role: 'MAIN_ADMIN', status: 'ACTIVE', authProvider: 'LOCAL', meetsAdminMembershipRequirements: true },
+        { id: 41, name: 'Moderator', email: 'staff@example.invalid', role: 'ADMIN', status: 'ACTIVE', authProvider: 'LOCAL', meetsAdminMembershipRequirements: true },
+        { id: 42, name: 'Student', email: 'student@example.invalid', role: 'STUDENT', status: 'ACTIVE', authProvider: 'LOCAL', meetsAdminMembershipRequirements: true },
       ], page: 0, size: 20, totalItems: 3, totalPages: 1,
     } }))
     await page.goto('/welcome/admin?tab=users')
@@ -767,6 +786,123 @@ for (const mainAdmin of [false, true]) {
     }
   })
 }
+
+test('User directory hides tombstones by default and disables Google administrator grants', async ({ page }) => {
+  await setupFullMockStack(page, { approvedAdmin: true, mainAdmin: true })
+  const tombstone = {
+    id: 6, name: 'Deleted account', email: null, role: 'STUDENT', status: 'DELETED',
+    authProvider: null, meetsAdminMembershipRequirements: false,
+  }
+  const google = {
+    id: 9, name: 'Google student', email: 'google@example.invalid', role: 'STUDENT',
+    status: 'ACTIVE', authProvider: 'GOOGLE', meetsAdminMembershipRequirements: false,
+  }
+  await page.route('**/api/admin/users?*', route => {
+    const status = new URL(route.request().url()).searchParams.get('status')
+    const items = [tombstone, google].filter(account => !status || account.status === status)
+    return route.fulfill({ json: { items, page: 0, size: 20, totalItems: items.length, totalPages: 1 } })
+  })
+  await page.route('**/api/admin/users/6', route => route.fulfill({ json: tombstone }))
+
+  await page.goto('/welcome/admin?tab=users')
+  const deleted = page.getByRole('row', { name: /Deleted account/ })
+  const googleRow = page.getByRole('row', { name: /Google student/ })
+  await expect(googleRow.getByLabel('Role for google@example.invalid')).toBeDisabled()
+  await expect(googleRow.getByLabel('Role for google@example.invalid')).toHaveAccessibleDescription('Admin access requires a verified LOCAL account.')
+  await expect(googleRow.getByLabel('Status for google@example.invalid')).toBeEnabled()
+  await expect(deleted).toHaveCount(0)
+
+  await page.getByLabel('Filter by status').selectOption('DELETED')
+  await expect(googleRow).toHaveCount(0)
+  await expect(deleted.getByText('Deleted', { exact: true })).toBeVisible()
+  await expect(deleted.getByRole('combobox')).toHaveCount(0)
+  await deleted.getByRole('button', { name: 'Details' }).click()
+  const details = page.getByRole('dialog')
+  await expect(details.getByText(/Status: Deleted/)).toBeVisible()
+  await expect(details.getByRole('button', { name: 'Restore ACTIVE' })).toHaveCount(0)
+  await expect(details.getByRole('button', { name: 'Temp block' })).toHaveCount(0)
+})
+
+test('User update success dismisses after ten seconds and a replacement resets the timer', async ({ page }) => {
+  await setupFullMockStack(page, { approvedAdmin: true, mainAdmin: true })
+  await page.clock.install()
+  const account = { id: 42, name: 'Student', email: 'student@example.invalid', role: 'STUDENT', status: 'ACTIVE',
+    authProvider: 'LOCAL', meetsAdminMembershipRequirements: true }
+  await page.route('**/api/admin/users?*', route => route.fulfill({ json: {
+    items: [account], page: 0, size: 20, totalItems: 1, totalPages: 1,
+  } }))
+  await page.route('**/api/admin/users/42/role', route => {
+    account.role = route.request().postDataJSON().role
+    return route.fulfill({ json: { ok: true, meetsAdminMembershipRequirements: true } })
+  })
+  await page.route('**/api/admin/users/42/status', route => {
+    const status = route.request().postDataJSON().status
+    if (status === 'ACTIVE') return route.fulfill({ status: 409, json: { code: 'ACCOUNT_DELETED' } })
+    account.status = status
+    account.meetsAdminMembershipRequirements = false
+    return route.fulfill({ json: { ok: true, meetsAdminMembershipRequirements: false } })
+  })
+
+  await page.goto('/welcome/admin?tab=users')
+  await page.getByLabel('Role for student@example.invalid').selectOption('ADMIN')
+  const roleSuccess = page.getByRole('status').filter({ hasText: 'Updated student@example.invalid role to ADMIN.' })
+  await expect(roleSuccess).toBeVisible()
+  await page.clock.runFor(6_000)
+  await expect(roleSuccess).toBeVisible()
+
+  await page.getByLabel('Status for student@example.invalid').selectOption('BANNED')
+  const statusSuccess = page.getByRole('status').filter({ hasText: 'Updated student@example.invalid status to BANNED.' })
+  await expect(statusSuccess).toBeVisible()
+  await expect(roleSuccess).toHaveCount(0)
+  await page.clock.runFor(4_500)
+  await expect(statusSuccess).toBeVisible()
+  await page.clock.runFor(6_000)
+  await expect(statusSuccess).toHaveCount(0)
+
+  await page.getByLabel('Status for student@example.invalid').selectOption('ACTIVE')
+  const error = page.getByRole('alert').filter({ hasText: 'This account has been deleted.' })
+  await expect(error).toBeVisible()
+  await page.clock.runFor(10_500)
+  await expect(error).toBeVisible()
+})
+
+test('User role errors explain step-up and render only known conflict messages without retry', async ({ page }) => {
+  await setupFullMockStack(page, { approvedAdmin: true, mainAdmin: true, staffMfa: true })
+  const target = { id: 42, name: 'Student', email: 'student@example.invalid', role: 'STUDENT',
+    status: 'ACTIVE', authProvider: 'LOCAL', meetsAdminMembershipRequirements: true }
+  await page.route('**/api/admin/users?*', route => route.fulfill({ json: {
+    items: [target], page: 0, size: 20, totalItems: 1, totalPages: 1,
+  } }))
+  await page.route('**/api/auth/staff', route => route.fulfill({ json: {
+    configured: true, available: true, active: true, fresh: false, keys: [],
+  } }))
+  const responses = [
+    { status: 428, code: undefined },
+    { status: 409, code: 'ADMIN_MEMBERSHIP_INELIGIBLE' },
+    { status: 409, code: 'ACCOUNT_DELETED' },
+  ]
+  let submissions = 0
+  await page.route('**/api/admin/users/42/role', route => {
+    const response = responses[submissions++]
+    if (!response) throw new Error('Unexpected automatic retry')
+    return route.fulfill({ status: response.status, json: { code: response.code, message: 'Internal diagnostic' } })
+  })
+
+  await page.goto('/welcome/admin?tab=users')
+  const role = page.getByLabel('Role for student@example.invalid')
+  await role.selectOption('ADMIN')
+  await expect(page).toHaveURL(/\/welcome\/staff-security$/)
+  await expect(page.getByRole('alert')).toContainText('Sensitive-action verification is required.')
+  expect(submissions).toBe(1)
+
+  await page.goto('/welcome/admin?tab=users')
+  await role.selectOption('ADMIN')
+  await expect(page.getByRole('alert')).toContainText('Administrator membership requires an active, verified LOCAL account.')
+  await role.selectOption('ADMIN')
+  await expect(page.getByRole('alert')).toContainText('This account has been deleted.')
+  await expect(page.getByText('Internal diagnostic')).toHaveCount(0)
+  expect(submissions).toBe(3)
+})
 
 test('Command Nexus uses one route-backed section navigation on desktop and mobile', async ({ page }) => {
   await setupFullMockStack(page, { approvedAdmin: true })

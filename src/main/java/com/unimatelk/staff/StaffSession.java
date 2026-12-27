@@ -20,13 +20,15 @@ import java.util.List;
 public class StaffSession {
     private static final String KEY = StaffSession.class.getName();
     private static final Duration PRE_AUTH = Duration.ofMinutes(5);
-    private static final Duration IDLE = Duration.ofMinutes(30);
+    private static final Duration IDLE = Duration.ofHours(1);
     private static final Duration ABSOLUTE = Duration.ofHours(8);
-    private static final Duration FRESH = Duration.ofMinutes(5);
+    private static final Duration SENSITIVE_FRESHNESS = Duration.ofMinutes(5);
+    private static final Duration MAIN_ADMIN_STEP_UP = Duration.ofHours(2);
     private final StaffAuthenticatorPolicy policy;
     private final Clock clock;
 
     enum Purpose { SIGN_IN, STEP_UP, REGISTER }
+    private enum Access { INSPECT, ACTIVE, ORDINARY_WRITE, SENSITIVE_WRITE }
     record Challenge(Purpose purpose, byte[] value, Instant expiresAt, byte[] enrollmentDigest) {}
     record Attempt(State state, Challenge challenge) {}
 
@@ -38,7 +40,9 @@ public class StaffSession {
         Instant assertion;
         byte[] provingKey;
         boolean active;
-        boolean verifying;
+        boolean previouslyVerified;
+        boolean steppedUp;
+        Attempt inFlight;
         Challenge challenge;
 
         State(long accountId, long version, Instant started) {
@@ -60,11 +64,25 @@ public class StaffSession {
     public void begin(HttpSession session, long accountId, long version) {
         synchronized (WebUtils.getSessionMutex(session)) {
             var now = clock.instant();
+            // Keep the session-only password login available when staff authority times out.
+            session.setMaxInactiveInterval(Math.toIntExact(ABSOLUTE.toSeconds()));
             session.setAttribute(KEY, new State(accountId, version, now));
         }
     }
 
     public boolean authorized(long id, long version, boolean requireFresh, List<byte[]> verifiedCredentials) {
+        return checkAccess(id, version, requireFresh ? Access.ORDINARY_WRITE : Access.ACTIVE, verifiedCredentials);
+    }
+
+    public boolean authorizedSensitive(long id, long version, List<byte[]> verifiedCredentials) {
+        return checkAccess(id, version, Access.SENSITIVE_WRITE, verifiedCredentials);
+    }
+
+    public boolean inspectAuthority(long id, long version, List<byte[]> verifiedCredentials) {
+        return checkAccess(id, version, Access.INSPECT, verifiedCredentials);
+    }
+
+    private boolean checkAccess(long id, long version, Access access, List<byte[]> verifiedCredentials) {
         var request = currentRequest();
         if (request == null) return false;
         var session = request.getSession(false);
@@ -72,10 +90,11 @@ public class StaffSession {
         synchronized (WebUtils.getSessionMutex(session)) {
             var now = clock.instant();
             var state = valid(session, id, version, now);
-            if (state == null || !state.active || (requireFresh && !fresh(state, now))) return false;
-            if (!acceptsProof(id, state.provingKey)
+            if (state == null || !state.active || !acceptsProof(id, state.provingKey)
                     || verifiedCredentials.stream().noneMatch(key -> Arrays.equals(key, state.provingKey))) return false;
-            state.lastActivity = now;
+            if (access == Access.SENSITIVE_WRITE && !fresh(state, now, SENSITIVE_FRESHNESS)) return false;
+            if (access == Access.ORDINARY_WRITE && !fresh(state, now, ordinaryFreshness(state))) return false;
+            if (access != Access.INSPECT) state.lastActivity = now;
             return true;
         }
     }
@@ -106,7 +125,7 @@ public class StaffSession {
         synchronized (WebUtils.getSessionMutex(session)) {
             var now = clock.instant();
             var state = valid(session, id, version, now);
-            return state != null && fresh(state, now);
+            return state != null && fresh(state, now, SENSITIVE_FRESHNESS);
         }
     }
 
@@ -114,7 +133,7 @@ public class StaffSession {
         synchronized (WebUtils.getSessionMutex(session)) {
             var now = clock.instant();
             var state = valid(session, id, version, now);
-            return state != null && fresh(state, now) ? state.provingKey.clone() : null;
+            return state != null && fresh(state, now, SENSITIVE_FRESHNESS) ? state.provingKey.clone() : null;
         }
     }
 
@@ -122,7 +141,7 @@ public class StaffSession {
         synchronized (WebUtils.getSessionMutex(session)) {
             var now = clock.instant();
             var state = require(session, id, version, now);
-            if (state.verifying || purpose == Purpose.STEP_UP && !state.active
+            if (state.inFlight != null || purpose == Purpose.STEP_UP && !state.active
                     || purpose == Purpose.SIGN_IN && state.active) throw denied();
             state.challenge = new Challenge(purpose, value, now.plusSeconds(120), enrollmentDigest);
         }
@@ -132,14 +151,14 @@ public class StaffSession {
         synchronized (WebUtils.getSessionMutex(session)) {
             var now = clock.instant();
             var state = require(session, id, version, now);
-            if (state.verifying) throw denied();
+            if (state.inFlight != null) throw denied();
             var challenge = state.challenge;
             state.challenge = null;
             if (challenge == null || challenge.purpose() != purpose || !now.isBefore(challenge.expiresAt())) {
                 throw denied();
             }
-            state.verifying = true;
-            return new Attempt(state, challenge);
+            state.inFlight = new Attempt(state, challenge);
+            return state.inFlight;
         }
     }
 
@@ -147,7 +166,7 @@ public class StaffSession {
         synchronized (WebUtils.getSessionMutex(session)) {
             var now = clock.instant();
             var state = attempt.state();
-            if (valid(session, state.accountId, state.version, now) != state || !state.verifying
+            if (valid(session, state.accountId, state.version, now) != state || state.inFlight != attempt
                     || !now.isBefore(attempt.challenge().expiresAt())) throw denied();
         }
     }
@@ -155,14 +174,16 @@ public class StaffSession {
     void finish(HttpServletRequest request, HttpSession session, Attempt attempt, boolean verified, boolean activate, byte[] key) {
         synchronized (WebUtils.getSessionMutex(session)) {
             var state = attempt.state();
-            state.verifying = false;
-            if (!verified || attempt.challenge().purpose() == Purpose.REGISTER) return;
             var now = clock.instant();
-            if (request.getSession(false) != session || valid(session, state.accountId, state.version, now) != state) {
-                throw denied();
-            }
+            boolean current = request.getSession(false) == session
+                    && valid(session, state.accountId, state.version, now) == state && state.inFlight == attempt;
+            if (current) state.inFlight = null;
+            if (!verified || attempt.challenge().purpose() == Purpose.REGISTER) return;
+            if (!current || !now.isBefore(attempt.challenge().expiresAt())) throw denied();
             if (state.assertion == null || !state.active && activate) request.changeSessionId();
             state.active = activate;
+            state.previouslyVerified |= activate;
+            state.steppedUp = attempt.challenge().purpose() == Purpose.STEP_UP;
             state.provingKey = key.clone();
             state.assertion = now;
             state.lastActivity = now;
@@ -178,17 +199,29 @@ public class StaffSession {
     private State valid(HttpSession session, long id, long version, Instant now) {
         try {
             if (!(session.getAttribute(KEY) instanceof State state) || state.accountId != id || state.version != version) return null;
-            if (!now.isBefore(state.started.plus(ABSOLUTE))
-                    || !now.isBefore(state.lastActivity.plus(IDLE))
-                    || (!state.active && state.assertion == null && !now.isBefore(state.started.plus(PRE_AUTH)))) return null;
+            if (!now.isBefore(state.started.plus(ABSOLUTE))) return null;
+            if (state.assertion != null && !now.isBefore(state.lastActivity.plus(IDLE))) {
+                state.active = false;
+                state.assertion = null;
+                state.steppedUp = false;
+                state.provingKey = null;
+                state.challenge = null;
+                state.inFlight = null;
+            }
+            if (!state.previouslyVerified && state.assertion == null && !now.isBefore(state.started.plus(PRE_AUTH))) return null;
             return state;
         } catch (IllegalStateException expired) {
             return null;
         }
     }
 
-    private static boolean fresh(State state, Instant now) {
-        return state.assertion != null && now.isBefore(state.assertion.plus(FRESH));
+    private Duration ordinaryFreshness(State state) {
+        return state.steppedUp && policy.isPinned(state.accountId, state.provingKey)
+                ? MAIN_ADMIN_STEP_UP : SENSITIVE_FRESHNESS;
+    }
+
+    private static boolean fresh(State state, Instant now, Duration validity) {
+        return state.assertion != null && now.isBefore(state.assertion.plus(validity));
     }
 
     private static HttpServletRequest currentRequest() {

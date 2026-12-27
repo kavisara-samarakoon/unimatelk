@@ -82,6 +82,15 @@ public class AdminAuthorization {
 
     /** Lock actor and target by ID before dependent writes, then resolve staff authority again. */
     public AppUser requireWriteTarget(Authentication authentication, long targetId, AppUserRepository users) {
+        return requireWriteTarget(authentication, targetId, users, false);
+    }
+
+    public AppUser requireSensitiveWriteTarget(Authentication authentication, long targetId, AppUserRepository users) {
+        return requireWriteTarget(authentication, targetId, users, true);
+    }
+
+    private AppUser requireWriteTarget(Authentication authentication, long targetId, AppUserRepository users,
+                                       boolean highlySensitive) {
         var actor = requireAdmin(authentication);
 
         var evidence = current.evidence(authentication);
@@ -96,7 +105,10 @@ public class AdminAuthorization {
         if (!staffSession.authorized(actor.getId(), state.getCredentialVersion(), false, verifiedCredentials)) {
             throw new AccessDeniedException("Admin only");
         }
-        if (!staffSession.authorized(actor.getId(), state.getCredentialVersion(), true, verifiedCredentials)) {
+        boolean fresh = highlySensitive || "ADMIN".equals(target.getRole())
+                ? staffSession.authorizedSensitive(actor.getId(), state.getCredentialVersion(), verifiedCredentials)
+                : staffSession.authorized(actor.getId(), state.getCredentialVersion(), true, verifiedCredentials);
+        if (!fresh) {
             throw new ResponseStatusException(HttpStatus.PRECONDITION_REQUIRED, "Fresh staff verification required");
         }
         return target;
@@ -110,6 +122,12 @@ public class AdminAuthorization {
     public boolean isApprovedAdmin(Authentication authentication, AppUser user) {
         return isStaffIdentity(authentication, user) && staffSession != null
                 && staffSession.authorized(user.getId(), user.getCredentialVersion(), false,
+                        staffCredentials.verifiedCredentialIds(user.getId()));
+    }
+
+    public boolean inspectApprovedAdmin(Authentication authentication, AppUser user) {
+        return isStaffIdentity(authentication, user) && staffSession != null
+                && staffSession.inspectAuthority(user.getId(), user.getCredentialVersion(),
                         staffCredentials.verifiedCredentialIds(user.getId()));
     }
 

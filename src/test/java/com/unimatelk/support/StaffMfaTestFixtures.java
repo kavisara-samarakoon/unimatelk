@@ -35,6 +35,8 @@ public final class StaffMfaTestFixtures {
         StaffSession verifiedStaffSession() {
             StaffSession sessions = mock(StaffSession.class);
             when(sessions.authorized(anyLong(), anyLong(), anyBoolean(), anyList())).thenReturn(true);
+            when(sessions.authorizedSensitive(anyLong(), anyLong(), anyList())).thenReturn(true);
+            when(sessions.inspectAuthority(anyLong(), anyLong(), anyList())).thenReturn(true);
             return sessions;
         }
 

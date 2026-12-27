@@ -123,6 +123,7 @@ type AvatarProps = {
   src?: string | null
   name: string
   size?: 'sm' | 'md' | 'lg'
+  loading?: 'eager' | 'lazy'
 }
 
 export function Avatar(props: AvatarProps) {
@@ -130,7 +131,7 @@ export function Avatar(props: AvatarProps) {
   return <AvatarImage key={props.src} {...props} />
 }
 
-function AvatarImage({ src, name, size = 'md' }: AvatarProps) {
+function AvatarImage({ src, name, size = 'md', loading }: AvatarProps) {
   const [failed, setFailed] = useState(false)
   const image = failed ? null : src
   const initials = name
@@ -142,7 +143,7 @@ function AvatarImage({ src, name, size = 'md' }: AvatarProps) {
 
   return (
     <span className={`avatar avatar--${size}`} aria-hidden={!image}>
-      {image ? <img src={image} alt={`${name} avatar`} onError={() => setFailed(true)} /> : <span>{initials}</span>}
+      {image ? <img src={image} alt={`${name} avatar`} loading={loading} onError={() => setFailed(true)} /> : <span>{initials}</span>}
     </span>
   )
 }

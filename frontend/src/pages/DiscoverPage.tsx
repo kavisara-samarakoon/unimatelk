@@ -6,6 +6,7 @@ import { AppShell } from '../components/AppShell'
 import { FlowIcon } from '../components/FlowIcon'
 import { matchCoverageLabel, matchScoreLabel } from '../lib/matchComparison'
 import { safeAvatarUrl } from '../lib/media'
+import { useProfileDraftStore } from '../lib/profileDraft'
 import { useTheme } from '../lib/theme'
 import '../styles/social-gallery.css'
 import { ModalDialog, StatusBanner } from '../components/ui'
@@ -182,6 +183,7 @@ function GalleryPortrait({ candidate }: { candidate: MatchCard }) {
 }
 
 export function DiscoverPage() {
+  const profileStore = useProfileDraftStore()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
 
@@ -222,12 +224,12 @@ export function DiscoverPage() {
 
   useEffect(() => {
     const controller = new AbortController()
-    api.myProfile(controller.signal).then(
+    profileStore.loadProfile().then(
       data => { if (!controller.signal.aborted) setProfile(data) },
       () => { if (!controller.signal.aborted) setProfile(null) },
     )
     return () => controller.abort()
-  }, [])
+  }, [profileStore])
 
   useEffect(() => {
     const controller = new AbortController()

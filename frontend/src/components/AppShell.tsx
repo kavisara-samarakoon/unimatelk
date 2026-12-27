@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { AuroraReflection } from './PremiumMotion'
 import { InterfaceMotionSwitch } from './InterfaceMotionSwitch'
 import { Link, NavLink, useLocation } from 'react-router'
 import { LogoutFeedback, useSession } from '../lib/session'
 import { api, notificationChanged } from '../lib/api'
 import { safeAvatarUrl } from '../lib/media'
+import { useProfileDraftStore } from '../lib/profileDraft'
 import { playLivingMotion } from '../motion/livingInterface'
 import { ThemeToggle } from './ThemeToggle'
 import { Avatar, BrandWordmark } from './ui'
@@ -39,6 +40,9 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
   const session = useSession()
   const user = session.status === 'authenticated' ? session.user : null
   const userId = user?.userId
+  const profileStore = useProfileDraftStore()
+  const portrait = useSyncExternalStore(profileStore.subscribe, profileStore.getPortrait)
+  const avatar = user ? safeAvatarUrl(portrait === undefined ? user.picture : portrait) : null
   const { pathname, key } = useLocation()
   const path = pathname.split('/')[1] ?? ''
   const index = path === 'dashboard' ? 0 : path === 'discover' || path === 'people' ? 1
@@ -62,6 +66,11 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
   const unread = notificationUnread ?? (noticeCount?.owner === userId ? noticeCount?.value : undefined)
 
   useEffect(() => { document.title = `${title} — UniMateLK` }, [title])
+
+  useEffect(() => {
+    if (userId === undefined || profileStore.getPortrait() !== undefined) return
+    void profileStore.loadProfile().catch(() => {})
+  }, [profileStore, userId])
 
   useEffect(() => {
     if (userId === undefined || path === 'notifications') return
@@ -155,7 +164,10 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
             </Link>
           ))}
           <button ref={you} className="flow-you" type="button" aria-current={index === 4 ? 'true' : undefined} aria-expanded={open} aria-controls={menuId}
-            onClick={(event) => toggleAccount(event.currentTarget)}><FlowIcon name="person"/><span>You</span></button>
+            onClick={(event) => toggleAccount(event.currentTarget)}>
+            <span aria-hidden="true"><Avatar src={avatar} name={user?.name ?? 'Account'} size="sm" loading="lazy" /></span>
+            <span>You</span>
+          </button>
         </nav>
         <div className="flow-tools">
           <Link to="/notifications" className="flow-notifications"
@@ -168,7 +180,7 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
           <button ref={trigger} type="button" className="flow-account"
             aria-expanded={open} aria-controls={menuId} onClick={(event) => toggleAccount(event.currentTarget)}>
             <span className="app-sr-only">Account menu</span>
-            <span aria-hidden="true"><Avatar src={safeAvatarUrl(user?.picture)} name={user?.name ?? 'Account'} size="sm" /></span>
+            <span aria-hidden="true"><Avatar src={avatar} name={user?.name ?? 'Account'} size="sm" /></span>
             <FlowIcon name="down" />
           </button>
         </div>

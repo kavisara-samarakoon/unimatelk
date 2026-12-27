@@ -221,12 +221,8 @@ export function ProfilePage() {
   useEffect(() => {
     if (!userId || store.get().profile) return
     const controller = new AbortController()
-    void api.myProfile(controller.signal).then(dto => {
+    void store.loadProfile().then(dto => {
       if (controller.signal.aborted) return
-      if (dto.userId !== userId) {
-        setLoadError('Unable to load your profile.')
-        return
-      }
       store.loaded(dto)
     }).catch(reason => {
       if (!controller.signal.aborted && !(reason instanceof ApiError && reason.status === 401)) {

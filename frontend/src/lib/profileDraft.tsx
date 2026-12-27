@@ -1,5 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { type MyProfile } from './api'
+import { api, type MyProfile } from './api'
 import { useSession } from './session'
 
 export function profileFields(profile?: MyProfile) {
@@ -34,6 +34,7 @@ const keys = Object.keys(profileFields()) as ProfileField[]
 type Snapshot = { fields: Fields; revisions: Partial<Record<ProfileField, number>> }
 type State = {
   profile: MyProfile | null
+  portraitPath?: string | null
   draft: Fields
   revisions: Snapshot['revisions']
   pending: Snapshot | null
@@ -51,7 +52,7 @@ export function profileDirty({ profile, draft }: Pick<State, 'profile' | 'draft'
   return keys.some(key => saved[key] !== draft[key])
 }
 
-function createDraftStore() {
+function createDraftStore(owner: number | null) {
   const initial: State = {
     profile: null, draft: profileFields(), revisions: {}, pending: null, outcome: null, errors: {}, error: '',
     upload: { profile: null, cover: null }, uploadError: { profile: '', cover: '' },
@@ -59,6 +60,8 @@ function createDraftStore() {
   const listeners = new Set<() => void>()
   let state = initial
   let active = true
+  let portraitRevision = 0
+  let profileRead: { controller: AbortController; result: Promise<MyProfile> } | undefined
   function patch(next: Partial<State>) {
     if (!active) return
     state = { ...state, ...next }
@@ -69,6 +72,23 @@ function createDraftStore() {
   }
   return {
     get: () => state,
+    getPortrait: () => state.portraitPath,
+    loadProfile() {
+      if (!active || owner === null) return Promise.reject(new DOMException('Session changed', 'AbortError'))
+      if (profileRead) return profileRead.result
+      const controller = new AbortController()
+      const revision = portraitRevision
+      const result = api.myProfile(controller.signal).then(profile => {
+        if (controller.signal.aborted || !active) throw new DOMException('Session changed', 'AbortError')
+        if (profile.userId !== owner) throw new Error('Unexpected profile owner.')
+        if (revision === portraitRevision) patch({ portraitPath: profile.profilePhotoPath ?? null })
+        return profile
+      }).finally(() => {
+        if (profileRead?.controller === controller) profileRead = undefined
+      })
+      profileRead = { controller, result }
+      return result
+    },
     subscribe(listener: () => void) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
@@ -88,6 +108,8 @@ function createDraftStore() {
       listeners.add(syncProtection)
       return () => {
         active = false
+        profileRead?.controller.abort()
+        profileRead = undefined
         state = initial
         listeners.delete(syncProtection)
         window.removeEventListener('beforeunload', protect)
@@ -152,8 +174,11 @@ function createDraftStore() {
           ? { ...profile, profilePhotoPath: url, hasOwnPortrait: status === 'saved' }
           : { ...profile, coverPhotoPath: url }
       }
+      const portraitChanged = kind === 'profile' && url !== undefined
+      if (portraitChanged) portraitRevision++
       patch({
         profile,
+        portraitPath: portraitChanged ? url : state.portraitPath,
         upload: { ...state.upload, [kind]: status },
         uploadError: { ...state.uploadError, [kind]: error },
       })
@@ -167,8 +192,8 @@ const DraftContext = createContext<ReturnType<typeof createDraftStore> | null>(n
 export function ProfileDraftProvider({ children }: { children: ReactNode }) {
   const session = useSession()
   const owner = session.status === 'authenticated' ? session.user.userId : null
-  const [account, setAccount] = useState(() => ({ owner, store: createDraftStore() }))
-  if (account.owner !== owner) setAccount({ owner, store: createDraftStore() })
+  const [account, setAccount] = useState(() => ({ owner, store: createDraftStore(owner) }))
+  if (account.owner !== owner) setAccount({ owner, store: createDraftStore(owner) })
   useLayoutEffect(() => account.store.bind(), [account])
   return <DraftContext.Provider value={account.store}>{children}</DraftContext.Provider>
 }

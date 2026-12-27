@@ -222,16 +222,21 @@ export type AdminUserStatus = 'ACTIVE' | 'TEMP_BLOCKED' | 'BANNED'
 export type AdminUserItem = {
   id: number
   name: string
-  email: string
+  email: string | null
   role: AdminUserRole | string
   eligibleForAdminAccess?: boolean
-  status: AdminUserStatus | string
-  authProvider: string
+  meetsAdminMembershipRequirements: boolean
+  status: AdminUserStatus | 'DELETED'
+  authProvider: string | null
   createdAt?: string | null
   lastActiveAt?: string | null
 }
 
-type AdminUserUpdate = { ok: boolean; eligibleForAdminAccess?: boolean }
+type AdminUserUpdate = {
+  ok: boolean
+  eligibleForAdminAccess?: boolean
+  meetsAdminMembershipRequirements: boolean
+}
 
 export type AdminReportStatus = 'OPEN' | 'RESOLVED'
 
@@ -370,11 +375,13 @@ export class ApiError extends Error {
   readonly status: number
   readonly serverMessage: string | undefined
   readonly fieldErrors: Record<string, string> | undefined
+  readonly code: string | undefined
 
   constructor(
     status: number,
     serverMessage?: string,
     fieldErrors?: Record<string, string>,
+    code?: string,
   ) {
     const clean = serverMessage?.trim()
     super(clean || defaultStatusMessage(status))
@@ -382,18 +389,21 @@ export class ApiError extends Error {
     this.status = status
     this.serverMessage = clean || undefined
     this.fieldErrors = fieldErrors
+    this.code = code
   }
 }
 
 async function parseErrorResponse(response: Response): Promise<ApiError> {
   let serverMessage: string | undefined
   let fieldErrors: Record<string, string> | undefined
+  let code: string | undefined
   try {
     const text = await response.text()
     if (text) {
       const parsed = JSON.parse(text) as {
         message?: unknown
         error?: unknown
+        code?: unknown
         errors?: Record<string, unknown>
       }
       if (typeof parsed.message === 'string' && parsed.message.trim()) {
@@ -401,6 +411,7 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
       } else if (typeof parsed.error === 'string' && parsed.error.trim()) {
         serverMessage = parsed.error.trim()
       }
+      if (typeof parsed.code === 'string') code = parsed.code
       if (parsed.errors && typeof parsed.errors === 'object' && !Array.isArray(parsed.errors)) {
         const cleanErrors: Record<string, string> = {}
         for (const [k, v] of Object.entries(parsed.errors)) {
@@ -412,7 +423,7 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
   } catch {
     // Non-JSON error bodies fall back to status-based messages.
   }
-  return new ApiError(response.status, serverMessage, fieldErrors)
+  return new ApiError(response.status, serverMessage, fieldErrors, code)
 }
 
 type WorkspaceRequestOwner = {
