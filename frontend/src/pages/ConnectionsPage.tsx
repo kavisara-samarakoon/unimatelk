@@ -11,7 +11,7 @@ import { useTheme } from '../lib/theme'
 import '../styles/social-circle.css'
 
 const views = {
-  friends: { tab: 'Friends', heading: 'Friends', path: '/friends', empty: 'No connections yet.', detail: 'Start building your circle. Discover compatible roommates.' },
+  friends: { tab: 'Friends', heading: 'Friends', path: '/friends', empty: 'No connections yet.', detail: 'Find friends by name or UniMateLK ID.' },
   incoming: { tab: 'Incoming', heading: 'Incoming requests', path: '/requests', empty: 'You’re all caught up.', detail: 'No incoming connection requests right now.' },
   sent: { tab: 'Sent', heading: 'Sent requests', path: '/requests?view=sent', empty: 'No pending requests.', detail: 'Your sent requests will appear here while awaiting a response.' },
 } as const
@@ -360,7 +360,7 @@ export function ConnectionsPage() {
               {(Object.entries(views) as [View, typeof views[View]][]).map(([key, item]) =>
                 <Link key={key} to={item.path} aria-current={key === view ? 'page' : undefined}>{item.tab}</Link>)}
             </nav>
-            <Link className="circle-discover" to="/discover">Discover roommates <FlowIcon name="arrow" /></Link>
+            <Link className="circle-discover" to="/discover?view=friends">Find friends <FlowIcon name="arrow" /></Link>
           </div>
           <section className="circle-results" ref={results} aria-labelledby="circle-heading">
             <h2 ref={heading} tabIndex={-1} id="circle-heading">{title.heading}
@@ -404,7 +404,7 @@ export function ConnectionsPage() {
               </div> : !waiting && <div className="circle-state">
                 <FlowIcon name={view === 'friends' ? 'people' : 'activity'} />
                 <h3>{title.empty}</h3><p>{title.detail}</p>
-                {view !== 'incoming' && <Link to="/discover" className="circle-button circle-primary">Discover roommates <FlowIcon name="arrow" /></Link>}
+                {view !== 'incoming' && <Link to="/discover?view=friends" className="circle-button circle-primary">Find friends <FlowIcon name="arrow" /></Link>}
               </div>)}
             </div>
           </section>

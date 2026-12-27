@@ -52,7 +52,7 @@ public class MatchingService {
         blockedIds.addAll(blockRepo.findBlockedIdsByBlocker(me));
         blockedIds.addAll(blockRepo.findBlockerIdsWhoBlocked(me));
 
-        String defaultCampus = myProfile.getCampus();
+        String defaultCampus = keyword == null || keyword.isBlank() ? myProfile.getCampus() : null;
         String effectiveCampus = (campus != null && !campus.isBlank()) ? campus : defaultCampus;
 
         Preference myPref = prefRepo.findByUser(me).orElse(null);
@@ -60,13 +60,13 @@ public class MatchingService {
         List<MatchDtos.MatchCard> all = profileRepo.findAll().stream()
                 .filter(p -> p.getUser() != null)
                 .filter(p -> !Objects.equals(p.getUser().getId(), me.getId()))
-                .filter(p -> "ACTIVE".equals(p.getUser().getStatus()))
+                .filter(p -> ProfileVisibility.eligibleForDiscovery(me, p.getUser()))
                 .filter(p -> p.getUser().isRoommateSeeking())
                 .filter(p -> !blockedIds.contains(p.getUser().getId()))
                 .filter(p -> effectiveCampus == null || effectiveCampus.isBlank() ||
                         (p.getCampus() != null && p.getCampus().trim().equalsIgnoreCase(effectiveCampus.trim())))
                 .filter(p -> degree == null || degree.isBlank() ||
-                        (p.getDegree() != null && p.getDegree().toLowerCase().contains(degree.trim().toLowerCase())))
+                        (p.getDegree() != null && p.getDegree().toLowerCase(Locale.ROOT).contains(degree.trim().toLowerCase(Locale.ROOT))))
                 .filter(p -> year == null || Objects.equals(p.getYearOfStudy(), year))
                 .filter(p -> RoommateEligibility.allows(gender, roommateGender(p)))
                 .filter(p -> keyword == null || keyword.isBlank() || matchesKeyword(p, keyword))
@@ -95,7 +95,7 @@ public class MatchingService {
         Profile otherProfile = profileRepo.findByUserId(userId).orElse(null);
         if (!RoommateEligibility.allows(gender, roommateGender(otherProfile))
                 || otherProfile.getUser() == null
-                || !"ACTIVE".equals(otherProfile.getUser().getStatus())
+                || !ProfileVisibility.eligibleForDiscovery(me, otherProfile.getUser())
                 || !otherProfile.getUser().isRoommateSeeking()
                 || blockRepo.existsEitherDirection(me, otherProfile.getUser())) {
             throw new IllegalArgumentException("Profile not found");
@@ -107,11 +107,11 @@ public class MatchingService {
     }
 
     private boolean matchesKeyword(Profile p, String keyword) {
-        String k = keyword.trim().toLowerCase();
-        return (p.getUser().getName() != null && p.getUser().getName().toLowerCase().contains(k))
-                || (p.getDegree() != null && p.getDegree().toLowerCase().contains(k))
-                || (p.getBio() != null && p.getBio().toLowerCase().contains(k))
-                || (p.getCampus() != null && p.getCampus().toLowerCase().contains(k));
+        String k = keyword.trim().toLowerCase(Locale.ROOT);
+        return (p.getUser().getName() != null && p.getUser().getName().toLowerCase(Locale.ROOT).contains(k))
+                || (p.getDegree() != null && p.getDegree().toLowerCase(Locale.ROOT).contains(k))
+                || (p.getBio() != null && p.getBio().toLowerCase(Locale.ROOT).contains(k))
+                || (p.getCampus() != null && p.getCampus().toLowerCase(Locale.ROOT).contains(k));
     }
 
     private static String roommateGender(Profile profile) {

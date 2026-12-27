@@ -24,6 +24,12 @@ export type CurrentUser = {
   staffMfa?: boolean
   accountSecurity?: 'LOCAL' | 'GOOGLE'
 }
+export type DirectoryResults = {
+  items: { userId: number; name: string; campus: string | null;
+    degree: string | null; profilePhotoPath: string | null }[]
+  page: number
+  hasNext: boolean
+}
 export type EmailChangeSettings = {
   currentEmail: string
   verified: boolean
@@ -624,7 +630,10 @@ export function createApiClient(
     removePortrait: (url: string) => removePhoto('/api/profile/me/profile-photo', url),
     removeCover: (url: string) => removePhoto('/api/profile/me/cover-photo', url),
     publicProfile: (userId: number, signal?: AbortSignal) =>
-      read<PublicProfile>(`/api/profiles/${encodeURIComponent(String(userId))}`, signal),
+      read<PublicProfile>(`/api/profiles/${encodeURIComponent(String(userId))}?view=peer`, signal),
+    myPublicId: (signal?: AbortSignal) => read<{ publicId: string }>('/api/users/me/public-id', signal),
+    discoverStudents: (mode: 'publicId' | 'keyword', value: string, page: number, signal?: AbortSignal) =>
+      read<DirectoryResults>(`/api/users/discover${buildQuery({ [mode]: value, page })}`, signal),
     myPreferences: (signal?: AbortSignal) => read<PreferencesDto>('/api/my/prefs', signal),
     updateMyPreferences: (body: Partial<PreferencesDto>, signal?: AbortSignal) =>
       mutate<PreferencesDto>('/api/my/prefs', 'PUT', body, signal),

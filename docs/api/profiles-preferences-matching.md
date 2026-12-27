@@ -120,12 +120,25 @@ This document defines the verified backend contract for the React + TypeScript f
 
 ### Other-Student Public Profile Endpoints
 
+#### `GET /api/users/me/public-id`
+
+The authenticated account receives `{ "publicId": "ULK-1A2B-3C4D-5E6F-7890-ABCD" }`. An ID contains 80 random bits encoded in five groups of hexadecimal characters. It stays the same after profile and login-detail changes. Signing in again does not issue a new ID.
+
+#### `GET /api/users/discover`
+
+**Find friends** accepts one `publicId` for an exact lookup or one `keyword` for a case-insensitive substring search across name, campus, degree and bio. An ID lookup accepts lowercase, surrounding whitespace and a compact ID without the separator hyphens. An unavailable, blocked or self ID returns the same `404` as an unknown ID. Invalid ID syntax returns `400`.
+
+Keyword queries require 3–100 characters, use literal wildcard characters and return up to 12 cards per page. The zero-based `page` range is 0–19. Results sort by name and account ID, with `hasNext` indicating whether a further page is available. Both search modes share a per-account and global request budget and can return `429`. Only the account owner receives their UniMateLK ID from the owner endpoint. Search cards contain the existing profile link target and public profile summary fields.
+
+Social discovery uses peer visibility, including active status, both directions of blocking and the current identity eligibility policy. It applies across genders, campuses and roommate availability. It does not disclose contact information. Open a result to send a `SOCIAL` request through the existing connection workflow. Roommate discovery continues to enforce same-gender and seeking eligibility.
+
 #### `GET /api/profiles/{userId}` (Canonical for full profile + gated contact info)
 - **Auth**: Authenticated `ACTIVE` user.
 - **Privacy & Visibility Rules**:
   - Returns `400 Bad Request` (`{ "message": "Profile not found" }`) if profile does not exist, or (for non-self, non-approved-admin viewers) if the target user is not `ACTIVE` or is mutually blocked.
   - `contactVisible` (`true`/`false`) and private contact fields (`phone`, `facebookUrl`, `instagramUrl`) are returned **only** when viewing your own profile, being an approved administrator, or having an `ACCEPTED` connection with a user who has enabled `contactVisible = true` (opt-out is strictly enforced server-side).
 - The owner can read their configured `whatsappNumber`, `contactEmail`, and `xUrl`. Another viewer receives each field only with an accepted connection, the owner's existing `contactVisible` setting, the relevant new sharing choice, and ordinary active-target and block checks. The legacy administrator override does not grant these new values by itself. The public response omits consent flags and account email.
+- **Ordinary browser view**: `?view=peer` applies the same peer visibility checks to students and staff. Existing audited moderation access remains available through the legacy request without this parameter.
 - **Response (`200 OK`)**: `PublicProfile` DTO (`userId`, `name`, `campus`, `degree`, `yearOfStudy`, `gender`, `genderPreference`, `moveInMonth`, `bio`, `profilePhotoPath`, `coverPhotoPath`, `contactVisible`, plus gated contact fields).
 
 #### `GET /api/users/{id}` (Lightweight summary)
@@ -146,7 +159,7 @@ A paused viewer receives an empty roommate feed with `roommateSearchPaused: true
 #### `GET /api/matches/feed`
 - **Auth**: Authenticated `ACTIVE` user.
 - **Query Parameters** (all optional):
-  - `campus` (`string`): Exact case-insensitive match. If omitted/blank, defaults to the caller's saved `profile.campus` (if non-blank).
+  - `campus` (`string`): Exact case-insensitive match. When omitted, suggestions without a keyword default to the caller's saved campus. A keyword search covers all campuses unless a campus is explicitly set.
   - `degree` (`string`): Case-insensitive substring match.
   - `year` (`integer`): Exact `yearOfStudy` match.
   - `genderPref` (`string`): Deprecated compatibility parameter. The server ignores it and all saved `genderPreference` values when computing eligibility.

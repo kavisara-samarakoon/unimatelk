@@ -2280,7 +2280,7 @@ test('UXR-03 keeps available dashboard activity visible when recommendations fai
 
 test('Skybridge keeps a single draft across sections, theme, navigation and public preview', async ({ page }) => {
   await setupMockBackend(page, { authenticated: true })
-  await page.route('**/api/profiles/11', route => route.fulfill({
+  await page.route('**/api/profiles/11?view=peer', route => route.fulfill({
     json: { userId: 11, name: 'Confirmed profile', gender: 'MALE', bio: 'Previously saved bio' },
   }))
   await page.goto('/welcome/profile')
@@ -3283,4 +3283,24 @@ test('Sunrise Bloom keeps its icon fallback without eligible decorative artwork'
   expect(result).toEqual({ theme: 'dark', icon: 400 })
   expect(await page.locator('html').getAttribute('data-test-snapshot-started')).toBeNull()
   await expect(page.locator(temporaryThemeLayers)).toHaveCount(0)
+})
+
+test('My Profile displays and copies the permanent UniMateLK ID', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const id = 'ULK-AB12-CD34-EF56-7890-1234'
+  await page.route('**/api/users/me/public-id', route => route.fulfill({ json: { publicId: id } }))
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => {
+      document.documentElement.dataset.copiedStudentId = text
+    } } })
+  })
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/welcome/profile')
+    const studentId = page.getByRole('region', { name: 'UniMateLK ID' })
+    await expect(studentId.getByText(id)).toBeVisible()
+    await studentId.getByRole('button', { name: 'Copy ID' }).click()
+    await expect(studentId.getByRole('status')).toHaveText('UniMateLK ID copied.')
+    await expect(page.locator('html')).toHaveAttribute('data-copied-student-id', id)
+  }
 })

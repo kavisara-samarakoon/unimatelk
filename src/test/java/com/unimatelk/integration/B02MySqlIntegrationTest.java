@@ -161,6 +161,7 @@ public class B02MySqlIntegrationTest {
         for (String email : createdEmails) {
             users.findByEmail(email).ifPresent(account -> {
                 jdbc.update("DELETE FROM user_notification WHERE recipient_id=? OR peer_id=?", account.getId(), account.getId());
+                jdbc.update("DELETE FROM user_public_ids WHERE user_id=?", account.getId());
                 users.delete(account);
             });
         }

@@ -249,6 +249,9 @@ class AuthEGoogleMySqlIntegrationTest {
             var resumed = exchange(reopened, "/api/me", authenticatedCookie, null, null);
             assertEquals(200, resumed.statusCode());
             assertEquals(email, JSON.readTree(resumed.body()).get("email").asString());
+            var identity = exchange(reopened, "/api/users/me/public-id", authenticatedCookie, null, null);
+            assertEquals(200, identity.statusCode());
+            assertTrue(JSON.readTree(identity.body()).get("publicId").asString().matches("ULK(?:-[0-9A-F]{4}){5}"));
             assertTrue(resumed.headers().allValues("Set-Cookie").stream()
                     .noneMatch(value -> value.startsWith("JSESSIONID=")));
             assertEquals(401, exchange(reopened, "/api/me", previousCookie, null, null).statusCode());

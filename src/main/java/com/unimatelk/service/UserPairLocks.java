@@ -21,6 +21,11 @@ public class UserPairLocks {
             return "ACTIVE".equals(status);
         }
 
+        boolean availableTo(AppUser viewer) {
+            return active() && (!ProfileVisibility.enforcing(viewer)
+                    || (state != null && state.getIdentityHold().intValue() == 0 && state.getEmailVerified().intValue() != 0));
+        }
+
         String role() {
             return state == null ? user.getRole() : state.getRole();
         }
@@ -40,8 +45,8 @@ public class UserPairLocks {
     }
 
     public record Pair(Account first, Account second) {
-        boolean active() {
-            return first.active() && second.active();
+        boolean availableTo(AppUser viewer) {
+            return first.availableTo(viewer) && second.availableTo(viewer);
         }
     }
 
