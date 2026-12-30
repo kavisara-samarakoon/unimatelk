@@ -12,7 +12,7 @@
 
   <p>
     <img alt="Public launch accepted" src="https://img.shields.io/badge/Production-Publicly_Launched-16836A?style=flat-square" />
-    <img alt="Release UNI-LR-05 rc3 Google" src="https://img.shields.io/badge/Release-rc3--google-153C60?style=flat-square" />
+    <img alt="Production release P08" src="https://img.shields.io/badge/Production-UNI--P08--FU02-153C60?style=flat-square" />
     <img alt="HTTPS enabled" src="https://img.shields.io/badge/HTTPS-TLS-16836A?style=flat-square" />
     <img alt="Google Sign-In enabled" src="https://img.shields.io/badge/Google_Sign--In-Enabled-4285F4?style=flat-square&logo=google&logoColor=white" />
   </p>
@@ -53,12 +53,12 @@ Originally developed as a collaborative university group project for the DEA mod
     <tr>
       <td align="center" width="33%"><h3>2 Azure VMs</h3>Application and database isolation</td>
       <td align="center" width="33%"><h3>3 Access roles</h3>Student, admin and main admin</td>
-      <td align="center" width="33%"><h3>22 Migrations</h3>Versioned database schema</td>
+      <td align="center" width="33%"><h3>27 Migrations</h3>Validated production schema</td>
     </tr>
   </table>
 </div>
 
-**Production launch:** [UniMateLK](https://unimatelk.centralindia.cloudapp.azure.com/) went public on **26 December 2026**. The active release is `UNI-LR-05-rc3-google-7352b523a7fc`, deployed on 27 December 2026 (Sri Lanka time). Student authentication offers both verified email/password and Google Sign-In. The Google availability endpoint and authorization redirect are live; end-to-end Google browser acceptance and provider publishing/branding review remain pending.
+**Production status (30 December 2026):** [UniMateLK](https://unimatelk.centralindia.cloudapp.azure.com/) is publicly deployed on release candidate `UNI-P08-FU02-e1771aab608a`. The production cutover completed, all five release migrations succeeded, and Flyway validated all 27 migrations through `20261227.05`. The guarded application is healthy and public HTTPS returned 200 with valid TLS at cutover. Google Sign-In remains enabled. Manual browser acceptance for Google sign-in, MAIN_ADMIN passkey step-up, Student ID lookup, and chat replies with attachment access remains deferred and must not be treated as passed. The sealed production artifact and the repository's source history are tracked separately; this README does not claim that the deployed artifact is reproducibly built from the current `main` commit.
 
 ## Architecture
 
@@ -134,13 +134,13 @@ See the [database recovery guide](docs/operations/f04-c4-database-recovery.md), 
     </td>
     <td valign="top">
       <h3>Real-time messaging</h3>
-      Private conversations, image sharing, conversation history, reconnect recovery and unread indicators.
+      Private conversations, replies, image attachments, conversation history, reconnect recovery and unread indicators. Post-deployment manual acceptance of reply and attachment access remains outstanding.
     </td>
   </tr>
   <tr>
     <td valign="top">
       <h3>Notifications and account management</h3>
-      Persistent in-app notifications, Google Sign-In, email verification, password recovery, verified email changes and global sign-out.
+      Persistent in-app notifications, Google Sign-In, Student ID lookup, email verification, password recovery, verified email changes and global sign-out. Student ID lookup is deployed; its manual browser acceptance remains outstanding.
     </td>
     <td valign="top">
       <h3>Safety and administration</h3>
@@ -308,7 +308,7 @@ Build before running the browser suite. The [frontend guide](frontend/README.md#
 
 ### Release verification
 
-The accepted rc3 source integration recorded the following focused local results:
+The following table records the historical rc3 source-integration qualification. It is not a test report for the later P08 production artifact:
 
 | Check | Result |
 | --- | --- |
@@ -322,6 +322,8 @@ The accepted rc3 source integration recorded the following focused local results
 These are recorded release qualification results, not a live CI badge or production benchmark. The baseline rc3 local rebuild differed from its sealed artifact in archive metadata and classpath index ordering; application classes and nested dependencies matched.
 
 The subsequent Google Sign-In candidate passed **33 focused Maven tests** (including 12 disposable MySQL integration tests) and **2 focused Chromium Playwright tests**, reused all 195 accepted frontend files, and passed package integrity and native Nginx validation. Public availability and authorization redirect probes passed after deployment. Real-browser Google sign-in acceptance is tracked separately.
+
+**P08 production deployment:** The sealed `UNI-P08-FU02-e1771aab608a` release was deployed on 30 December 2026. All five production migrations completed, and Flyway validated the complete 27-migration history at `20261227.05`. A matched database and uploads checkpoint was restored in isolation before migration. The systemd startup guard passed, private HTTPS acceptance checks passed, and public cutover completed. The following manual browser checks remain deferred: Google sign-in, MAIN_ADMIN passkey step-up, Student ID lookup, and chat reply with attachment access. No results are claimed for those deferred checks.
 
 <details>
 <summary>Historical V1 qualification baseline</summary>
@@ -355,21 +357,22 @@ The endpoint inventory and QA guide preserve their historical baselines alongsid
 
 ## Deployment and operations
 
-The Azure environment is independently operated and maintains a separation between application releases, database migrations and ingress changes. The initial production database installation and identity cutover are closed; rc3 introduced no schema migration.
+The Azure environment is independently operated and maintains a separation between application releases, database migrations and ingress changes. The P08 production release is deployed. Its five successor migrations completed against the existing production database, and Flyway validated all 27 migrations at `20261227.05`.
 
 | Production milestone | Recorded outcome |
 | --- | --- |
-| Sealed rc3 deployment | Accepted |
-| Public HTTPS cutover | Accepted — 26 December 2026 |
-| Initial email-only public routes and anonymous authorization checks | Passed at original launch |
-| Google Sign-In restoration | Deployed; availability and provider redirect verified |
-| Google browser acceptance and provider publishing/branding | Pending |
-| Encrypted backup read-back and isolated recovery | Passed |
-| Ingress rollback | Tested; available for operations |
+| P08 sealed production deployment | Deployed |
+| Five successor database migrations | Passed |
+| Flyway history | 27/27 validated at `20261227.05` |
+| Matched database and uploads checkpoint | Restored successfully in isolation before migration |
+| Systemd startup guard and private HTTPS acceptance | Passed |
+| Public HTTPS cutover | Complete; HTTPS 200 and valid TLS reported |
+| Google Sign-In | Enabled; manual browser acceptance deferred |
+| MAIN_ADMIN passkey, Student ID lookup, chat reply and attachment access | Manual browser acceptance deferred |
 
-Post-launch operational follow-up includes the owner-approved deferred MAIN_ADMIN browser check from another network and the independent recovery approver appointment. Complete staff credential loss remains fail-closed pending independent approval.
+The deferred browser checks above are the remaining user-facing acceptance items. They are not represented as passed.
 
-Release manifests, credential material, exact access procedures, recovery custody and operational approval records are kept in protected operator storage rather than the public repository. Deployments use verified serving artifacts; source and artifact provenance remain distinct. The Google backend update was deployed from a separately sealed candidate; its source integration into this repository is tracked independently.
+Release manifests, credential material, exact access procedures, recovery custody and operational approval records are kept in protected operator storage rather than the public repository. Deployments use verified serving artifacts; source and artifact provenance remain distinct. The P08 sealed artifact is the production deployment identity; do not infer source-to-artifact reproducibility from the current `main` commit.
 
 ## Contributing
 
