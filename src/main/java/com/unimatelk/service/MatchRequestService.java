@@ -45,7 +45,7 @@ public class MatchRequestService {
 
         var pair = pairs.lock(from.getId(), toUserId);
         requireActiveActor(pair.first(), from);
-        requireAvailable(pair);
+        requireAvailable(pair, from);
         var rows = requests.lockBetween(from.getId(), toUserId);
         if (purpose == ConnectionPurpose.ROOMMATE) requireRoommateEligibility(from.getId(), toUserId);
         for (String status : List.of("ACCEPTED", "PENDING")) {
@@ -110,7 +110,7 @@ public class MatchRequestService {
 
         var pair = pairs.lock(owners.getFromId(), owners.getToId());
         requireActiveActor("CANCELLED".equals(status) ? pair.first() : pair.second(), me);
-        if ("ACCEPTED".equals(status)) requireAvailable(pair);
+        if ("ACCEPTED".equals(status)) requireAvailable(pair, me);
         var rows = requests.lockBetween(owners.getFromId(), owners.getToId());
         var row = rows.stream().filter(candidate -> candidate.getId().equals(id)).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("Request not found"));
@@ -161,7 +161,7 @@ public class MatchRequestService {
     }
 
     private boolean available(AppUser me, AppUser other) {
-        return "ACTIVE".equals(other.getStatus()) && !isBlocked(me, other);
+        return ProfileVisibility.eligibleForDiscovery(me, other) && !isBlocked(me, other);
     }
 
     private void requireActiveActor(UserPairLocks.Account actor, AppUser requester) {
@@ -170,8 +170,9 @@ public class MatchRequestService {
         }
     }
 
-    private void requireAvailable(UserPairLocks.Pair pair) {
-        if (!pair.active() || !blocks.lockBetween(pair.first().user().getId(), pair.second().user().getId()).isEmpty()) {
+    private void requireAvailable(UserPairLocks.Pair pair, AppUser requester) {
+        if (!pair.availableTo(requester)
+                || !blocks.lockBetween(pair.first().user().getId(), pair.second().user().getId()).isEmpty()) {
             throw new IllegalArgumentException("That user or request is not available");
         }
     }

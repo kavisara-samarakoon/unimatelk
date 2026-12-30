@@ -1273,6 +1273,7 @@ class AuthBMySqlIntegrationTest {
             recipient.expect(401, "POST", "/api/auth/login", Map.of("email", email, "password", PASSWORD));
             recipient.login(email, REPLACEMENT);
             assertEquals("Mailbox owner", recipient.get("/api/me").get("name").asString());
+            assertTrue(recipient.get("/api/users/me/public-id").get("publicId").asString().matches("ULK(?:-[0-9A-F]{4}){5}"));
             assertEquals(1L, count("SELECT COUNT(*) FROM users WHERE sign_in_email=? AND verified_email=sign_in_email", email));
         }
     }
@@ -1463,6 +1464,7 @@ class AuthBMySqlIntegrationTest {
             assertEquals(0, staff.get("/api/admin/users?query=%25_&status=TEMP_BLOCKED&role=STUDENT&page=201&size=5")
                     .path("items").size());
         } finally {
+            jdbc.update("DELETE FROM user_public_ids WHERE user_id IN (SELECT id FROM users WHERE email LIKE ?)", fixture + "%");
             jdbc.update("DELETE FROM users WHERE email LIKE ?", fixture + "%");
         }
     }
@@ -2795,9 +2797,12 @@ class AuthBMySqlIntegrationTest {
                 request.header(token.get("headerName").asString(), token.get("token").asString());
             }
             if (payload != null) request.header("Content-Type", "application/json");
-            return http.send(request.method(method, payload == null ? HttpRequest.BodyPublishers.noBody()
+            var response = http.send(request.method(method, payload == null ? HttpRequest.BodyPublishers.noBody()
                     : HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(payload), StandardCharsets.UTF_8)).build(),
                     HttpResponse.BodyHandlers.ofString());
+            // Max-Age makes java.net use legacy quoted RFC 2965 cookies. Simulate a browser's RFC 6265 request.
+            cookies.getCookieStore().getCookies().forEach(cookie -> cookie.setVersion(0));
+            return response;
         }
 
         private HttpResponse<String> upload(byte[] image) throws Exception {

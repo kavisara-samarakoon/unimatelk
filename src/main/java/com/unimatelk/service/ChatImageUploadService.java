@@ -28,18 +28,18 @@ public class ChatImageUploadService {
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
-    public ChatDtos.MessageDto upload(Authentication principal, Long roomId, MultipartFile file) {
+    public ChatDtos.MessageDto upload(Authentication principal, Long roomId, MultipartFile file, Long replyTo) {
         CommittedMessage result = transaction.execute(status -> {
             var user = current.requireUser(principal);
             if (roomId == null || roomId <= 0) throw new IllegalArgumentException("Invalid room");
             var room = chat.getRoomOrThrow(roomId);
             chat.requireCanSend(user, room);
             String url = storage.storeChatImage(roomId, user.getId(), file);
-            var message = chat.sendImage(user, room, url);
+            var message = chat.sendImage(user, room, url, replyTo);
             // Response preparation is part of the transaction, not a post-save cleanup window.
             var prepared = new CommittedMessage(new ChatDtos.MessageDto(message.getId(), room.getId(),
                     user.getId(), user.getName(), message.getType(), message.getContent(),
-                    message.getAttachmentUrl(), message.getCreatedAt()));
+                    message.getAttachmentUrl(), message.getCreatedAt(), message.getReplyToMessageId(), null));
             TransactionSynchronizationManager.registerSynchronization(prepared);
             return prepared;
         });

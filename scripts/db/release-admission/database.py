@@ -59,6 +59,16 @@ def grant_sql(action, atoms, principal_name):
     by_privilege = {}
     for scope, privilege, column in atoms:
         by_privilege.setdefault((scope, privilege), []).append(column)
+    # MySQL requires CREATE in the same statement as all other privileges
+    # granted on a table which does not exist yet. Keep column grants separate.
+    if action == "GRANT":
+        for scope, privilege in sorted(list(by_privilege)):
+            if privilege == "CREATE" and not scope.endswith(".*"):
+                group = sorted(k for k in by_privilege if k[0] == scope and by_privilege[k] == [None])
+                require((scope, "CREATE") in group, "INVALID_GRANTS")
+                yield f"GRANT {', '.join(right for _, right in group)} ON {scope} TO {account(principal_name)}"
+                for key in group:
+                    del by_privilege[key]
     for (scope, privilege), columns in sorted(by_privilege.items()):
         direction = "TO" if action == "GRANT" else "FROM"
         for column in sorted(col for col in columns if col is not None):
@@ -325,7 +335,7 @@ class Database:
         self.data_checks(invariant_queries(rank))
         history_rows = self._inventory("""SELECT JSON_ARRAY(installed_rank,version,description,type,script,checksum,
             installed_by,CAST(installed_on AS CHAR),execution_time,CAST(success AS SIGNED))
-            FROM flyway_schema_history ORDER BY installed_rank LIMIT 23""", self.admin, schema=True)
+            FROM flyway_schema_history ORDER BY installed_rank LIMIT 28""", self.admin, schema=True)
         history = [json.loads(row[0]) for row in history_rows]
         history_prefix(history, rank, scripts)
         return sha(encode([schema, definitions, triggers])), history

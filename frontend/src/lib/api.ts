@@ -24,6 +24,12 @@ export type CurrentUser = {
   staffMfa?: boolean
   accountSecurity?: 'LOCAL' | 'GOOGLE'
 }
+export type DirectoryResults = {
+  items: { userId: number; name: string; campus: string | null;
+    degree: string | null; profilePhotoPath: string | null }[]
+  page: number
+  hasNext: boolean
+}
 export type EmailChangeSettings = {
   currentEmail: string
   verified: boolean
@@ -175,12 +181,14 @@ export type ChatRoomCard = {
   roomId: number
   otherUserId: number | null
   archived?: boolean
+  muted?: boolean
   otherName: string
   otherPicture?: string | null
   lastMessage?: string | null
   lastAt?: string | null
   unreadCount?: number
   recentUnreadMessageIds?: number[]
+  messageRevision?: number
 }
 
 export type ChatMessageDto = {
@@ -192,6 +200,8 @@ export type ChatMessageDto = {
   content?: string | null
   attachmentUrl?: string | null
   createdAt: string
+  replyToMessageId?: number
+  quote?: { senderName: string; excerpt: string }
 }
 
 export type ChatMessagePage = {
@@ -201,6 +211,7 @@ export type ChatMessagePage = {
   total: number
   throughId?: number
   newerCount?: number
+  messageRevision?: number
 }
 
 export type ChatHistoryWindow = { afterId: number; throughId?: number }
@@ -222,16 +233,21 @@ export type AdminUserStatus = 'ACTIVE' | 'TEMP_BLOCKED' | 'BANNED'
 export type AdminUserItem = {
   id: number
   name: string
-  email: string
+  email: string | null
   role: AdminUserRole | string
   eligibleForAdminAccess?: boolean
-  status: AdminUserStatus | string
-  authProvider: string
+  meetsAdminMembershipRequirements: boolean
+  status: AdminUserStatus | 'DELETED'
+  authProvider: string | null
   createdAt?: string | null
   lastActiveAt?: string | null
 }
 
-type AdminUserUpdate = { ok: boolean; eligibleForAdminAccess?: boolean }
+type AdminUserUpdate = {
+  ok: boolean
+  eligibleForAdminAccess?: boolean
+  meetsAdminMembershipRequirements: boolean
+}
 
 export type AdminReportStatus = 'OPEN' | 'RESOLVED'
 
@@ -370,11 +386,13 @@ export class ApiError extends Error {
   readonly status: number
   readonly serverMessage: string | undefined
   readonly fieldErrors: Record<string, string> | undefined
+  readonly code: string | undefined
 
   constructor(
     status: number,
     serverMessage?: string,
     fieldErrors?: Record<string, string>,
+    code?: string,
   ) {
     const clean = serverMessage?.trim()
     super(clean || defaultStatusMessage(status))
@@ -382,18 +400,21 @@ export class ApiError extends Error {
     this.status = status
     this.serverMessage = clean || undefined
     this.fieldErrors = fieldErrors
+    this.code = code
   }
 }
 
 async function parseErrorResponse(response: Response): Promise<ApiError> {
   let serverMessage: string | undefined
   let fieldErrors: Record<string, string> | undefined
+  let code: string | undefined
   try {
     const text = await response.text()
     if (text) {
       const parsed = JSON.parse(text) as {
         message?: unknown
         error?: unknown
+        code?: unknown
         errors?: Record<string, unknown>
       }
       if (typeof parsed.message === 'string' && parsed.message.trim()) {
@@ -401,6 +422,7 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
       } else if (typeof parsed.error === 'string' && parsed.error.trim()) {
         serverMessage = parsed.error.trim()
       }
+      if (typeof parsed.code === 'string') code = parsed.code
       if (parsed.errors && typeof parsed.errors === 'object' && !Array.isArray(parsed.errors)) {
         const cleanErrors: Record<string, string> = {}
         for (const [k, v] of Object.entries(parsed.errors)) {
@@ -412,7 +434,7 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
   } catch {
     // Non-JSON error bodies fall back to status-based messages.
   }
-  return new ApiError(response.status, serverMessage, fieldErrors)
+  return new ApiError(response.status, serverMessage, fieldErrors, code)
 }
 
 type WorkspaceRequestOwner = {
@@ -613,7 +635,10 @@ export function createApiClient(
     removePortrait: (url: string) => removePhoto('/api/profile/me/profile-photo', url),
     removeCover: (url: string) => removePhoto('/api/profile/me/cover-photo', url),
     publicProfile: (userId: number, signal?: AbortSignal) =>
-      read<PublicProfile>(`/api/profiles/${encodeURIComponent(String(userId))}`, signal),
+      read<PublicProfile>(`/api/profiles/${encodeURIComponent(String(userId))}?view=peer`, signal),
+    myPublicId: (signal?: AbortSignal) => read<{ publicId: string }>('/api/users/me/public-id', signal),
+    discoverStudents: (mode: 'publicId' | 'keyword', value: string, page: number, signal?: AbortSignal) =>
+      read<DirectoryResults>(`/api/users/discover${buildQuery({ [mode]: value, page })}`, signal),
     myPreferences: (signal?: AbortSignal) => read<PreferencesDto>('/api/my/prefs', signal),
     updateMyPreferences: (body: Partial<PreferencesDto>, signal?: AbortSignal) =>
       mutate<PreferencesDto>('/api/my/prefs', 'PUT', body, signal),
@@ -646,17 +671,25 @@ export function createApiClient(
       mutate<MatchRequestDto>(`/api/requests/${encodeURIComponent(String(requestId))}`, 'DELETE', undefined, signal),
     friends: (signal?: AbortSignal) => read<FriendDto[]>('/api/friends', signal),
     chatRooms: (signal?: AbortSignal) => read<ChatRoomCard[]>('/api/chat/rooms', signal),
+    setConversationMute: (roomId: number, muted: boolean) =>
+      mutate<void>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/mute`, 'PUT', { muted }),
     chatMessages: (roomId: number, page = 0, size = 30, signal?: AbortSignal, window?: ChatHistoryWindow) => {
       const query = buildQuery({ page, size, ...window })
       return read<ChatMessagePage>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/messages${query}`, signal)
     },
-    sendChatText: (roomId: number, content: string, signal?: AbortSignal) =>
-      mutate<ChatMessageDto>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/messages`, 'POST', { content }, signal),
+    sendChatText: (roomId: number, content: string, signal?: AbortSignal, replyToMessageId?: number) =>
+      mutate<ChatMessageDto>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/messages`, 'POST', { content, replyToMessageId }, signal),
+    chatOriginal: (roomId: number, id: number, signal?: AbortSignal) =>
+      read<ChatMessageDto>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/messages/${encodeURIComponent(String(id))}`, signal),
+    deleteChatMessage: (roomId: number, id: number, everyone: boolean, signal?: AbortSignal) =>
+      mutate<void>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/messages/${encodeURIComponent(String(id))}?everyone=${everyone}`,
+        'DELETE', undefined, signal),
     acknowledgeChatRead: (roomId: number, messageIds: number[], signal?: AbortSignal) =>
       mutate<void>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/read`, 'POST', { messageIds }, signal),
-    uploadChatImage: (roomId: number, file: File, signal?: AbortSignal) => {
+    uploadChatImage: (roomId: number, file: File, signal?: AbortSignal, replyToMessageId?: number) => {
       const form = new FormData()
       form.append('file', file)
+      if (replyToMessageId !== undefined) form.append('replyToMessageId', String(replyToMessageId))
       return mutate<ChatMessageDto>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/image`, 'POST', form, signal)
     },
     blockedUsers: (signal?: AbortSignal) => read<BlockedUserCard[]>('/api/safety/blocks', signal),

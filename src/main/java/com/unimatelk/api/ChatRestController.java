@@ -48,6 +48,15 @@ public class ChatRestController {
         return chatService.listRooms(me);
     }
 
+    @PutMapping("/rooms/{roomId}/mute")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void mute(Authentication auth, @PathVariable Long roomId, @Valid @RequestBody ChatDtos.ConversationMute body) {
+        AppUser me = current.requireUser(auth);
+        if (chatService.setConversationMute(me, roomId, body.muted())) {
+            chatService.refreshAccountInbox(messaging, me.getId());
+        }
+    }
+
     /** Day 9: History */
     @GetMapping("/rooms/{roomId}/messages")
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -69,9 +78,9 @@ public class ChatRestController {
         var pageable = PageRequest.of(page, size);
         var window = afterId == null ? null : chatService.listMessagesInWindow(me, roomId, pageable, afterId, throughId);
         Page<Message> p = window == null ? chatService.listMessages(me, roomId, pageable) : window.page();
-        List<ChatDtos.MessageDto> items = p.getContent().stream().map(this::toDto).toList();
+        List<ChatDtos.MessageDto> items = chatService.describeHistory(me, roomId, p.getContent());
         return new ChatDtos.MessagePage(items, page, size, p.getTotalElements(),
-                window == null ? null : window.throughId(), window == null ? null : window.newerCount());
+                window == null ? null : window.throughId(), window == null ? null : window.newerCount(), chatService.messageRevision(roomId, me.getId()));
     }
 
     @PostMapping("/rooms/{roomId}/messages")
@@ -82,14 +91,15 @@ public class ChatRestController {
         if (!chatService.canAccessRoom(roomId, sender.getId())) {
             throw new AccessDeniedException("Chat room is not accessible");
         }
-        Message saved = chatService.sendText(sender, chatService.getRoomOrThrow(roomId), body.content());
+        Message saved = chatService.sendText(sender, chatService.getRoomOrThrow(roomId), body.content(), body.replyToMessageId());
         // The service transaction has committed before notification or the sender response.
-        ChatDtos.MessageDto dto = toDto(saved);
+        ChatDtos.MessageDto dto = ChatService.describe(saved, null);
         try {
             messaging.convertAndSend("/topic/rooms/" + roomId, dto);
         } catch (MessagingException ex) {
             log.warn("Could not publish committed chat message {}", dto.id());
         }
+        chatService.signalRoomInbox(messaging, roomId, dto.id());
         return dto;
     }
 
@@ -97,7 +107,9 @@ public class ChatRestController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void acknowledgeRead(Authentication auth, @PathVariable Long roomId,
                                 @Valid @RequestBody ChatDtos.AcknowledgeRead body) {
-        chatService.acknowledgeRead(current.requireUser(auth), roomId, Set.copyOf(body.messageIds()));
+        AppUser me = current.requireUser(auth);
+        chatService.acknowledgeRead(me, roomId, Set.copyOf(body.messageIds()));
+        chatService.refreshAccountInbox(messaging, me.getId());
     }
 
     /** Day 10: Upload image + broadcast as IMAGE message */
@@ -105,28 +117,17 @@ public class ChatRestController {
     public ChatDtos.MessageDto uploadImage(
             Authentication auth,
             @PathVariable Long roomId,
-            @RequestParam("file") MultipartFile file
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(required = false) Long replyToMessageId
     ) {
         // The service completes its transaction before returning; broadcast errors must retain the image.
-        ChatDtos.MessageDto dto = uploads.upload(auth, roomId, file);
-        messaging.convertAndSend("/topic/rooms/" + roomId, dto);
+        ChatDtos.MessageDto dto = uploads.upload(auth, roomId, file, replyToMessageId);
+        try {
+            messaging.convertAndSend("/topic/rooms/" + roomId, dto);
+        } finally {
+            chatService.signalRoomInbox(messaging, roomId, dto.id());
+        }
         return dto;
     }
 
-    private ChatDtos.MessageDto toDto(Message m) {
-        boolean archived = m.getRoom().isArchived();
-        boolean deleted = archived && "DELETED".equals(m.getSender().getStatus());
-        String attachment = archived && "IMAGE".equals(m.getType()) && m.getAttachmentUrl() != null
-                ? "/uploads/chat-history/" + m.getRoom().getId() + "/" + m.getId() : m.getAttachmentUrl();
-        return new ChatDtos.MessageDto(
-                m.getId(),
-                m.getRoom().getId(),
-                deleted ? null : m.getSender().getId(),
-                deleted ? "Deleted account" : m.getSender().getName(),
-                m.getType(),
-                m.getContent(),
-                attachment,
-                m.getCreatedAt()
-        );
-    }
 }

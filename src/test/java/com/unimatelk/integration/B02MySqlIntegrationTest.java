@@ -161,6 +161,7 @@ public class B02MySqlIntegrationTest {
         for (String email : createdEmails) {
             users.findByEmail(email).ifPresent(account -> {
                 jdbc.update("DELETE FROM user_notification WHERE recipient_id=? OR peer_id=?", account.getId(), account.getId());
+                jdbc.update("DELETE FROM user_public_ids WHERE user_id=?", account.getId());
                 users.delete(account);
             });
         }
@@ -1099,6 +1100,77 @@ public class B02MySqlIntegrationTest {
     }
 
     @Test
+    void optionalPreferencesDistinguishExplicitClearsFromOmittedFields() throws Exception {
+        String email = "synthetic-preference-clearing-" + System.nanoTime() + "@example.invalid";
+        var session = signupAndLogin(email, "Synthetic Preferences");
+        Long userId = users.findByEmail(email).orElseThrow().getId();
+        String endpoint = "/api/my/prefs";
+        List<String> fields = List.of(
+                "sleepSchedule", "cleanliness", "noiseTolerance", "guests", "smokingOk", "drinkingOk", "introvert");
+        Map<String, Object> saved = Map.of(
+                "sleepSchedule", 3, "cleanliness", 4, "noiseTolerance", 2, "guests", 1,
+                "smokingOk", false, "drinkingOk", true, "introvert", 5);
+        String fullPayload = """
+                {"sleepSchedule":3,"cleanliness":4,"noiseTolerance":2,"guests":1,
+                 "smokingOk":false,"drinkingOk":true,"introvert":5}
+                """;
+
+        var empty = mvc.perform(get(endpoint).session(session)).andExpect(status().isOk());
+        for (String field : fields) {
+            empty.andExpect(jsonPath("$." + field).hasJsonPath())
+                    .andExpect(jsonPath("$." + field).value(nullValue()));
+        }
+        mvc.perform(put(endpoint).session(session).with(csrf()).contentType(APPLICATION_JSON).content(fullPayload))
+                .andExpect(status().isOk());
+        var signedInAgain = mvc.perform(get(endpoint).session(login(email))).andExpect(status().isOk());
+        for (String field : fields) {
+            signedInAgain.andExpect(jsonPath("$." + field).value(saved.get(field)));
+        }
+
+        mvc.perform(put(endpoint).with(csrf()).contentType(APPLICATION_JSON).content("{\"sleepSchedule\":null}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(put(endpoint).session(session).contentType(APPLICATION_JSON).content("{\"sleepSchedule\":null}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(put(endpoint).session(session).with(csrf()).contentType(APPLICATION_JSON)
+                        .content("{\"sleepSchedule\":null,\"cleanliness\":6}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put(endpoint).session(session).with(csrf()).contentType(APPLICATION_JSON)
+                        .content("{\"sleepSchedule\":null,\"smokingOk\":\"invalid\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(endpoint).session(session)).andExpect(jsonPath("$.sleepSchedule").value(3));
+
+        jdbc.update("UPDATE preferences SET updated_at='2020-01-01 00:00:00' WHERE user_id=?", userId);
+        String storedTimestamp = jdbc.queryForObject(
+                "SELECT CAST(updated_at AS CHAR) FROM preferences WHERE user_id=?", String.class, userId);
+        for (String unchanged : List.of("{}", "{\"sleepSchedule\":3,\"smokingOk\":false}")) {
+            mvc.perform(put(endpoint).session(session).with(csrf()).contentType(APPLICATION_JSON).content(unchanged))
+                    .andExpect(status().isOk());
+        }
+        assertEquals(storedTimestamp, jdbc.queryForObject(
+                "SELECT CAST(updated_at AS CHAR) FROM preferences WHERE user_id=?", String.class, userId));
+
+        for (String field : fields) {
+            var cleared = mvc.perform(put(endpoint).session(session).with(csrf()).contentType(APPLICATION_JSON)
+                            .content("{\"%s\":null}".formatted(field)))
+                    .andExpect(status().isOk());
+            var reloaded = mvc.perform(get(endpoint).session(login(email))).andExpect(status().isOk());
+            for (String otherField : fields) {
+                if (field.equals(otherField)) {
+                    cleared.andExpect(jsonPath("$." + field).hasJsonPath())
+                            .andExpect(jsonPath("$." + field).value(nullValue()));
+                    reloaded.andExpect(jsonPath("$." + field).hasJsonPath())
+                            .andExpect(jsonPath("$." + field).value(nullValue()));
+                } else {
+                    cleared.andExpect(jsonPath("$." + otherField).value(saved.get(otherField)));
+                    reloaded.andExpect(jsonPath("$." + otherField).value(saved.get(otherField)));
+                }
+            }
+            mvc.perform(put(endpoint).session(session).with(csrf()).contentType(APPLICATION_JSON).content(fullPayload))
+                    .andExpect(status().isOk());
+        }
+    }
+
+    @Test
     void matchingApiUsesExplicitNullForUnavailableScoresAndRejectsInvalidPersistedAnswers() throws Exception {
         var viewer = roommateStudent("comparison-viewer", "MALE", "ANY");
         var candidate = roommateStudent("comparison-candidate", "MALE", "ANY");
@@ -1135,6 +1207,15 @@ public class B02MySqlIntegrationTest {
                 .andExpect(jsonPath("$.matchPercent").value(100))
                 .andExpect(jsonPath("$.comparablePreferenceCount").value(3))
                 .andExpect(jsonPath("$.whyMatched[2]").value("✅ Same drinking preference"));
+
+        mvc.perform(put("/api/my/prefs").session(candidate.session()).with(csrf()).contentType(APPLICATION_JSON)
+                        .content("{\"sleepSchedule\":null}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sleepSchedule").value(nullValue()));
+        mvc.perform(get("/api/matches/explain/{id}", candidate.id()).session(viewer.session()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.matchPercent").value(nullValue()))
+                .andExpect(jsonPath("$.comparablePreferenceCount").value(2));
     }
 
     private record RoommateStudent(Long id, MockHttpSession session) {}

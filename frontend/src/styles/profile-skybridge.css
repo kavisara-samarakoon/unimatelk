@@ -692,3 +692,24 @@
 @media (width > 60rem) and (pointer: coarse) {
   .skybridge-contact-fields :is(.field-label-row, .skybridge-contact-share) { min-block-size: 44px; }
 }
+
+.skybridge-public-id {
+  display: grid;
+  gap: 0.35rem;
+  margin-block: 1rem;
+}
+
+.skybridge-public-id > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.skybridge-public-id code {
+  font-size: 0.9rem;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
+.skybridge-public-id > [role="status"]:empty { display: none; }

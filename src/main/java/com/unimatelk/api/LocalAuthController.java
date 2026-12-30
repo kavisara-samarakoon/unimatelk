@@ -7,6 +7,7 @@ import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.security.LocalAccountPrincipal;
 import com.unimatelk.security.LocalPasswordPolicy;
 import com.unimatelk.security.SignInEmail;
+import com.unimatelk.security.StudentSessions;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.hibernate.exception.ConstraintViolationException;
@@ -46,6 +47,7 @@ public class LocalAuthController {
     private IdentityAttempts attempts;
     private AdminAuthorization admins;
     private StaffSession staffSession;
+    @Autowired(required = false) private StudentSessions studentSessions;
 
     @Autowired(required = false)
     void configureStaffSessions(AdminAuthorization admins, StaffSession staffSession) {
@@ -136,6 +138,9 @@ public class LocalAuthController {
             ctx.setAuthentication(authentication);
             securityContexts.saveContext(ctx, request, response);
             SecurityContextHolder.setContext(ctx);
+            if (studentSessions != null && attempts != null && "STUDENT".equals(u.getRole())) {
+                studentSessions.persist(request, response);
+            }
         }
     }
 

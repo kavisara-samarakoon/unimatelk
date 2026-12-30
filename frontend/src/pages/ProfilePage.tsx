@@ -12,6 +12,7 @@ import { safeAvatarUrl } from '../lib/media'
 import { profileDirty, useProfileDraft, type ProfileField } from '../lib/profileDraft'
 import { useSession } from '../lib/session'
 import { useTheme } from '../lib/theme'
+import { PublicStudentId } from '../components/PublicStudentId'
 import '../styles/profile-skybridge.css'
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
@@ -221,12 +222,8 @@ export function ProfilePage() {
   useEffect(() => {
     if (!userId || store.get().profile) return
     const controller = new AbortController()
-    void api.myProfile(controller.signal).then(dto => {
+    void store.loadProfile().then(dto => {
       if (controller.signal.aborted) return
-      if (dto.userId !== userId) {
-        setLoadError('Unable to load your profile.')
-        return
-      }
       store.loaded(dto)
     }).catch(reason => {
       if (!controller.signal.aborted && !(reason instanceof ApiError && reason.status === 401)) {
@@ -404,6 +401,7 @@ export function ProfilePage() {
           <p className="skybridge-eyebrow">My Profile</p>
           <h1 id="skybridge-heading">Your journey.<br /><span>Your identity.</span></h1>
           <p className="skybridge-copy">Make your student profile your own.</p>
+          <PublicStudentId key={userId} />
           <div inert={!profile} aria-hidden={!profile || undefined}>
             <div className="skybridge-student">
               <div className="skybridge-photo-pair">

@@ -113,7 +113,7 @@ function renderMessage(m){
         }
     } else {
         const body = document.createElement("div");
-        body.textContent = m.content || "";
+        body.textContent = m.type === "DELETED" ? "Message deleted" : m.content || "";
         wrap.appendChild(body);
     }
 
@@ -129,7 +129,14 @@ async function connectWs(){
     stompClient.debug = null;
 
     return new Promise((resolve, reject) => {
-        stompClient.connect({}, () => resolve(), (e) => reject(e));
+        stompClient.connect({}, () => {
+            stompClient.subscribe(`/topic/chat-inbox/${me.userId || me.id}`, frame => {
+                if (currentRoomId && JSON.parse(frame.body).event === "INBOX_CHANGED") {
+                    void refreshRoomHistory(currentRoomId).catch(() => setToast("Could not refresh conversation."));
+                }
+            });
+            resolve();
+        }, (e) => reject(e));
     });
 }
 
@@ -144,11 +151,28 @@ async function subscribeRoom(roomId){
     currentSub = stompClient.subscribe(`/topic/rooms/${roomId}`, (frame) => {
         try{
             const msg = JSON.parse(frame.body);
+            if (msg.event === "HISTORY_CHANGED") {
+                void refreshRoomHistory(roomId).catch(() => setToast("Could not refresh conversation."));
+                return;
+            }
             renderMessage(msg);
         }catch(e){
             console.error(e);
         }
     });
+}
+
+let historyRequest = 0;
+
+async function refreshRoomHistory(roomId) {
+    const request = ++historyRequest;
+    // Load history (API returns newest first, so reverse to show oldest→newest)
+    const page = await apiFetch(`/api/chat/rooms/${roomId}/messages?page=0&size=50`);
+    if (currentRoomId !== roomId || request !== historyRequest) return;
+    $("chatBox").replaceChildren();
+    const items = Array.isArray(page.items) ? [...page.items].reverse() : [];
+    items.forEach(renderMessage);
+
 }
 
 async function openRoom(room){
@@ -168,11 +192,7 @@ async function openRoom(room){
 
     $("chatBox").replaceChildren();
 
-    // Load history (API returns newest first, so reverse to show oldest→newest)
-    const page = await apiFetch(`/api/chat/rooms/${roomId}/messages?page=0&size=50`);
-    if (currentRoomId !== roomId) return;
-    const items = Array.isArray(page.items) ? [...page.items].reverse() : [];
-    items.forEach(renderMessage);
+    await refreshRoomHistory(roomId);
 
     if (currentArchived){
         setToast("Read-only conversation.");

@@ -9,7 +9,9 @@ import com.unimatelk.service.AdminAuthorization;
 import com.unimatelk.service.CurrentUserService;
 import com.unimatelk.service.MatchRequestService;
 import com.unimatelk.service.ProfileVisibility;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -44,15 +46,19 @@ public class PublicProfileController {
     @GetMapping("/{userId}")
     public ProfileDtos.PublicProfile get(
             Authentication auth,
-            @PathVariable Long userId
+            @PathVariable Long userId,
+            @RequestParam(required = false) String view
     ) {
         AppUser me = current.requireUser(auth);
-        Profile p = profileRepo.findByUserId(userId)
-                .orElseThrow(() -> new IllegalArgumentException("Profile not found"));
+        boolean peerView = "peer".equals(view);
+        Profile p = profileRepo.findByUserId(userId).orElseThrow(() -> peerView
+                ? new ResponseStatusException(HttpStatus.NOT_FOUND, "Profile not found")
+                : new IllegalArgumentException("Profile not found"));
 
         boolean isMe = me.getId().equals(userId);
-        boolean isAdmin = authorization.isApprovedAdmin(auth, me);
-        boolean peerCanView = isMe || visibility.canViewPeer(me, p.getUser());
+        boolean isAdmin = !peerView && authorization.isApprovedAdmin(auth, me);
+        boolean peerCanView = isMe || (peerView ? visibility.canDiscoverPeer(me, p.getUser()) : visibility.canViewPeer(me, p.getUser()));
+        if (peerView && !peerCanView) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Profile not found");
         if (!peerCanView && !isAdmin) {
             throw new IllegalArgumentException("Profile not found");
         }

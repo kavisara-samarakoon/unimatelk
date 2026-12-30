@@ -119,7 +119,7 @@ test('Studio ignores a stale peer read after block completion and isolates the n
 
 test('Studio retries transient reads and distinguishes unknown relationship from no relationship', async ({ page }) => {
   await mockProfileApi(page)
-  await page.route('**/api/profiles/24', route => route.fulfill({ status: 503, json: {} }), { times: 1 })
+  await page.route('**/api/profiles/24?view=peer', route => route.fulfill({ status: 503, json: {} }), { times: 1 })
   await page.route('**/api/friends', route => route.fulfill({ status: 503, json: {} }), { times: 1 })
   await page.goto('/welcome/people/24')
   await expect(page.getByRole('heading', { name: 'Profile unavailable' })).toBeVisible()
@@ -145,7 +145,7 @@ test('Studio never restores an obsolete profile response after navigation', asyn
   await mockProfileApi(page)
   const obsolete = deferred<void>()
   let readStarted = false
-  await page.route('**/api/profiles/24', async route => {
+  await page.route('**/api/profiles/24?view=peer', async route => {
     readStarted = true
     await obsolete.promise
     await route.fulfill({ json: alice }).catch(() => {})
@@ -190,7 +190,7 @@ test('Personal Editorial integrates academics and renders authorized contact act
 
 test('Personal Editorial suppresses private values and unsafe outbound links', async ({ page }) => {
   await mockProfileApi(page)
-  await page.route('**/api/profiles/24', route => route.fulfill({ json: { ...alice, contactVisible: false } }), { times: 1 })
+  await page.route('**/api/profiles/24?view=peer', route => route.fulfill({ json: { ...alice, contactVisible: false } }), { times: 1 })
   await page.goto('/welcome/people/24')
   const social = page.getByRole('region', { name: 'Social media' })
   await expect(social.getByText('No social links shared')).toBeVisible()
@@ -198,7 +198,7 @@ test('Personal Editorial suppresses private values and unsafe outbound links', a
   await expect(page.getByText(alice.phone)).toHaveCount(0)
   await expect(page.getByText(alice.contactEmail)).toHaveCount(0)
   await expect(page.getByRole('link', { name: /Contact via WhatsApp|Send contact email/ })).toHaveCount(0)
-  await page.route('**/api/profiles/24', route => route.fulfill({ json: {
+  await page.route('**/api/profiles/24?view=peer', route => route.fulfill({ json: {
     ...alice, instagramUrl: 'javascript:void(0)', facebookUrl: 'https://person:secret@example.test/',
     xUrl: 'https://x.com.example.test/studio_fixture', whatsappNumber: '0771234567', contactEmail: 'person@example.test?subject=oops',
   } }))
@@ -210,7 +210,7 @@ test('Personal Editorial suppresses private values and unsafe outbound links', a
 
 test('Personal Editorial omits empty contact slots for an email-only profile', async ({ page }) => {
   await mockProfileApi(page)
-  await page.route('**/api/profiles/24', route => route.fulfill({ json: { ...alice, phone: null, whatsappNumber: null } }))
+  await page.route('**/api/profiles/24?view=peer', route => route.fulfill({ json: { ...alice, phone: null, whatsappNumber: null } }))
   await page.goto('/welcome/people/24')
   const contact = page.getByRole('region', { name: 'Contact information' })
   await expect(contact.getByRole('link', { name: 'Send contact email' })).toHaveAttribute('href', 'mailto:contact%2Bpublic@example.test')
@@ -244,7 +244,7 @@ test('Personal Editorial keeps reserved media frames and renders plain text when
     await route.fulfill({ status: 404 })
   })
   const bio = '<b>Plain text</b>\n' + '界'.repeat(780)
-  await page.route('**/api/profiles/24', route => route.fulfill({ json: { ...alice, name: '学生', bio } }))
+  await page.route('**/api/profiles/24?view=peer', route => route.fulfill({ json: { ...alice, name: '学生', bio } }))
   await page.goto('/welcome/people/24', { waitUntil: 'domcontentloaded' })
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('学生')
   const cover = page.locator('.identity-cover')
@@ -261,7 +261,7 @@ test('Personal Editorial keeps reserved media frames and renders plain text when
 
 test('Personal Editorial keeps unavailable profiles anonymous', async ({ page }) => {
   await mockProfileApi(page)
-  await page.route('**/api/profiles/24', route => route.fulfill({ status: 403 }))
+  await page.route('**/api/profiles/24?view=peer', route => route.fulfill({ status: 403 }))
   await page.goto('/welcome/people/24')
   await expect(page.getByRole('heading', { name: 'Profile unavailable' })).toBeVisible()
   await expect(page.locator('.identity-intro, .identity-facts')).toHaveCount(0)
@@ -285,7 +285,7 @@ test('Personal Editorial reveals the contact focus ring at the desktop viewport 
 
 test('Personal Editorial suppresses invalid legacy platform destinations independently', async ({ page }) => {
   await mockProfileApi(page)
-  await page.route('**/api/profiles/24', route => route.fulfill({ json: {
+  await page.route('**/api/profiles/24?view=peer', route => route.fulfill({ json: {
     ...alice, instagramUrl: 'https://example.invalid/legacy', facebookUrl: 'https://WWW.FACEBOOK.COM/studio.fixture/',
   } }), { times: 1 })
   await page.goto('/welcome/people/24')
@@ -293,10 +293,68 @@ test('Personal Editorial suppresses invalid legacy platform destinations indepen
   await expect(social.getByRole('link', { name: 'Facebook' })).toHaveAttribute('href', alice.facebookUrl)
   await expect(social.getByRole('link', { name: 'Instagram' })).toHaveCount(0)
 
-  await page.route('**/api/profiles/24', route => route.fulfill({ json: {
+  await page.route('**/api/profiles/24?view=peer', route => route.fulfill({ json: {
     ...alice, instagramUrl: 'HTTPS://WWW.INSTAGRAM.COM/studio-fixture/', facebookUrl: 'https://example.invalid/legacy',
   } }), { times: 1 })
   await page.reload()
   await expect(social.getByRole('link', { name: 'Instagram' })).toHaveAttribute('href', alice.instagramUrl)
   await expect(social.getByRole('link', { name: 'Facebook' })).toHaveCount(0)
+})
+
+test('Find friends uses exact IDs and reuses the ordinary profile friend request', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await mockProfileApi(page)
+  const id = 'ulk-a1b2-3333-4444-5555-6666'
+  let requestedId: string | null = null
+  await page.route('**/api/users/discover?*', route => {
+    requestedId = new URL(route.request().url()).searchParams.get('publicId')
+    return requestedId === id
+      ? route.fulfill({ json: { items: [{ userId: alice.userId, name: alice.name, campus: alice.campus,
+        degree: alice.degree, profilePhotoPath: alice.profilePhotoPath }], page: 0, hasNext: false } })
+      : route.fulfill({ status: 404, json: {} })
+  })
+  let purpose: string | undefined
+  await page.route('**/api/requests/24', route => {
+    purpose = route.request().postDataJSON().purpose
+    return route.fulfill({ json: { id: 18, fromUserId: viewer.userId, toUserId: alice.userId, status: 'PENDING', purpose } })
+  })
+  await page.goto('/welcome/discover?view=friends')
+  await page.getByLabel('Search by').selectOption('publicId')
+  await page.getByLabel('UniMateLK ID', { exact: true }).fill('ULK-0000-0000-0000-0000-0000')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('No available profile')
+  await page.getByLabel('UniMateLK ID', { exact: true }).fill(id)
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await page.getByRole('link', { name: `Open profile for ${alice.name}` }).click()
+  expect(requestedId).toBe(id)
+  await expect(page.getByRole('heading', { name: alice.name })).toBeVisible()
+  await page.getByRole('button', { name: 'Send friend request' }).click()
+  await expect.poll(() => purpose).toBe('SOCIAL')
+  await expect(page.getByRole('button', { name: 'Send friend request' })).toHaveCount(0)
+})
+
+test('Find friends searches by keyword and pages independently of roommate discovery', async ({ page }) => {
+  await mockProfileApi(page)
+  const queries: string[] = []
+  let roommateReads = 0
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/matches/feed') roommateReads++
+  })
+  await page.route('**/api/users/discover?*', route => {
+    const params = new URL(route.request().url()).searchParams
+    queries.push(params.get('keyword') || '')
+    const second = params.get('page') === '1'
+    return route.fulfill({ json: {
+      items: [{ userId: second ? 25 : 24, name: second ? 'Other result' : alice.name }],
+      page: second ? 1 : 0, hasNext: !second,
+    } })
+  })
+  await page.goto('/welcome/discover?view=friends')
+  await page.getByLabel('Name or keyword', { exact: true }).fill('Software')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await expect(page.getByRole('link', { name: `Open profile for ${alice.name}` })).toBeVisible()
+  await page.getByRole('button', { name: 'Next' }).click()
+  await expect(page.getByRole('link', { name: 'Open profile for Other result' })).toBeVisible()
+  expect(queries).toEqual(['Software', 'Software'])
+  expect(roommateReads).toBe(0)
 })

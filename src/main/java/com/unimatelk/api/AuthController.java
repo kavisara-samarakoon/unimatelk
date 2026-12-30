@@ -38,7 +38,7 @@ public class AuthController {
         out.put("picture", dbUser.getPictureUrl());
         out.put("role", AdminAuthorization.roleOf(dbUser));
         out.put("status", dbUser.getStatus());
-        out.put("approvedAdmin", authorization.isApprovedAdmin(auth, dbUser));
+        out.put("approvedAdmin", authorization.inspectApprovedAdmin(auth, dbUser));
         if (authorization.isStaffIdentity(auth, dbUser)) out.put("staffMfa", true);
         var security = accountSecurity.getIfAvailable();
         if (security != null && security.eligible(dbUser)) out.put("accountSecurity", dbUser.getAuthProvider());

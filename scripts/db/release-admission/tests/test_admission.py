@@ -328,13 +328,13 @@ class ReservationTests(unittest.TestCase):
 
 class IndependentPolicy(unittest.TestCase):
     def setUp(self):
-        self.scripts = [(SCRIPTS.parents[2] / "src/main/resources/db/migration" / p.script).read_bytes()
+        self.scripts = [(SCRIPTS.parents[2] / "src/main/resources/db" / policy.relative(p.script)).read_bytes()
                         for p in policy.CHECKPOINTS]
 
     def test_all_ordered_checkpoints_and_trigger_inventory(self):
-        self.assertEqual(len(policy.CHECKPOINTS), 22)
-        self.assertEqual(policy.VERSIONS[-1], "20261213.04")
-        self.assertEqual(len(policy.trigger_bodies(self.scripts)), 9)
+        self.assertEqual(len(policy.CHECKPOINTS), 27)
+        self.assertEqual(policy.VERSIONS[-1], "20261227.05")
+        self.assertEqual(len(policy.trigger_bodies(self.scripts)), 11)
         for rank, version in enumerate(policy.VERSIONS[1:], 1):
             with self.subTest(version=version):
                 self.assertEqual(policy.ranks(policy.VERSIONS[rank - 1], version), (rank - 1, rank))
@@ -345,6 +345,31 @@ class IndependentPolicy(unittest.TestCase):
                                  policy.grants("release", rank, rank))
         with self.assertRaisesRegex(launch.Refusal, "INVALID_CHECKPOINT"):
             policy.ranks("empty", "2")
+
+    def test_historical_seal_is_never_new_authority(self):
+        record = {**dict.fromkeys(launch.BINDINGS + launch.EVIDENCE, "fixture"),
+                  **dict.fromkeys((k for k in launch.BINDINGS if k.endswith("Sha256")), "a" * 64),
+                  "formatVersion": 1, "state": "RESERVED", "attemptId": str(uuid.uuid4()), "generation": "1",
+                  "current": "20261213.03", "target": "20261213.04", "migrationsSha256": launch.HISTORICAL_22}
+        self.assertEqual(record, launch.reservation(launch.encode(record), historical_seal=True))
+        with self.assertRaises(launch.Refusal):
+            launch.reservation(launch.encode(record))
+        with self.assertRaises(launch.Refusal):
+            launch.reservation(launch.encode({**record, "target": "20261227.01"}), historical_seal=True)
+        with self.assertRaises(launch.Refusal):
+            policy.ranks("20261213.04", "20261227.02")
+
+    def test_upgrade_windows_and_locked_definer(self):
+        for rank in range(23, 28):
+            before = policy.grants("db", rank - 1)
+            active = policy.grants("db", rank - 1, rank)
+            self.assertTrue(before < active)
+            self.assertEqual(("*.*", "SUPER", None) in active, rank == 23)
+            self.assertFalse(any(s.endswith(".*") for s, _, _ in policy.grants("db", rank)))
+            self.assertTrue(all(not s.endswith(".*") or r == "SUPER" for s, r, _ in active))
+        runtime = policy.restricted_runtime("db")
+        self.assertFalse(any("chat_evidence_audit" in s and r != "INSERT" for s, r, c in runtime))
+        self.assertFalse(any(r == "SELECT" and c in ("original_type", "original_content") for s, r, c in runtime))
 
     def test_known_checksum_and_reject_incomplete_history(self):
         row = [1, "1", "init", "SQL", "V1__init.sql", 165154437, "user", "2026-12-22 00:00:00", 2, 1]

@@ -1,0 +1,96 @@
+name: Application CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [feature/p01-p08]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: application-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    name: Frontend checks and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.8.1'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: Run standalone legacy chat security tests
+        working-directory: .
+        run: node --test src/test/js/*.test.mjs
+      - run: npm run build
+      - name: Check tracked frontend inputs for build-time changes
+        run: git diff --exit-code --name-only HEAD -- .
+
+  backend:
+    name: Backend tests, package and migration inventory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+          cache-dependency-path: pom.xml
+          overwrite-settings: false
+      # The package lifecycle runs Surefire once. MySQL suites require explicit fixture opt-ins.
+      - run: ./mvnw --batch-mode --no-transfer-progress package
+      - name: Check tracked backend inputs for build-time changes
+        run: git diff --exit-code --name-only HEAD -- src scripts/db pom.xml mvnw .mvn
+      - name: Compare packaged SQL with the admission policy and committed sources
+        run: |
+          python3 -B - <<'PY'
+          from pathlib import Path
+          import sys
+
+          sys.path.insert(0, "scripts/db/release-admission")
+          import checkpoints
+
+          jar, = Path("target").glob("unimatelk-*.jar")
+          scripts = checkpoints.artifact(jar)
+          root = Path("src/main/resources/db")
+          expected = [root / checkpoints.relative(entry.script) for entry in checkpoints.CHECKPOINTS]
+          if set(root.rglob("*.sql")) != set(expected):
+              sys.exit("SQL source inventory differs from the release checkpoints")
+          for path, packaged in zip(expected, scripts, strict=True):
+              if path.read_bytes() != packaged:
+                  sys.exit(f"Packaged migration differs from source: {path}")
+          print(f"Verified {len(scripts)} migrations against the admission digest and source")
+          PY
+
+  admission:
+    name: Release-admission unit tests
+    # The committed fixtures create temporary directories under /private/tmp.
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+      - run: python3 -B -m unittest discover -s scripts/db/release-admission/tests

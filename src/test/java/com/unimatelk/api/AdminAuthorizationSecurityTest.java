@@ -157,6 +157,69 @@ class AdminAuthorizationSecurityTest {
     }
 
     @Test
+    void deletedUserIsVisibleAsHistoryButBothMutationsAreRejected() throws Exception {
+        var session = login(account(5L, "ADMIN"));
+        var tombstone = new AppUser();
+        tombstone.setId(42L);
+        tombstone.setName("Deleted account");
+        tombstone.setRole("STUDENT");
+        tombstone.setStatus("DELETED");
+        tombstone.setAuthProvider(null);
+        when(users.findById(42L)).thenReturn(Optional.of(tombstone));
+        when(users.lockById(42L)).thenReturn(Optional.of(tombstone));
+        when(users.searchForAdministration(eq(""), eq("DELETED"), isNull(), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(tombstone)));
+
+        mvc.perform(get("/api/admin/users").param("status", "DELETED").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].status").value("DELETED"));
+        mvc.perform(get("/api/admin/users/42").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DELETED"))
+                .andExpect(jsonPath("$.meetsAdminMembershipRequirements").value(false));
+
+        clearInvocations(users);
+        mvc.perform(roleUpdate("ADMIN").session(session))
+                .andExpect(status().isConflict())
+                .andExpect(content().json("{\"code\":\"ACCOUNT_DELETED\"}", org.springframework.test.json.JsonCompareMode.STRICT));
+        mvc.perform(patch("/api/admin/users/42/status").session(session).with(csrf())
+                        .contentType(APPLICATION_JSON).content("{\"status\":\"ACTIVE\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ACCOUNT_DELETED"));
+        verify(users, never()).save(any());
+        verify(users, never()).saveAndFlush(any());
+        assertEquals("DELETED", tombstone.getStatus());
+        assertEquals("STUDENT", tombstone.getRole());
+    }
+
+    @Test
+    void administratorGrantUsesTheSameEligibilityAsTheDirectory() throws Exception {
+        var session = login(account(5L, "ADMIN"));
+        var target = account(42L, "STUDENT");
+        when(users.findById(42L)).thenReturn(Optional.of(target));
+        when(users.lockById(42L)).thenReturn(Optional.of(target));
+
+        mvc.perform(get("/api/admin/users/42").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.meetsAdminMembershipRequirements").value(true))
+                .andExpect(jsonPath("$.eligibleForAdminAccess").value(false));
+
+        target.setAuthProvider("GOOGLE");
+        target.setPasswordHash(null);
+        mvc.perform(get("/api/admin/users/42").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.authProvider").value("GOOGLE"))
+                .andExpect(jsonPath("$.meetsAdminMembershipRequirements").value(false));
+        clearInvocations(users);
+        mvc.perform(roleUpdate("ADMIN").session(session))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ADMIN_MEMBERSHIP_INELIGIBLE"))
+                .andExpect(jsonPath("$.message").doesNotHaveJsonPath());
+        verify(users, never()).saveAndFlush(any());
+        assertEquals("STUDENT", target.getRole());
+    }
+
+    @Test
     void staleLocalCredentialVersionCannotAuthorizeAdminOperations() throws Exception {
         var admin = account(41L, "ADMIN");
         var session = login(admin);

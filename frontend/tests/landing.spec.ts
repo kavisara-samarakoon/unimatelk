@@ -697,3 +697,38 @@ for (const authenticated of [true, false]) {
     }
   })
 }
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`P07 landing accent stays solid with and without the wave in ${theme}`, async ({ page }) => {
+    await page.addInitScript(t => localStorage.setItem('unimatelk-theme', t), theme)
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.goto('/welcome/')
+    const heading = page.locator('#coast-title')
+    const accent = heading.locator('span')
+    await expect(heading).toHaveCSS('animation-name', 'coast-sea-wave')
+    await expect(accent).toHaveText('university roommate.')
+    for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+      await page.emulateMedia({ reducedMotion })
+      if (reducedMotion === 'reduce') await expect(heading).toHaveCSS('animation-name', 'none')
+      for (const width of [320, 1440]) {
+        await page.setViewportSize({ width, height: 800 })
+        await expect(accent).toBeInViewport({ ratio: 1 })
+        const [fill, color] = await accent.evaluate(el => {
+          const style = getComputedStyle(el)
+          return [style.webkitTextFillColor, style.color]
+        })
+        expect(fill).toBe(color)
+        expect(fill).not.toBe('rgba(0, 0, 0, 0)')
+      }
+    }
+    await page.evaluate(() => localStorage.setItem('unimatelk-interface-animations', 'off'))
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.reload()
+    await expect(page.locator('html')).toHaveAttribute('data-interface-motion', 'off')
+    await expect(heading).toHaveCSS('animation-name', 'none')
+    await expect(accent).toBeInViewport({ ratio: 1 })
+    expect(await accent.evaluate(el => getComputedStyle(el).webkitTextFillColor)).toBe(
+      await accent.evaluate(el => getComputedStyle(el).color),
+    )
+  })
+}

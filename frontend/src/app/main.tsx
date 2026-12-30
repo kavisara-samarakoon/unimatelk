@@ -10,6 +10,7 @@ import '../styles/living-interface.css'
 import '../styles/premium-motion.css'
 import '../styles/motion-accessibility.css'
 import { MessageComposerProvider } from '../lib/messageComposer'
+import { ChatWorkspaceProvider } from '../lib/chatWorkspace'
 import { RequireAuth, SessionProvider } from '../lib/session'
 import { ConnectionsPage } from '../pages/ConnectionsPage'
 import { DashboardPage } from '../pages/DashboardPage'
@@ -54,30 +55,32 @@ createRoot(document.getElementById('root')!).render(
       <SessionProvider>
         <ProfileDraftProvider>
           <MessageComposerProvider>
-            <Suspense fallback={<main className="app-main" role="status">Loading page…</main>}>
-              <Routes>
-                <Route index element={<LandingPage />} />
-                <Route path="/signin" element={<SignInPage />} />
-                <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-                <Route path="/reset-password" element={<ResetPasswordPage />} />
-                <Route path="/register" element={<RegisterPage />} />
-                <Route path="/onboarding" element={<RequireAuth><OnboardingPage /></RequireAuth>} />
-                <Route path="/dashboard" element={<RequireAuth><DashboardPage /></RequireAuth>} />
-                <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
-                <Route path="/preferences" element={<RequireAuth><PreferencesPage /></RequireAuth>} />
-                <Route path="/discover" element={<RequireAuth><DiscoverPage /></RequireAuth>} />
-                <Route path="/friends" element={<RequireAuth><ConnectionsPage /></RequireAuth>} />
-                <Route path="/requests" element={<RequireAuth><ConnectionsPage /></RequireAuth>} />
-                <Route path="/messages" element={<RequireAuth><MessagesPage /></RequireAuth>} />
-                <Route path="/messages/:roomId" element={<RequireAuth><MessagesPage /></RequireAuth>} />
-                <Route path="/notifications" element={<RequireAuth><NotificationsPage /></RequireAuth>} />
-                <Route path="/safety" element={<RequireAuth><SafetyPage /></RequireAuth>} />
-                <Route path="/staff-security" element={<RequireAuth><StaffSecurityPage /></RequireAuth>} />
-                <Route path="/admin" element={<RequireAuth><AdminPage /></RequireAuth>} />
-                <Route path="/people/:userId" element={<RequireAuth><PublicProfilePage /></RequireAuth>} />
-                <Route path="*" element={<NotFoundPage />} />
-              </Routes>
-            </Suspense>
+            <ChatWorkspaceProvider>
+              <Suspense fallback={<main className="app-main" role="status">Loading page…</main>}>
+                <Routes>
+                  <Route index element={<LandingPage />} />
+                  <Route path="/signin" element={<SignInPage />} />
+                  <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                  <Route path="/reset-password" element={<ResetPasswordPage />} />
+                  <Route path="/register" element={<RegisterPage />} />
+                  <Route path="/onboarding" element={<RequireAuth><OnboardingPage /></RequireAuth>} />
+                  <Route path="/dashboard" element={<RequireAuth><DashboardPage /></RequireAuth>} />
+                  <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
+                  <Route path="/preferences" element={<RequireAuth><PreferencesPage /></RequireAuth>} />
+                  <Route path="/discover" element={<RequireAuth><DiscoverPage /></RequireAuth>} />
+                  <Route path="/friends" element={<RequireAuth><ConnectionsPage /></RequireAuth>} />
+                  <Route path="/requests" element={<RequireAuth><ConnectionsPage /></RequireAuth>} />
+                  <Route path="/messages" element={<RequireAuth><MessagesPage /></RequireAuth>} />
+                  <Route path="/messages/:roomId" element={<RequireAuth><MessagesPage /></RequireAuth>} />
+                  <Route path="/notifications" element={<RequireAuth><NotificationsPage /></RequireAuth>} />
+                  <Route path="/safety" element={<RequireAuth><SafetyPage /></RequireAuth>} />
+                  <Route path="/staff-security" element={<RequireAuth><StaffSecurityPage /></RequireAuth>} />
+                  <Route path="/admin" element={<RequireAuth><AdminPage /></RequireAuth>} />
+                  <Route path="/people/:userId" element={<RequireAuth><PublicProfilePage /></RequireAuth>} />
+                  <Route path="*" element={<NotFoundPage />} />
+                </Routes>
+              </Suspense>
+            </ChatWorkspaceProvider>
           </MessageComposerProvider>
         </ProfileDraftProvider>
       </SessionProvider>

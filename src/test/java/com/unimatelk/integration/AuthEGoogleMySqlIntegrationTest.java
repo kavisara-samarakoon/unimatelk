@@ -13,13 +13,18 @@ import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import com.unimatelk.config.AppProps;
+import com.unimatelk.config.LoopbackGoogleTokenRevocation;
 import com.unimatelk.identity.VerificationMailer;
 import com.unimatelk.security.GoogleAccountPrincipal;
+import com.unimatelk.security.StudentSessions;
 import com.unimatelk.service.CurrentUserService;
 import com.unimatelk.support.TestAccountSessions;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -27,13 +32,16 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.flyway.autoconfigure.FlywayMigrationStrategy;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextImpl;
+import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
@@ -45,16 +53,23 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.util.UriComponentsBuilder;
 import org.springframework.web.util.UriUtils;
+import tools.jackson.databind.json.JsonMapper;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Instant;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
@@ -63,6 +78,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static com.unimatelk.security.GoogleAccountPrincipal.ISSUER;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -78,7 +94,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup;
 
-@SpringBootTest(properties = {
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "server.address=127.0.0.1", "server.servlet.session.cookie.secure=true",
         "app.identity.mode=enforcing", "app.identity.base-url=https://app.example.invalid",
         "app.approved-admin-account-ids=195002",
         "app.identity.reenrollment.active-key=1",
@@ -88,9 +105,13 @@ import static org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppC
 @ContextConfiguration(initializers = B02MySqlIntegrationTest.DisposableDatabaseGuard.class)
 @EnabledIfEnvironmentVariable(named = "UNIMATELK_DISPOSABLE_MYSQL_TEST", matches = "true")
 @EnabledIfEnvironmentVariable(named = "UNIMATELK_AUTHE_GOOGLE_TEST", matches = "true")
-@Import({AuthEGoogleMySqlIntegrationTest.Fixture.class, StaffMfaTestFixtures.VerifiedFactors.class})
+@Import({AuthEGoogleMySqlIntegrationTest.Fixture.class, StaffMfaTestFixtures.VerifiedFactors.class,
+        LoopbackGoogleTokenRevocation.class})
 @DirtiesContext
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class AuthEGoogleMySqlIntegrationTest {
+    private static final AtomicReference<Instant> SESSION_TIME = new AtomicReference<>(Instant.now());
+    private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String START = "/oauth2/authorization/google";
     private static final String CALLBACK = "/login/oauth2/code/google";
     private static final String RESULT = "/welcome/signin?google=";
@@ -121,9 +142,23 @@ class AuthEGoogleMySqlIntegrationTest {
             };
         }
 
+        @Bean @Primary
+        StudentSessions timedStudentSessions() {
+            return new StudentSessions(new Clock() {
+                @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+                @Override public Clock withZone(ZoneId zone) { return Clock.fixed(instant(), zone); }
+                @Override public Instant instant() { return SESSION_TIME.get(); }
+            });
+        }
+
         @Bean(destroyMethod = "close")
         LocalOidc localOidc() throws Exception {
             return new LocalOidc();
+        }
+
+        @Bean
+        URI googleRevocationEndpoint(LocalOidc provider) {
+            return provider.revocationEndpoint();
         }
 
         @Bean
@@ -132,18 +167,24 @@ class AuthEGoogleMySqlIntegrationTest {
         }
     }
 
+    @LocalServerPort int port;
     @Autowired WebApplicationContext context;
     @Autowired JdbcTemplate jdbc;
     @Autowired LocalOidc provider;
     @Autowired AppProps appProps;
     @Autowired CurrentUserService currentUser;
+    @Autowired OAuth2AuthorizedClientService authorizedClients;
     @MockitoBean(name = "verificationMailer") VerificationMailer verificationMailer;
     @MockitoBean(name = "accountDeletionClock") Clock deletionClock;
     private MockMvc mvc;
 
     @BeforeEach
     void setup() {
+        SESSION_TIME.set(Instant.now());
         mvc = webAppContextSetup(context).apply(springSecurity()).build();
+        provider.revokedTokens.clear();
+        provider.revocationStatus = 200;
+        provider.issueRefreshToken = false;
         when(deletionClock.instant()).thenAnswer(call -> Instant.now());
         when(deletionClock.millis()).thenAnswer(call -> System.currentTimeMillis());
     }
@@ -151,6 +192,97 @@ class AuthEGoogleMySqlIntegrationTest {
     @AfterAll
     static void cleanupMedia() throws Exception {
         B02MySqlIntegrationTest.cleanupUploadsDir();
+    }
+
+    // MockMvc csrf() decorates the shared filter repository. Exercise the real HTTP filter first.
+    @Order(1)
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void studentCookieSurvivesAClientRestartButExpiresAtThirtyDays(boolean google) throws Exception {
+        Instant issuedAt = SESSION_TIME.get();
+        var email = "persist-" + UUID.randomUUID() + "@gmail.com";
+        String previousCookie;
+        String authenticatedCookie;
+        try (var browser = HttpClient.newHttpClient()) {
+            // An OAuth state request gives us a pre-login session for both flows.
+            var start = exchange(browser, START, null, null, null);
+            assertEquals(302, start.statusCode());
+            previousCookie = sessionCookie(start);
+            HttpResponse<String> signedIn;
+            if (google) {
+                var parameters = UriComponentsBuilder.fromUriString(start.headers().firstValue("Location").orElseThrow())
+                        .build().getQueryParams();
+                var code = provider.issue(UUID.randomUUID().toString(), email, null, true, parameters.getFirst("nonce"));
+                signedIn = exchange(browser, CALLBACK + "?state=" + parameters.getFirst("state") + "&code=" + code,
+                        previousCookie, null, null);
+                assertEquals(302, signedIn.statusCode());
+                assertTrue(signedIn.headers().firstValue("Location").orElseThrow().endsWith(RESULT + "success"));
+                assertNotNull(provider.revokedTokens.poll(5, TimeUnit.SECONDS));
+            } else {
+                String password = "Synthetic-local-student-password!";
+                jdbc.update("""
+                        INSERT INTO users (email,name,role,status,auth_provider,password_hash,
+                                           verified_email,email_verified_at,email_verification_method)
+                        VALUES (?,'Login persistence fixture','STUDENT','ACTIVE','LOCAL',?,? ,UTC_TIMESTAMP(3),'MAILBOX')
+                        """, email, new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder().encode(password), email);
+                var csrf = exchange(browser, "/api/csrf", previousCookie, null, null);
+                assertEquals(200, csrf.statusCode());
+                String csrfCookie = cookieHeader(csrf, "XSRF-TOKEN").split(";", 2)[0];
+                var token = JSON.readTree(csrf.body()).get("token").asString();
+                signedIn = exchange(browser, "/api/auth/login", previousCookie + "; " + csrfCookie, token,
+                        "{\"email\":\"%s\",\"password\":\"%s\"}".formatted(email, password));
+                assertEquals(200, signedIn.statusCode());
+            }
+            String cookie = cookieHeader(signedIn, "JSESSIONID");
+            assertTrue(cookie.contains("Max-Age=2592000"), "persistent lifetime");
+            assertTrue(cookie.contains("; Secure"), "secure transport");
+            assertTrue(cookie.contains("; HttpOnly"), "no JavaScript access");
+            assertTrue(cookie.contains("SameSite=Lax"), "same-site policy");
+            assertEquals(1, signedIn.headers().allValues("Set-Cookie").stream()
+                    .filter(value -> value.startsWith("JSESSIONID=")).count());
+            authenticatedCookie = sessionCookie(signedIn);
+            assertNotEquals(previousCookie, authenticatedCookie);
+        }
+
+        // Carry only the persistent cookie into a fresh client, with no credentials or provider token.
+        try (var reopened = HttpClient.newHttpClient()) {
+            var resumed = exchange(reopened, "/api/me", authenticatedCookie, null, null);
+            assertEquals(200, resumed.statusCode());
+            assertEquals(email, JSON.readTree(resumed.body()).get("email").asString());
+            var identity = exchange(reopened, "/api/users/me/public-id", authenticatedCookie, null, null);
+            assertEquals(200, identity.statusCode());
+            assertTrue(JSON.readTree(identity.body()).get("publicId").asString().matches("ULK(?:-[0-9A-F]{4}){5}"));
+            assertTrue(resumed.headers().allValues("Set-Cookie").stream()
+                    .noneMatch(value -> value.startsWith("JSESSIONID=")));
+            assertEquals(401, exchange(reopened, "/api/me", previousCookie, null, null).statusCode());
+            SESSION_TIME.set(issuedAt.plus(Duration.ofDays(30)).minusSeconds(1));
+            assertEquals(200, exchange(reopened, "/api/me", authenticatedCookie, null, null).statusCode());
+            SESSION_TIME.set(issuedAt.plus(Duration.ofDays(30)));
+            assertEquals(401, exchange(reopened, "/api/me", authenticatedCookie, null, null).statusCode());
+            assertEquals(401, exchange(reopened, "/api/me", authenticatedCookie, null, null).statusCode());
+        }
+    }
+
+    private HttpResponse<String> exchange(HttpClient client, String path, String cookie, String csrf, String body)
+            throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(10));
+        if (cookie != null) request.header("Cookie", cookie);
+        if (csrf != null) request.header("X-XSRF-TOKEN", csrf);
+        if (body != null) request.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static String cookieHeader(HttpResponse<?> response, String name) {
+        return response.headers().allValues("Set-Cookie").stream()
+                .filter(value -> value.startsWith(name + "=")).findFirst()
+                .orElseThrow(() -> new AssertionError("Missing " + name + " on HTTP " + response.statusCode()
+                        + " (cookie names: " + response.headers().allValues("Set-Cookie").stream()
+                        .map(value -> value.split("=", 2)[0]).toList() + ")"));
+    }
+
+    private static String sessionCookie(HttpResponse<?> response) {
+        return cookieHeader(response, "JSESSIONID").split(";", 2)[0];
     }
 
     @ParameterizedTest
@@ -406,6 +538,28 @@ class AuthEGoogleMySqlIntegrationTest {
     }
 
     @Test
+    void unsuccessfulRevocationStopsSignInBeforeCreatingAnAccount() throws Exception {
+        String subject = UUID.randomUUID().toString();
+        String email = "revoke-" + subject + "@gmail.com";
+        provider.revocationStatus = 503;
+        var attempt = begin(null);
+        var rejected = callback(attempt, subject, email, null, true, attempt.nonce());
+        assertEquals(RESULT + "failed", rejected.getResponse().getRedirectedUrl());
+        assertNull(attempt.session().getAttribute(SPRING_SECURITY_CONTEXT_KEY));
+        assertEquals(0, count("SELECT COUNT(*) FROM users WHERE google_subject=?", subject));
+        assertEquals(List.of("token=fixture-access%2B%26"), List.copyOf(provider.revokedTokens));
+        assertNull(authorizedClients.loadAuthorizedClient("google", subject));
+
+        provider.revocationStatus = 200;
+        provider.issueRefreshToken = true;
+        var retry = googleStudent(subject, email);
+        assertEquals(subject, principal(retry).getSubject());
+        assertEquals(List.of("token=fixture-access%2B%26", "token=fixture-refresh"),
+                List.copyOf(provider.revokedTokens));
+        assertNull(authorizedClients.loadAuthorizedClient("google", subject));
+    }
+
+    @Test
     void googleDeletionBindsMailboxProofToInitiatingSessionAndInvalidatesOrdinarySignIn() throws Exception {
         String subject = UUID.randomUUID().toString();
         String email = "close-" + subject + "@gmail.com";
@@ -413,6 +567,8 @@ class AuthEGoogleMySqlIntegrationTest {
         var peer = googleStudent(subject, email);
         var outsider = googleStudent(UUID.randomUUID().toString(), "outside-" + subject + "@gmail.com");
         long id = principal(first).accountId();
+        assertEquals(3, provider.revokedTokens.size());
+        assertNull(authorizedClients.loadAuthorizedClient("google", subject));
         var priorSignIn = begin(null);
         mvc.perform(post(DELETE_GOOGLE + "/request").session(first.session()).contentType("application/json")
                 .content("{\"acknowledgement\":\"DELETE\"}")).andExpect(status().isForbidden());
@@ -427,6 +583,8 @@ class AuthEGoogleMySqlIntegrationTest {
         confirmDeletion(first, token.substring(4), 400);
         assertEquals(1, count("SELECT COUNT(*) FROM users WHERE id=? AND status='ACTIVE'", id));
         confirmDeletion(first, token, 204);
+        assertEquals(3, provider.revokedTokens.size());
+        assertNull(authorizedClients.loadAuthorizedClient("google", subject));
         assertTrue(first.session().isInvalid());
         mvc.perform(get("/api/me").session(peer.session())).andExpect(status().isUnauthorized());
         assertEquals(1, count("""
@@ -568,10 +726,23 @@ class AuthEGoogleMySqlIntegrationTest {
         private final HttpServer server;
         private final RSAKey key = new RSAKeyGenerator(2048).keyID("fixture").generate();
         private final ConcurrentHashMap<String, String> codes = new ConcurrentHashMap<>();
+        private final LinkedBlockingQueue<String> revokedTokens = new LinkedBlockingQueue<>();
+        private volatile int revocationStatus = 200;
+        private volatile boolean issueRefreshToken;
 
         LocalOidc() throws Exception {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/jwks", exchange -> json(exchange, 200, new JWKSet(key.toPublicJWK()).toString()));
+            server.createContext("/revoke", exchange -> {
+                String form = new String(exchange.getRequestBody().readAllBytes(), UTF_8);
+                if (!"POST".equals(exchange.getRequestMethod()) || exchange.getRequestURI().getRawQuery() != null
+                        || !"application/x-www-form-urlencoded".equals(exchange.getRequestHeaders().getFirst("Content-Type"))) {
+                    json(exchange, 400, "{\"error\":\"invalid_request\"}");
+                    return;
+                }
+                revokedTokens.add(form);
+                json(exchange, revocationStatus, "{}");
+            });
             server.createContext("/token", exchange -> {
                 String form = new String(exchange.getRequestBody().readAllBytes(), UTF_8);
                 String code = Arrays.stream(form.split("&")).filter(field -> field.startsWith("code="))
@@ -581,11 +752,16 @@ class AuthEGoogleMySqlIntegrationTest {
                     json(exchange, 400, "{\"error\":\"invalid_grant\"}");
                     return;
                 }
+                String refresh = issueRefreshToken ? ",\"refresh_token\":\"fixture-refresh\"" : "";
                 json(exchange, 200, """
-                        {"access_token":"fixture-access","token_type":"Bearer","expires_in":300,"id_token":"%s"}
-                        """.formatted(jwt));
+                        {"access_token":"fixture-access+&","token_type":"Bearer","expires_in":300,"id_token":"%s"%s}
+                        """.formatted(jwt, refresh));
             });
             server.start();
+        }
+
+        URI revocationEndpoint() {
+            return URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/revoke");
         }
 
         ClientRegistration registration(String id) {

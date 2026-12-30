@@ -1,6 +1,8 @@
 package com.unimatelk.domain;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.Generated;
+import org.hibernate.generator.EventType;
 
 import java.time.Instant;
 
@@ -31,7 +33,13 @@ public class Message {
     @Column(name = "attachment_url", length = 600)
     private String attachmentUrl;
 
-    @Column(name = "created_at", nullable = false)
+    @Column(name = "reply_to_message_id")
+    private Long replyToMessageId;
+
+    // MySQL already owns the default timestamp. Do not reinterpret a JVM timestamp in
+    // the JDBC connection's wall-clock zone on insert.
+    @Generated(event = EventType.INSERT)
+    @Column(name = "created_at", nullable = false, insertable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
     public Long getId() { return id; }
@@ -50,6 +58,11 @@ public class Message {
 
     public String getAttachmentUrl() { return attachmentUrl; }
     public void setAttachmentUrl(String attachmentUrl) { this.attachmentUrl = attachmentUrl; }
+
+    public Long getReplyToMessageId() { return replyToMessageId; }
+    public void setReplyToMessageId(Long id) { this.replyToMessageId = id; }
+
+    public boolean isDeleted() { return "DELETED".equals(type); }
 
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }

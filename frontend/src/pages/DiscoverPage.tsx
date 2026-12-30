@@ -6,7 +6,9 @@ import { AppShell } from '../components/AppShell'
 import { FlowIcon } from '../components/FlowIcon'
 import { matchCoverageLabel, matchScoreLabel } from '../lib/matchComparison'
 import { safeAvatarUrl } from '../lib/media'
+import { useProfileDraftStore } from '../lib/profileDraft'
 import { useTheme } from '../lib/theme'
+import { FindFriendsPanel } from './FindFriendsPanel'
 import '../styles/social-gallery.css'
 import { ModalDialog, StatusBanner } from '../components/ui'
 import {
@@ -73,7 +75,7 @@ function FilterFields({ draft, campus, onChange, keyword = false }: {
         onChange={e => onChange({ ...draft, keyword: e.target.value })} /></span>
     </label>}
     <label className="gallery-field">
-      <GalleryIcon name="campus" /><span><strong>Campus</strong><input placeholder={campus ?? 'Any saved campus'} value={draft.campus}
+      <GalleryIcon name="campus" /><span><strong>Campus</strong><input placeholder={draft.keyword.trim() ? 'Any campus' : campus ?? 'Any campus'} value={draft.campus}
         onChange={e => onChange({ ...draft, campus: e.target.value })} /></span>
     </label>
     <label className="gallery-field">
@@ -182,6 +184,31 @@ function GalleryPortrait({ candidate }: { candidate: MatchCard }) {
 }
 
 export function DiscoverPage() {
+  const [params] = useSearchParams()
+  return params.get('view') === 'friends' ? <FindFriendsPage /> : <RoommateDiscovery />
+}
+
+function FindFriendsPage() {
+  return <AppShell title="Find friends" hidePageHeading>
+    <div className="social-gallery">
+      <Courtyard />
+      <div className="gallery-content">
+        <header className="gallery-hero">
+          <div className="gallery-hero-copy">
+            <p>Discover</p>
+            <h1>Find friends<span>.</span></h1>
+            <div>Find someone by name, keyword or their UniMateLK ID.</div>
+          </div>
+          <Link to="/discover" className="gallery-preferences">Discover roommates</Link>
+        </header>
+        <FindFriendsPanel />
+      </div>
+    </div>
+  </AppShell>
+}
+
+function RoommateDiscovery() {
+  const profileStore = useProfileDraftStore()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
 
@@ -222,12 +249,12 @@ export function DiscoverPage() {
 
   useEffect(() => {
     const controller = new AbortController()
-    api.myProfile(controller.signal).then(
+    profileStore.loadProfile().then(
       data => { if (!controller.signal.aborted) setProfile(data) },
       () => { if (!controller.signal.aborted) setProfile(null) },
     )
     return () => controller.abort()
-  }, [])
+  }, [profileStore])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -387,7 +414,10 @@ export function DiscoverPage() {
               <h1>Find your<br />kind of people<span>.</span></h1>
               <div>Discover compatible roommates for university life.</div>
             </div>
-            <Link to="/preferences" className="gallery-preferences"><GalleryIcon name="filters" />Adjust preferences</Link>
+            <div className="gallery-discovery-actions">
+              <Link to="/discover?view=friends" className="gallery-preferences">Find friends</Link>
+              <Link to="/preferences" className="gallery-preferences"><GalleryIcon name="filters" />Adjust preferences</Link>
+            </div>
           </header>
 
           {!feed?.roommateSearchPaused && <FilterBar key={queryKey} applied={applied} campus={profile?.campus?.trim() || null}
@@ -479,7 +509,7 @@ export function DiscoverPage() {
                               : relation === 'INCOMING_PENDING' ? <Link className="gallery-quiet" to="/requests">Respond</Link>
                                 : relation === 'OUTGOING_PENDING' ? <span>Requested</span>
                                   : <button type="button" className="gallery-quiet gallery-request" disabled={sending}
-                                    aria-label={sending ? 'Sending roommate request' : 'Send roommate request'}
+                                    aria-label={sending ? 'Sending… Roommate request' : 'Send request to be roommates'}
                                     onClick={() => void handleSendRequest(candidate)}>{sending ? 'Sending…' : 'Send request'}</button>}
                       </div>
                     </div>

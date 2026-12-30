@@ -278,6 +278,7 @@ export function DashboardPage() {
 }
 
 function Dashboard({ firstName }: { firstName?: string }) {
+  const profileStore = useProfileDraftStore()
   const libraryPhoto = useRef<HTMLImageElement>(null)
   const navigate = useNavigate()
   const [summary, setSummary] = useState<Summary | null>(null)
@@ -294,7 +295,7 @@ function Dashboard({ firstName }: { firstName?: string }) {
     const controller = new AbortController()
     const signal = controller.signal
     void Promise.allSettled([
-      api.myProfile(signal), api.matchFeed({ page: 0, size: RECOMMENDATION_LIMIT }, signal),
+      profileStore.loadProfile(), api.matchFeed({ page: 0, size: RECOMMENDATION_LIMIT }, signal),
       api.incomingRequests(signal), api.outgoingRequests(signal), api.chatRooms(signal),
     ] as const).then(results => {
       if (signal.aborted) return
@@ -315,7 +316,7 @@ function Dashboard({ firstName }: { firstName?: string }) {
       setSettledAttempt(attempt)
     })
     return () => controller.abort()
-  }, [attempt, navigate])
+  }, [attempt, navigate, profileStore])
 
   useEffect(() => {
     if (settledAttempt !== attempt) return

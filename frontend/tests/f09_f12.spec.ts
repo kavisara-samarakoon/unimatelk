@@ -35,6 +35,7 @@ async function setupFullMockStack(
   opts: {
     approvedAdmin?: boolean
     mainAdmin?: boolean
+    staffMfa?: boolean
     sessionStatus?: 200 | 401
     rejectNextWs?: boolean
     holdMessagesFetch?: Promise<void>
@@ -57,6 +58,7 @@ async function setupFullMockStack(
     role: approvedAdmin ? (opts.mainAdmin ? 'MAIN_ADMIN' : 'ADMIN') : 'STUDENT',
     status: 'ACTIVE' as const,
     approvedAdmin,
+    staffMfa: opts.staffMfa ?? false,
   }
 
   let incoming = [
@@ -223,12 +225,20 @@ async function setupFullMockStack(
 
   function broadcast(message: ChatMessageDto) {
     const destination = '/topic/rooms/' + message.roomId
-    activeWs?.send(stompFrame('MESSAGE', {
-      subscription: subscriptions.get(destination) ?? 'sub-0',
+    const roomSubscription = subscriptions.get(destination)
+    if (roomSubscription) activeWs?.send(stompFrame('MESSAGE', {
+      subscription: roomSubscription,
       destination,
       'message-id': 'm-' + message.id,
       'content-type': 'application/json',
     }, JSON.stringify(message)))
+    const inbox = [...subscriptions].find(([topic]) => topic.startsWith('/topic/chat-inbox/'))
+    if (inbox) activeWs?.send(stompFrame('MESSAGE', {
+      subscription: inbox[1],
+      destination: inbox[0],
+      'message-id': 'inbox-' + message.id,
+      'content-type': 'application/json',
+    }, JSON.stringify({ event: 'INBOX_MESSAGE', roomId: message.roomId, messageId: message.id })))
   }
 
   await page.routeWebSocket(/\/ws\/websocket$/, (ws) => {
@@ -251,7 +261,7 @@ async function setupFullMockStack(
         if (idMatch?.[1] && destMatch?.[1]) subscriptions.set(destMatch[1], idMatch[1])
         if (destMatch?.[1]) subscribedDestinations.push(destMatch[1])
         const receipt = /^receipt:([^\n]+)/m.exec(text)?.[1]
-        if (!opts.manualReceipts && receipt && receipt === idMatch?.[1]) {
+        if (receipt && receipt === idMatch?.[1] && (!opts.manualReceipts || receipt.startsWith('inbox-'))) {
           ws.send(stompFrame('RECEIPT', { 'receipt-id': receipt }))
         }
       } else if (text.startsWith('UNSUBSCRIBE')) {
@@ -497,7 +507,11 @@ async function setupFullMockStack(
     isSubscribed: (roomId: number) => subscriptions.has('/topic/rooms/' + roomId),
     subscription: (roomId: number) => subscriptions.get('/topic/rooms/' + roomId),
     receipt: (id: string) => activeWs?.send(stompFrame('RECEIPT', { 'receipt-id': id })),
-    getWsStats: () => ({ wsConnections, wsClosedCleanly, subscribedDestinations, unsubscribedIds }),
+    getWsStats: () => ({ wsConnections, wsClosedCleanly,
+      subscribedDestinations: subscribedDestinations.filter(topic => topic.startsWith('/topic/rooms/')),
+      inboxSubscriptions: subscribedDestinations.filter(topic => topic.startsWith('/topic/chat-inbox/')),
+      unsubscribedIds: unsubscribedIds.filter(id => id.startsWith('room-')),
+    }),
     getTextWrites: () => [...textWrites],
   }
 }
@@ -629,17 +643,30 @@ test('Administrative user pagination resets to the first page when filters chang
     const params = new URL(route.request().url()).searchParams
     seen.push({ page: params.get('page'), status: params.get('status') })
     const current = Number(params.get('page'))
+    const tombstones = Array.from({ length: 20 }, (_, id) => ({
+      id: id + 50, name: 'Closed account', email: null, role: 'STUDENT', status: 'DELETED',
+      authProvider: null, meetsAdminMembershipRequirements: false,
+    }))
+    const banned = {
+      id: 80, name: 'Restricted account', email: 'restricted@example.invalid', role: 'STUDENT', status: 'BANNED',
+      authProvider: 'LOCAL', meetsAdminMembershipRequirements: false,
+    }
+    const accounts = params.has('status') ? [banned] : [...tombstones, banned]
     return route.fulfill({ json: {
-      items: [], page: current, size: 20, totalItems: 21, totalPages: 2,
+      items: accounts.slice(current * 20, (current + 1) * 20), page: current, size: 20,
+      totalItems: accounts.length, totalPages: Math.ceil(accounts.length / 20),
     } })
   })
   await page.goto('/welcome/admin?tab=users')
-  await expect(page.getByText('Page 1 (21 total)')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'No visible accounts on this page' })).toBeVisible()
+  await expect(page.getByText('Page 1', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Next' }).click()
-  await expect(page.getByText('Page 2 (21 total)')).toBeVisible()
+  await expect(page.getByText('Page 2', { exact: true })).toBeVisible()
+  await expect(page.getByText('Restricted account', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Next' })).toBeDisabled()
   await page.getByLabel('Filter by status').selectOption('BANNED')
-  await expect(page.getByText('Page 1 (21 total)')).toBeVisible()
+  await expect(page.getByText('Restricted account', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(0)
   expect(seen).toEqual([
     { page: '0', status: null },
     { page: '1', status: null },
@@ -652,6 +679,7 @@ test('Administrative directory refreshes filtered pagination after status and ro
   const directory = Array.from({ length: 21 }, (_, i) => ({
     id: 100 + i, name: `Fixture account ${i + 1}`, email: `fixture${i + 1}@example.invalid`,
     role: 'STUDENT', status: 'ACTIVE', authProvider: 'LOCAL', eligibleForAdminAccess: false,
+    meetsAdminMembershipRequirements: true,
   }))
   const requests: Array<[string, string, number, number]> = []
   await page.route('**/api/admin/users?*', route => {
@@ -672,7 +700,9 @@ test('Administrative directory refreshes filtered pagination after status and ro
     const body = route.request().postDataJSON()
     if (new URL(route.request().url()).pathname.endsWith('/status')) last.status = body.status
     else last.role = body.role
-    return route.fulfill({ json: { ok: true, eligibleForAdminAccess: false } })
+    return route.fulfill({ json: {
+      ok: true, eligibleForAdminAccess: false, meetsAdminMembershipRequirements: last.status === 'ACTIVE',
+    } })
   })
 
   await page.goto('/welcome/admin?tab=users')
@@ -707,7 +737,8 @@ test('Administrative mutation refresh uses the latest filters and offers retry o
   let failRefresh = true
   let bannedReads = 0
   const target = { id: 120, name: 'Original filter account', email: 'original@example.invalid',
-    role: 'STUDENT', status: 'ACTIVE', authProvider: 'LOCAL', eligibleForAdminAccess: false }
+    role: 'STUDENT', status: 'ACTIVE', authProvider: 'LOCAL', eligibleForAdminAccess: false,
+    meetsAdminMembershipRequirements: true }
   const other = { ...target, id: 121, name: 'Current filter account', email: 'current@example.invalid', status: 'BANNED' }
   await page.route('**/api/admin/users?*', route => {
     const status = new URL(route.request().url()).searchParams.get('status')
@@ -725,7 +756,7 @@ test('Administrative mutation refresh uses the latest filters and offers retry o
     began.resolve()
     await finish.promise
     committed = true
-    await route.fulfill({ json: { ok: true, eligibleForAdminAccess: false } })
+    await route.fulfill({ json: { ok: true, eligibleForAdminAccess: false, meetsAdminMembershipRequirements: true } })
   })
 
   await page.goto('/welcome/admin?tab=users')
@@ -747,9 +778,9 @@ for (const mainAdmin of [false, true]) {
     await setupFullMockStack(page, { approvedAdmin: true, mainAdmin })
     await page.route('**/api/admin/users?*', route => route.fulfill({ json: {
       items: [
-        { id: 5, name: 'Project owner', email: 'owner@example.invalid', role: 'MAIN_ADMIN', status: 'ACTIVE', authProvider: 'LOCAL' },
-        { id: 41, name: 'Moderator', email: 'staff@example.invalid', role: 'ADMIN', status: 'ACTIVE', authProvider: 'LOCAL' },
-        { id: 42, name: 'Student', email: 'student@example.invalid', role: 'STUDENT', status: 'ACTIVE', authProvider: 'LOCAL' },
+        { id: 5, name: 'Project owner', email: 'owner@example.invalid', role: 'MAIN_ADMIN', status: 'ACTIVE', authProvider: 'LOCAL', meetsAdminMembershipRequirements: true },
+        { id: 41, name: 'Moderator', email: 'staff@example.invalid', role: 'ADMIN', status: 'ACTIVE', authProvider: 'LOCAL', meetsAdminMembershipRequirements: true },
+        { id: 42, name: 'Student', email: 'student@example.invalid', role: 'STUDENT', status: 'ACTIVE', authProvider: 'LOCAL', meetsAdminMembershipRequirements: true },
       ], page: 0, size: 20, totalItems: 3, totalPages: 1,
     } }))
     await page.goto('/welcome/admin?tab=users')
@@ -767,6 +798,123 @@ for (const mainAdmin of [false, true]) {
     }
   })
 }
+
+test('User directory hides tombstones by default and disables Google administrator grants', async ({ page }) => {
+  await setupFullMockStack(page, { approvedAdmin: true, mainAdmin: true })
+  const tombstone = {
+    id: 6, name: 'Deleted account', email: null, role: 'STUDENT', status: 'DELETED',
+    authProvider: null, meetsAdminMembershipRequirements: false,
+  }
+  const google = {
+    id: 9, name: 'Google student', email: 'google@example.invalid', role: 'STUDENT',
+    status: 'ACTIVE', authProvider: 'GOOGLE', meetsAdminMembershipRequirements: false,
+  }
+  await page.route('**/api/admin/users?*', route => {
+    const status = new URL(route.request().url()).searchParams.get('status')
+    const items = [tombstone, google].filter(account => !status || account.status === status)
+    return route.fulfill({ json: { items, page: 0, size: 20, totalItems: items.length, totalPages: 1 } })
+  })
+  await page.route('**/api/admin/users/6', route => route.fulfill({ json: tombstone }))
+
+  await page.goto('/welcome/admin?tab=users')
+  const deleted = page.getByRole('row', { name: /Deleted account/ })
+  const googleRow = page.getByRole('row', { name: /Google student/ })
+  await expect(googleRow.getByLabel('Role for google@example.invalid')).toBeDisabled()
+  await expect(googleRow.getByLabel('Role for google@example.invalid')).toHaveAccessibleDescription('Admin access requires a verified LOCAL account.')
+  await expect(googleRow.getByLabel('Status for google@example.invalid')).toBeEnabled()
+  await expect(deleted).toHaveCount(0)
+
+  await page.getByLabel('Filter by status').selectOption('DELETED')
+  await expect(googleRow).toHaveCount(0)
+  await expect(deleted.getByText('Deleted', { exact: true })).toBeVisible()
+  await expect(deleted.getByRole('combobox')).toHaveCount(0)
+  await deleted.getByRole('button', { name: 'Details' }).click()
+  const details = page.getByRole('dialog')
+  await expect(details.getByText(/Status: Deleted/)).toBeVisible()
+  await expect(details.getByRole('button', { name: 'Restore ACTIVE' })).toHaveCount(0)
+  await expect(details.getByRole('button', { name: 'Temp block' })).toHaveCount(0)
+})
+
+test('User update success dismisses after ten seconds and a replacement resets the timer', async ({ page }) => {
+  await setupFullMockStack(page, { approvedAdmin: true, mainAdmin: true })
+  await page.clock.install()
+  const account = { id: 42, name: 'Student', email: 'student@example.invalid', role: 'STUDENT', status: 'ACTIVE',
+    authProvider: 'LOCAL', meetsAdminMembershipRequirements: true }
+  await page.route('**/api/admin/users?*', route => route.fulfill({ json: {
+    items: [account], page: 0, size: 20, totalItems: 1, totalPages: 1,
+  } }))
+  await page.route('**/api/admin/users/42/role', route => {
+    account.role = route.request().postDataJSON().role
+    return route.fulfill({ json: { ok: true, meetsAdminMembershipRequirements: true } })
+  })
+  await page.route('**/api/admin/users/42/status', route => {
+    const status = route.request().postDataJSON().status
+    if (status === 'ACTIVE') return route.fulfill({ status: 409, json: { code: 'ACCOUNT_DELETED' } })
+    account.status = status
+    account.meetsAdminMembershipRequirements = false
+    return route.fulfill({ json: { ok: true, meetsAdminMembershipRequirements: false } })
+  })
+
+  await page.goto('/welcome/admin?tab=users')
+  await page.getByLabel('Role for student@example.invalid').selectOption('ADMIN')
+  const roleSuccess = page.getByRole('status').filter({ hasText: 'Updated student@example.invalid role to ADMIN.' })
+  await expect(roleSuccess).toBeVisible()
+  await page.clock.runFor(6_000)
+  await expect(roleSuccess).toBeVisible()
+
+  await page.getByLabel('Status for student@example.invalid').selectOption('BANNED')
+  const statusSuccess = page.getByRole('status').filter({ hasText: 'Updated student@example.invalid status to BANNED.' })
+  await expect(statusSuccess).toBeVisible()
+  await expect(roleSuccess).toHaveCount(0)
+  await page.clock.runFor(4_500)
+  await expect(statusSuccess).toBeVisible()
+  await page.clock.runFor(6_000)
+  await expect(statusSuccess).toHaveCount(0)
+
+  await page.getByLabel('Status for student@example.invalid').selectOption('ACTIVE')
+  const error = page.getByRole('alert').filter({ hasText: 'This account has been deleted.' })
+  await expect(error).toBeVisible()
+  await page.clock.runFor(10_500)
+  await expect(error).toBeVisible()
+})
+
+test('User role errors explain step-up and render only known conflict messages without retry', async ({ page }) => {
+  await setupFullMockStack(page, { approvedAdmin: true, mainAdmin: true, staffMfa: true })
+  const target = { id: 42, name: 'Student', email: 'student@example.invalid', role: 'STUDENT',
+    status: 'ACTIVE', authProvider: 'LOCAL', meetsAdminMembershipRequirements: true }
+  await page.route('**/api/admin/users?*', route => route.fulfill({ json: {
+    items: [target], page: 0, size: 20, totalItems: 1, totalPages: 1,
+  } }))
+  await page.route('**/api/auth/staff', route => route.fulfill({ json: {
+    configured: true, available: true, active: true, fresh: false, keys: [],
+  } }))
+  const responses = [
+    { status: 428, code: undefined },
+    { status: 409, code: 'ADMIN_MEMBERSHIP_INELIGIBLE' },
+    { status: 409, code: 'ACCOUNT_DELETED' },
+  ]
+  let submissions = 0
+  await page.route('**/api/admin/users/42/role', route => {
+    const response = responses[submissions++]
+    if (!response) throw new Error('Unexpected automatic retry')
+    return route.fulfill({ status: response.status, json: { code: response.code, message: 'Internal diagnostic' } })
+  })
+
+  await page.goto('/welcome/admin?tab=users')
+  const role = page.getByLabel('Role for student@example.invalid')
+  await role.selectOption('ADMIN')
+  await expect(page).toHaveURL(/\/welcome\/staff-security$/)
+  await expect(page.getByRole('alert')).toContainText('Sensitive-action verification is required.')
+  expect(submissions).toBe(1)
+
+  await page.goto('/welcome/admin?tab=users')
+  await role.selectOption('ADMIN')
+  await expect(page.getByRole('alert')).toContainText('Administrator membership requires an active, verified LOCAL account.')
+  await role.selectOption('ADMIN')
+  await expect(page.getByRole('alert')).toContainText('This account has been deleted.')
+  await expect(page.getByText('Internal diagnostic')).toHaveCount(0)
+  expect(submissions).toBe(3)
+})
 
 test('Command Nexus uses one route-backed section navigation on desktop and mobile', async ({ page }) => {
   await setupFullMockStack(page, { approvedAdmin: true })
@@ -1366,7 +1514,8 @@ test('F01 archived history stays read-only and never subscribes', async ({ page 
   await expect(page.getByText('Read-only conversation')).toBeVisible()
   await expect(page.getByRole('log').getByText('Older message one')).toBeVisible()
   await expect(page.getByLabel('Message text')).toHaveCount(0)
-  await expect.poll(() => stack.getWsStats().subscribedDestinations).toEqual(['/topic/rooms/502'])
+  expect(stack.getWsStats().subscribedDestinations).toEqual([])
+  await expect.poll(() => stack.getWsStats().inboxSubscriptions).toEqual(['/topic/chat-inbox/11'])
 })
 
 test('F01 blocking the active peer detaches the room despite stale inbox data', async ({ page }) => {
@@ -1914,7 +2063,7 @@ for (const initial of ['success', 'delay', 'failure', 'denied'] as const) {
     try {
       await page.setViewportSize(initial === 'success' ? { width: 390, height: 844 } : { width: 320, height: 568 })
       if (initial === 'failure') {
-        // The connection schedules an inbox refresh after 120 ms. Only the click may retry here.
+        // Control the shared inbox debounce without advancing periodic reconciliation.
         await page.clock.install({ time: new Date('2026-12-12T09:00:00Z') })
         await page.clock.pauseAt(new Date('2026-12-12T09:00:01Z'))
       }
@@ -1959,7 +2108,9 @@ for (const initial of ['success', 'delay', 'failure', 'denied'] as const) {
         await roomLink.click()
       }
       if (initial === 'failure') {
+        await page.clock.runFor(100)
         await expect(page.getByText('Could not load conversations')).toBeVisible()
+        await expect(page.getByRole('heading', { level: 1, name: 'Messages' })).toHaveCount(1)
         const retryInbox = page.getByRole('button', { name: 'Retry conversations' })
         await expect(retryInbox).toBeVisible()
         await expect(retryInbox).toBeEnabled()
@@ -1967,6 +2118,7 @@ for (const initial of ['success', 'delay', 'failure', 'denied'] as const) {
         expect(listRequests).toBe(1)
         listStatus = 200
         await retryInbox.click()
+        await page.clock.runFor(100)
         await expect(page.getByText('Could not load message history')).toBeVisible()
         await expect(retryInbox).toHaveCount(0)
         expect(listRequests).toBe(2)
@@ -2162,8 +2314,8 @@ test('live unread pulse waits for its persisted message through stale inbox read
   try {
     await page.goto('/welcome/messages/501')
     await expect(page.getByText('Live', { exact: true })).toBeVisible()
-    await expect.poll(() => stack.getWsStats().subscribedDestinations).toContain('/topic/rooms/502')
-    await expect.poll(() => inboxResponses).toBeGreaterThanOrEqual(2)
+    await expect.poll(() => stack.getWsStats().inboxSubscriptions).toContain('/topic/chat-inbox/11')
+    await expect.poll(() => inboxResponses).toBeGreaterThanOrEqual(1)
 
     delayInbox = true
     const stale = page.waitForRequest(request => new URL(request.url()).pathname === '/api/chat/rooms')
@@ -2279,3 +2431,134 @@ test('Messages restores only the first four valid unique pins for the signed-in 
   }
   await expect(page.getByRole('button', { name: 'Pin chat', exact: true })).toHaveAttribute('aria-pressed', 'false')
 })
+
+for (const width of [1440, 390]) {
+  test(`P02 chat reuses the current inbox portrait across rooms at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await setupFullMockStack(page)
+    const first = '/uploads/profiles/30/profile-101.png'
+    const replacement = '/uploads/profiles/30/profile-102.png'
+    const unavailable = '/uploads/profiles/32/profile-103.png'
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+    let portrait = first
+    await page.route('**/uploads/profiles/*/*.png', route => {
+      return new URL(route.request().url()).pathname === unavailable
+        ? route.fulfill({ status: 404 })
+        : route.fulfill({ contentType: 'image/png', body: png })
+    })
+    await page.route('**/api/chat/rooms', route => route.fulfill({ json: [
+      { roomId: 501, otherUserId: 30, otherName: 'Isha Perera', otherPicture: portrait },
+      { roomId: 502, otherUserId: 31, otherName: 'Kavya Fernando', otherPicture: null },
+      { roomId: 503, otherUserId: 32, otherName: 'Noah Silva', otherPicture: unavailable },
+    ] }))
+    await page.goto('/welcome/messages')
+    const row = (name: string) => page.locator('.chat-room-item').filter({ hasText: name })
+    const avatar = page.locator('.chat-thread-head .message-avatar')
+    await expect(row('Isha Perera').locator('img')).toHaveJSProperty('naturalWidth', 1)
+    await expect(row('Kavya Fernando').locator('.message-avatar')).toHaveText('KF')
+    await expect(row('Noah Silva').locator('.message-avatar')).toHaveText('NS')
+    await row('Isha Perera').click()
+    await expect(avatar.locator('img')).toHaveAttribute('src', first)
+
+    portrait = replacement
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(avatar.locator('img')).toHaveAttribute('src', replacement)
+    await expect(avatar.locator('img')).toHaveJSProperty('naturalWidth', 1)
+    await page.reload()
+    await expect(avatar.locator('img')).toHaveAttribute('src', replacement)
+
+    if (width === 390) await page.getByRole('link', { name: 'Back to conversations' }).click()
+    await expect(row('Isha Perera').locator('img')).toHaveAttribute('src', replacement)
+    await row('Kavya Fernando').click()
+    await expect(avatar).toHaveText('KF')
+    if (width === 390) await page.getByRole('link', { name: 'Back to conversations' }).click()
+    await row('Noah Silva').click()
+    await expect(avatar).toHaveText('NS')
+    if (width === 390) await page.getByRole('link', { name: 'Back to conversations' }).click()
+    await row('Isha Perera').click()
+    await expect(avatar.locator('img')).toHaveAttribute('src', replacement)
+  })
+}
+
+test('P07 narrow glass header and five full dock labels keep separate touch targets', async ({ page }) => {
+  await setupFullMockStack(page)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto('/welcome/messages/501')
+  const dock = page.getByRole('navigation', { name: 'Application navigation' })
+  await expect(dock.getByRole('link')).toHaveText(['Home', 'Discover', 'Connections', 'Messages'])
+  await expect(dock.getByRole('button', { name: 'You' })).toBeVisible()
+  for (const width of [320, 360, 390, 430, 768]) {
+    await page.setViewportSize({ width, height: 800 })
+    await page.evaluate(() => document.fonts.ready)
+    const header = page.locator('.flow-header')
+    expect((await header.boundingBox())!.x).toBeGreaterThan(0)
+    expect(await header.evaluate(el => parseFloat(getComputedStyle(el, '::before').borderRadius))).toBeGreaterThan(24)
+    const labels = dock.locator(':is(a, button) > span:last-child')
+    let right = 0
+    for (const label of await labels.all()) {
+      const box = (await label.boundingBox())!
+      expect(box.x - right).toBeGreaterThanOrEqual(6)
+      right = box.x + box.width
+      const target = (await label.locator('..').boundingBox())!
+      expect(Math.min(target.width, target.height)).toBeGreaterThanOrEqual(44)
+    }
+    const active = (await dock.locator('[aria-current]').boundingBox())!
+    const indicator = (await dock.locator('.flow-nav-indicator').boundingBox())!
+    expect(Math.abs(indicator.x - active.x)).toBeLessThan(1)
+    expect(Math.abs(indicator.width - active.width)).toBeLessThan(1)
+  }
+})
+
+for (const [width, height, visible, offset] of [[320, 568, 246, 61], [390, 844, 432, 0], [844, 390, 191, 24]] as const) {
+  test(`P07 message viewport follows keyboard resize and pan at ${width}px`, async ({ page }) => {
+    await setupFullMockStack(page)
+    await page.setViewportSize({ width, height })
+    await page.goto('/welcome/messages/501')
+    const input = page.getByLabel('Message text')
+    const dock = page.locator('.flow-nav')
+    await expect(page.getByText('Live', { exact: true })).toBeVisible()
+    if (width === 844) {
+      await page.getByRole('log').getByRole('button', { name: 'Message actions' }).first().click()
+      await page.getByRole('dialog').getByRole('button', { name: 'Reply', exact: true }).click()
+      await expect(input).toBeFocused()
+    }
+    await input.fill('Keep my draft')
+    await page.evaluate(h => {
+      const viewport = window.visualViewport!
+      Object.defineProperty(viewport, 'height', { configurable: true, value: h })
+      viewport.dispatchEvent(new Event('resize'))
+    }, visible)
+    await expect(dock).toBeHidden()
+    await page.evaluate(y => {
+      const viewport = window.visualViewport!
+      Object.defineProperty(viewport, 'offsetTop', { configurable: true, value: y })
+      viewport.dispatchEvent(new Event('scroll'))
+    }, offset)
+    const log = (await page.getByRole('log').boundingBox())!
+    const composer = (await page.locator('.chat-composer-row').boundingBox())!
+    expect(log.y).toBeGreaterThanOrEqual(offset)
+    expect(log.height).toBeGreaterThan(55)
+    expect(log.y + log.height).toBeLessThanOrEqual(composer.y)
+    const gap = offset + visible - composer.y - composer.height
+    expect(gap).toBeGreaterThanOrEqual(0)
+    expect(gap).toBeLessThan(20)
+    if (width === 844) {
+      const reply = (await page.locator('.chat-draft-quote').boundingBox())!
+      expect(reply.x + reply.width).toBeLessThanOrEqual(composer.x)
+      expect(reply.y + reply.height).toBeLessThanOrEqual(offset + visible)
+    }
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue('Keep my draft')
+    await page.evaluate(() => {
+      const viewport = window.visualViewport!
+      Reflect.deleteProperty(viewport, 'height')
+      Reflect.deleteProperty(viewport, 'offsetTop')
+      viewport.dispatchEvent(new Event('resize'))
+    })
+    await expect(dock).toBeInViewport({ ratio: 1 })
+    await page.getByRole('link', { name: 'Back to conversations' }).click()
+    await expect(page.locator('.chat-sidebar')).toBeVisible()
+    expect(await page.locator('.flow-shell').evaluate(el => el.style.getPropertyValue('--message-viewport'))).toBe('')
+  })
+}

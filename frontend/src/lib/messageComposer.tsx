@@ -14,6 +14,7 @@ export type TextSubmission = {
 
 type RoomComposer = {
   draft?: string
+  replyToId?: number
   submission?: TextSubmission
   confirmedText?: ChatMessageDto
   upload?: ImageUpload
@@ -40,7 +41,7 @@ function createComposerStore() {
     update(roomId: number, patch: Partial<RoomComposer>) {
       const next = new Map(rooms)
       const room = { ...rooms.get(roomId), ...patch }
-      if (room.draft || room.submission || room.confirmedText || room.upload) next.set(roomId, room)
+      if (room.draft || room.replyToId || room.submission || room.confirmedText || room.upload) next.set(roomId, room)
       else next.delete(roomId)
       publish(next)
     },

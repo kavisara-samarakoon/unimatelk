@@ -91,12 +91,11 @@ public class AdminController {
         if (id == AdminAuthorization.MAIN_ADMIN_ID) {
             throw new AccessDeniedException("Main administrator membership is protected");
         }
-        AppUser u = authorization.requireWriteTarget(auth, id, userRepo);
-        if ("DELETED".equals(u.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Account is closed");
+        AppUser u = authorization.requireSensitiveWriteTarget(auth, id, userRepo);
+        requireOpenAccount(u);
         boolean grant = "ADMIN".equals(role);
-        if (grant && (!"LOCAL".equals(u.getAuthProvider()) || !u.isEmailVerified() || u.isIdentityHeld()
-                || !"ACTIVE".equals(u.getStatus()) || u.getPasswordHash() == null)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Administrator membership requires an active verified local account");
+        if (grant && !meetsAdminMembershipRequirements(u)) {
+            throw new UserMutationConflict("ADMIN_MEMBERSHIP_INELIGIBLE");
         }
         long previous = u.getCredentialVersion();
         String from = u.getRole();
@@ -116,7 +115,8 @@ public class AdminController {
             events.publishEvent(new AccountRevocation(id, version));
         }
 
-        return Map.of("ok", true, "eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));
+        return Map.of("ok", true, "eligibleForAdminAccess", authorization.eligibleForAdminAccess(u),
+                "meetsAdminMembershipRequirements", meetsAdminMembershipRequirements(u));
     }
 
     @PatchMapping("/users/{id}/status")
@@ -135,7 +135,7 @@ public class AdminController {
         }
         AppUser u = authorization.requireWriteTarget(auth, id, userRepo);
         AdminAuthorization.requireStatusAuthority(admin.getId(), id, u.getRole());
-        if ("DELETED".equals(u.getStatus())) throw new ResponseStatusException(HttpStatus.CONFLICT, "Account is closed");
+        requireOpenAccount(u);
         long previous = u.getCredentialVersion();
         String from = u.getStatus();
         u.changeStatus(status);
@@ -149,7 +149,27 @@ public class AdminController {
             events.publishEvent(AccountRevocation.of(u));
         }
 
-        return Map.of("ok", true, "eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));
+        return Map.of("ok", true, "eligibleForAdminAccess", authorization.eligibleForAdminAccess(u),
+                "meetsAdminMembershipRequirements", meetsAdminMembershipRequirements(u));
+    }
+
+    private static void requireOpenAccount(AppUser user) {
+        if ("DELETED".equals(user.getStatus())) throw new UserMutationConflict("ACCOUNT_DELETED");
+    }
+
+    private static boolean meetsAdminMembershipRequirements(AppUser user) {
+        return "ACTIVE".equals(user.getStatus()) && "LOCAL".equals(user.getAuthProvider())
+                && user.isEmailVerified() && !user.isIdentityHeld() && user.getPasswordHash() != null;
+    }
+
+    @ExceptionHandler(UserMutationConflict.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    Map<String, String> handleUserMutationConflict(UserMutationConflict conflict) {
+        return Map.of("code", conflict.getMessage());
+    }
+
+    private static final class UserMutationConflict extends RuntimeException {
+        private UserMutationConflict(String code) { super(code); }
     }
 
     private Map<String, Object> toUserItem(AppUser u) {
@@ -159,6 +179,7 @@ public class AdminController {
         item.put("email", u.getEmail());
         item.put("role", AdminAuthorization.roleOf(u));
         item.put("eligibleForAdminAccess", authorization.eligibleForAdminAccess(u));
+        item.put("meetsAdminMembershipRequirements", meetsAdminMembershipRequirements(u));
         item.put("status", u.getStatus());
         item.put("authProvider", u.getAuthProvider());
         item.put("createdAt", u.getCreatedAt());

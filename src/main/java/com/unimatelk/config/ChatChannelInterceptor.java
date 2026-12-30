@@ -71,13 +71,9 @@ public class ChatChannelInterceptor implements ExecutorChannelInterceptor {
                     var nativeDestinations = accessor.getNativeHeader(StompHeaderAccessor.STOMP_DESTINATION_HEADER);
                     if (nativeDestinations != null && (nativeDestinations.size() != 1
                             || !destination.equals(nativeDestinations.getFirst()))) throw denied();
-                    var pattern = command == StompCommand.SUBSCRIBE ? ROOM_SUBSCRIPTION : TEXT_SEND;
-                    var matcher = pattern.matcher(destination);
-                    if (!matcher.matches()) throw denied();
                     requireSession(accessor);
-                    long roomId = Long.parseLong(matcher.group(1));
                     var user = current.requireExistingActiveSessionUser(accessor.getUser());
-                    if (!chatService.canAccessRoom(roomId, user.getId())) throw denied();
+                    if (!allowed(command, destination, user.getId())) throw denied();
                     requireSession(accessor);
                 }
                 // No client access to /queue, /user, arbitrary /app paths or server-only commands.
@@ -110,13 +106,8 @@ public class ChatChannelInterceptor implements ExecutorChannelInterceptor {
                 requireSession(accessor);
                 if (admission != null && !admission.subscriptions.open(accessor.getSessionId())) return null;
                 var user = current.requireExistingActiveSessionUser(accessor.getUser());
-                if (command == StompCommand.SEND || command == StompCommand.SUBSCRIBE) {
-                    var route = (command == StompCommand.SEND ? TEXT_SEND : ROOM_SUBSCRIPTION)
-                            .matcher(accessor.getDestination());
-                    if (!route.matches() || !chatService.canAccessRoom(Long.parseLong(route.group(1)), user.getId())) {
-                        return null;
-                    }
-                }
+                if ((command == StompCommand.SEND || command == StompCommand.SUBSCRIBE)
+                        && !allowed(command, accessor.getDestination(), user.getId())) return null;
                 requireSession(accessor);
                 handled = true;
                 return message;
@@ -158,13 +149,13 @@ public class ChatChannelInterceptor implements ExecutorChannelInterceptor {
         var receipts = headers.getNativeHeader("receipt");
         String id = headers.getSubscriptionId();
         String session = headers.getSessionId();
-        if (receipts == null || receipts.size() != 1 || id == null || !id.equals(receipts.getFirst())
-                || !id.matches("room-[1-9][0-9]{0,18}-[1-9][0-9]{0,15}")) return;
-        var room = ROOM_SUBSCRIPTION.matcher(headers.getDestination());
-        if (!room.matches() || !id.startsWith("room-" + room.group(1) + "-")) return;
+        if (receipts == null || receipts.size() != 1 || id == null || !id.equals(receipts.getFirst())) return;
+        String destination = headers.getDestination();
+        String prefix = receiptPrefix(destination);
+        if (prefix == null || !id.startsWith(prefix) || !id.substring(prefix.length()).matches("[1-9][0-9]{0,15}")) return;
         requireSession(headers);
         var user = current.requireExistingActiveSessionUser(headers.getUser());
-        if (!chatService.canAccessRoom(Long.parseLong(room.group(1)), user.getId())) throw denied();
+        if (!allowed(StompCommand.SUBSCRIBE, destination, user.getId())) throw denied();
         var probe = SimpMessageHeaderAccessor.create(SimpMessageType.MESSAGE);
         probe.setDestination(headers.getDestination());
         var routes = broker.getSubscriptionRegistry().findSubscriptions(
@@ -176,6 +167,24 @@ public class ChatChannelInterceptor implements ExecutorChannelInterceptor {
         receipt.setSessionId(session);
         receipt.setReceiptId(id);
         broker.getClientOutboundChannel().send(MessageBuilder.createMessage(new byte[0], receipt.getMessageHeaders()));
+    }
+
+    private boolean allowed(StompCommand command, String destination, long userId) {
+        if (destination == null) return false;
+        if (command == StompCommand.SUBSCRIBE) {
+            Long account = ChatInboxChannel.account(destination);
+            if (account != null) return account == userId;
+        }
+        var route = (command == StompCommand.SUBSCRIBE ? ROOM_SUBSCRIPTION : TEXT_SEND).matcher(destination);
+        return route.matches() && chatService.canAccessRoom(Long.parseLong(route.group(1)), userId);
+    }
+
+    private static String receiptPrefix(String destination) {
+        if (destination == null) return null;
+        Long account = ChatInboxChannel.account(destination);
+        if (account != null) return "inbox-" + account + "-";
+        var room = ROOM_SUBSCRIPTION.matcher(destination);
+        return room.matches() ? "room-" + room.group(1) + "-" : null;
     }
 
     private static boolean protectedCommand(StompCommand command) {

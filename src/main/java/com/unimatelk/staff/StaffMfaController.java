@@ -76,7 +76,7 @@ public class StaffMfaController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of(
                 "configured", webAuthn.configured(), "available", available,
                 "requiredVerifiedAuthenticators", 1,
-                "active", admins.isApprovedAdmin(auth, account), "fresh", available && session != null
+                "active", admins.inspectApprovedAdmin(auth, account), "fresh", available && session != null
                         && sessions.fresh(session, account.getId(), account.getCredentialVersion()), "keys", keys));
     }
 

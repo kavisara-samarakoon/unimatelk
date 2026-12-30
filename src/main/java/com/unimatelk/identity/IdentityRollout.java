@@ -4,9 +4,12 @@ import com.unimatelk.service.AdminAuthorization;
 import com.zaxxer.hikari.HikariDataSource;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.InitializingBean;
+import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import javax.sql.DataSource;
@@ -15,6 +18,18 @@ import javax.sql.DataSource;
 public class IdentityRollout {
     public static final String MODE = "app.identity.mode";
     public static final String ENFORCING = "enforcing";
+
+    // Check the effective setting before creating any serving beans, even
+    // when a protected host override takes precedence over the packaged default.
+    @Bean
+    @Profile("prod")
+    static BeanFactoryPostProcessor requireProductionEnforcement(Environment environment) {
+        return factory -> {
+            if (!ENFORCING.equals(environment.getProperty(MODE))) {
+                throw new IllegalStateException("Production requires enforcing identity mode.");
+            }
+        };
+    }
 
     @Bean
     @DependsOnDatabaseInitialization

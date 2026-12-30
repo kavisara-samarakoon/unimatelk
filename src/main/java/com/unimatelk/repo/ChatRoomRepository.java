@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Optional;
 
 public interface ChatRoomRepository extends JpaRepository<ChatRoom, Long> {
 
@@ -18,6 +19,9 @@ public interface ChatRoomRepository extends JpaRepository<ChatRoom, Long> {
             """
     )
     List<ChatRoom> findRoomsForUser(@Param("user") AppUser user);
+
+    @Query(value = "select id from chat_rooms where id=:roomId for update", nativeQuery = true)
+    Optional<Long> lockForMessageDeletion(Long roomId);
 
     @Query(value = """
             SELECT id FROM chat_rooms WHERE id IN (:ids) AND archived_at IS NULL ORDER BY id FOR SHARE

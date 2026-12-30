@@ -53,7 +53,10 @@ class DuplicateSignupMySqlIntegrationTest {
     void cleanup() {
         probe.race = null;
         probe.invalidSave = null;
-        emails.forEach(email -> jdbc.update("DELETE FROM users WHERE email=?", email));
+        emails.forEach(email -> {
+            jdbc.update("DELETE FROM user_public_ids WHERE user_id IN (SELECT id FROM users WHERE email=?)", email);
+            jdbc.update("DELETE FROM users WHERE email=?", email);
+        });
     }
 
     @Test

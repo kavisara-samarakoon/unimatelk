@@ -59,7 +59,8 @@ public class UploadedMediaService {
         String url = "/uploads/" + relative;
         // Compare again in Java: the database may use a case-insensitive collation.
         boolean referenced = messages.findByRoomIdAndTypeAndAttachmentUrl(room, "IMAGE", url).stream()
-                .anyMatch(message -> "IMAGE".equals(message.getType()) && url.equals(message.getAttachmentUrl()));
+                .anyMatch(message -> "IMAGE".equals(message.getType()) && url.equals(message.getAttachmentUrl())
+                        && messages.countHidden(message.getId(), viewer.getId()) == 0);
         if (!referenced) throw notFound();
         return storage.read(relative);
     }
@@ -73,7 +74,7 @@ public class UploadedMediaService {
         String prefix = "/uploads/chat/" + roomId + "/";
         String url = message.getAttachmentUrl();
         if (!message.getRoom().getId().equals(room) || !"IMAGE".equals(message.getType())
-                || url == null || !url.startsWith(prefix)) throw notFound();
+                || url == null || !url.startsWith(prefix) || messages.countHidden(message.getId(), viewer.getId()) != 0) throw notFound();
         requireName(CHAT_NAME, url.substring(prefix.length()));
         return storage.read(url.substring("/uploads/".length()));
     }
@@ -107,6 +108,10 @@ public class UploadedMediaService {
         var image = storage.read(relative);
         if (!peerCanView) audit.disclosure(viewer.getId(), Action.PROFILE_MEDIA_EXCEPTION_READ, owner.getId());
         return image;
+    }
+
+    static boolean isChatFilename(String filename) {
+        return CHAT_NAME.matcher(filename).matches();
     }
 
     private static long positiveId(String value) {

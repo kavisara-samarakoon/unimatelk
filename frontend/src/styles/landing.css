@@ -217,6 +217,8 @@ body {
   position: relative;
   display: inline-block;
   color: var(--coast-accent);
+  /* WebKit does not paint the parent's clipped wave through this inline block. */
+  -webkit-text-fill-color: currentColor;
 }
 .coast-hero h1 span::after {
   content: "";

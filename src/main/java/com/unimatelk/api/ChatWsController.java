@@ -5,10 +5,12 @@ import com.unimatelk.domain.ChatRoom;
 import com.unimatelk.domain.Message;
 import com.unimatelk.service.ChatService;
 import com.unimatelk.service.CurrentUserService;
+import com.unimatelk.service.SafetyService.ChatVisibilityChanged;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
 import org.springframework.messaging.handler.annotation.MessageMapping;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Controller;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.security.Principal;
 
@@ -37,19 +39,19 @@ public class ChatWsController {
     ) {
         AppUser sender = current.requireExistingActiveSessionUser(principal);
         ChatRoom room = chatService.getRoomOrThrow(roomId);
-        Message msg = chatService.sendText(sender, room, payload != null ? payload.content() : null);
+        Message msg = chatService.sendText(sender, room, payload != null ? payload.content() : null,
+                payload != null ? payload.replyToMessageId() : null);
+        ChatDtos.MessageDto dto = ChatService.describe(msg, null);
 
-        ChatDtos.MessageDto dto = new ChatDtos.MessageDto(
-                msg.getId(),
-                roomId,
-                msg.getSender().getId(),
-                msg.getSender().getName(),
-                msg.getType(),
-                msg.getContent(),
-                msg.getAttachmentUrl(),
-                msg.getCreatedAt()
-        );
+        try {
+            messaging.convertAndSend("/topic/rooms/" + roomId, dto);
+        } finally {
+            chatService.signalRoomInbox(messaging, roomId, dto.id());
+        }
+    }
 
-        messaging.convertAndSend("/topic/rooms/" + roomId, dto);
+    @TransactionalEventListener
+    void refreshAfterBlockChange(ChatVisibilityChanged change) {
+        chatService.refreshPeerInboxes(messaging, change.actorId(), change.peerId());
     }
 }

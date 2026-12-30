@@ -35,12 +35,11 @@ function GentleRhythmArtwork() {
 }
 
 function PreferenceChoices<T extends number | boolean>({
-  name, label, selected, canUnset, options, hint, disabled, onChange,
+  name, label, selected, options, hint, disabled, onChange,
 }: {
   name: keyof PreferencesDto
   label: string
   selected: T | null
-  canUnset: boolean
   options: ReadonlyArray<{ label: string; value: T }>
   hint?: string
   disabled: boolean
@@ -50,7 +49,7 @@ function PreferenceChoices<T extends number | boolean>({
   useSegmentIndicator(group, 'input:checked + span')
   const labelId = `living-${name}-label`
   const hintId = `living-${name}-hint`
-  const choices = canUnset ? [{ label: 'Not set', value: null }, ...options] : options
+  const choices = [{ label: 'Not set', value: null }, ...options]
 
   return (
     <div className={hint ? 'living-binary' : 'living-row'}>
@@ -120,9 +119,12 @@ export function PreferencesPage() {
   useEffect(() => () => saveRequest.current?.abort(), [])
 
   const configuredCount = editor ? countConfiguredPreferences(editor.draft) : 0
-  const isDirty = editor && (Object.keys(EMPTY_PREFERENCES) as (keyof PreferencesDto)[]).some(
-    (key) => editor.draft[key] !== editor.saved[key],
-  )
+  const changedKeys = editor
+    ? (Object.keys(EMPTY_PREFERENCES) as (keyof PreferencesDto)[]).filter(
+        (key) => editor.draft[key] !== editor.saved[key],
+      )
+    : []
+  const isDirty = changedKeys.length > 0
 
   function editPreference<Key extends keyof PreferencesDto>(key: Key, value: PreferencesDto[Key]) {
     if (saveRequest.current) return
@@ -131,7 +133,7 @@ export function PreferencesPage() {
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
-    if (!editor || saveRequest.current) return
+    if (!editor || !isDirty || saveRequest.current) return
 
     const validationError = validatePreferences(editor.draft)
     if (validationError) {
@@ -147,7 +149,8 @@ export function PreferencesPage() {
     setSuccessBanner(null)
 
     try {
-      const updated = await api.updateMyPreferences(editor.draft, controller.signal)
+      const changes = Object.fromEntries(changedKeys.map(key => [key, editor.draft[key]]))
+      const updated = await api.updateMyPreferences(changes, controller.signal)
       if (controller.signal.aborted) return
       if (!updated) throw new Error('The saved preferences could not be confirmed. Try again.')
       const normalized = normalizePreferences(updated)
@@ -215,7 +218,7 @@ export function PreferencesPage() {
               <div className="living-scales" ref={resolvedScales}>
                 {scaleChoices.map((item) => (
                   <PreferenceChoices key={item.key} name={item.key} label={item.label}
-                    selected={editor.draft[item.key]} canUnset={editor.saved[item.key] === null}
+                    selected={editor.draft[item.key]}
                     options={item.options} disabled={saving}
                     onChange={(value) => editPreference(item.key, value)} />
                 ))}
@@ -223,7 +226,7 @@ export function PreferencesPage() {
               <div className="living-binaries" ref={resolvedBinaries} data-coastal-scroll-group>
                 {binaryChoices.map((item) => (
                   <PreferenceChoices key={item.key} name={item.key} label={item.label} hint={item.hint}
-                    selected={editor.draft[item.key]} canUnset={editor.saved[item.key] === null}
+                    selected={editor.draft[item.key]}
                     options={item.options} disabled={saving}
                     onChange={(value) => editPreference(item.key, value)} />
                 ))}
@@ -241,7 +244,7 @@ export function PreferencesPage() {
                   Reset changes
                 </Button>
                 {successBanner && <StatusBanner kind="success" confirmed><p>{successBanner}</p></StatusBanner>}
-                <Button type="submit" loading={saving} successSweep={Boolean(successBanner)}>
+                <Button type="submit" disabled={!isDirty} loading={saving} successSweep={Boolean(successBanner)}>
                   {saving ? 'Saving preferences…' : 'Save preferences'}
                 </Button>
               </div>

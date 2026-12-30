@@ -5,7 +5,7 @@ The accepted private rc3 deployment enforces email/password authentication at it
 
 ## 1. CSRF Token Acquisition & Session Lifecycle
 
-- **Session Cookie**: `JSESSIONID` (`HttpOnly=true`, `SameSite=Lax`, `Secure=true` in production HTTPS profile).
+- **Session Cookie**: `JSESSIONID` (`HttpOnly=true`, `SameSite=Lax`, `Secure=true` in production HTTPS profile). In enforcing mode, a new LOCAL or Google student sign-in persists the cookie across browser restarts for up to 30 days. The application enforces a fixed server-side deadline from sign-in. The server keeps sessions in-process, so an application restart requires users to sign in again.
 - **CSRF Endpoint (`GET /api/csrf`)**: Public (`permitAll`). Returns `{ token, headerName, parameterName }` and sets the `XSRF-TOKEN` cookie.
 - **Unsafe Requests (`POST`, `PUT`, `PATCH`, `DELETE`)**: Must include the header named by `headerName` (default `X-XSRF-TOKEN`) with the current `token` (except `/ws/**` handshake paths).
 - **Token Renewal**: Fetch a fresh token via `GET /api/csrf` after `/api/auth/login`, `/api/auth/signup`, or `/logout` (session ID and CSRF token rotate on authentication).

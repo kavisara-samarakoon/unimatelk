@@ -197,7 +197,7 @@ class ReleaseMigrationPolicyTest {
         artificialJar(resources, artifact, false);
         var manifest = ReleaseManifest.read(approval(ReleaseManifest.sha256(Files.readAllBytes(artifact))));
         try (var loader = new URLClassLoader(new java.net.URL[]{resources.toUri().toURL()}, null)) {
-            assertEquals(22, ReleaseManifest.inventory(artifact, loader).size());
+            assertEquals(27, ReleaseManifest.inventory(artifact, loader).size());
             manifest.verifyArtifact(artifact, loader);
             assertThrows(Rejected.class, () -> ReleaseManifest.read(approval(DIGEST)).verifyArtifact(artifact, loader));
             artificialJar(resources, artifact, true);
@@ -207,11 +207,11 @@ class ReleaseMigrationPolicyTest {
 
     private static void artificialJar(Path resources, Path jar, boolean corrupt) throws Exception {
         try (var zip = new JarOutputStream(Files.newOutputStream(jar));
-             var files = Files.list(resources.resolve("db/migration"))) {
+             var files = Files.walk(resources.resolve("db")).filter(Files::isRegularFile)) {
             for (Path file : files.toList()) {
                 zip.putNextEntry(new JarEntry("BOOT-INF/classes/" + resources.relativize(file)));
                 Files.copy(file, zip);
-                if (corrupt && file.getFileName().toString().startsWith("V1__")) {
+                if (corrupt && file.getFileName().toString().startsWith("V20261227_05__")) {
                     zip.write(' ');
                 }
                 zip.closeEntry();

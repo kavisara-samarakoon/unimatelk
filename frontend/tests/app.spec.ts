@@ -16,7 +16,7 @@ type MockOptions = {
   contactVisiblePeer?: boolean
   firstMatchPhoto?: string
   secondMatchPhoto?: string
-  accountPicture?: string
+  accountPicture?: string | null
   linkedPortrait?: string
   savedPhotos?: boolean
 }
@@ -30,7 +30,7 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
     userId: 11,
     name: 'Kasun Perera',
     email: 'kasun@campus.invalid',
-    picture: opts.accountPicture ?? initialPortrait,
+    picture: opts.accountPicture === undefined ? initialPortrait : opts.accountPicture,
     role: opts.approvedAdmin ? 'ADMIN' : 'STUDENT',
     status: 'ACTIVE' as const,
     approvedAdmin: opts.approvedAdmin ?? false,
@@ -255,15 +255,7 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
       }
       if (req.method() === 'PUT') {
         const body = req.postDataJSON() as Partial<typeof prefs>
-        prefs = {
-          sleepSchedule: body.sleepSchedule ?? prefs.sleepSchedule,
-          cleanliness: body.cleanliness ?? prefs.cleanliness,
-          noiseTolerance: body.noiseTolerance ?? prefs.noiseTolerance,
-          guests: body.guests ?? prefs.guests,
-          smokingOk: body.smokingOk ?? prefs.smokingOk,
-          drinkingOk: body.drinkingOk ?? prefs.drinkingOk,
-          introvert: body.introvert ?? prefs.introvert,
-        }
+        prefs = { ...prefs, ...body }
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(prefs) })
         return
       }
@@ -499,6 +491,81 @@ for (const failure of ['404', 'decode', 'network'] as const) {
   })
 }
 
+for (const width of [1440, 390]) {
+  test(`navigation portrait follows the uploaded profile across upload, refresh and sign-in at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    const first = '/uploads/profiles/11/profile-10.png'
+    const updated = '/uploads/profiles/11/profile-11.png'
+    await setupMockBackend(page, { authenticated: true, accountPicture: null, linkedPortrait: first })
+    let profileReads = 0
+    let firstImageReads = 0
+    page.on('request', request => {
+      if (request.method() !== 'GET') return
+      const path = new URL(request.url()).pathname
+      if (path === '/api/my/profile') profileReads++
+      if (path === first) firstImageReads++
+    })
+    const header = page.getByRole('button', { name: 'Account menu', exact: true })
+    const dock = page.getByRole('button', { name: 'You', exact: true })
+    const avatar = header.locator('.avatar img')
+    const dockAvatar = dock.locator('.avatar img')
+    await page.goto('/welcome/dashboard')
+    await expect(avatar).toHaveAttribute('src', first)
+    await expect(avatar).toHaveJSProperty('naturalWidth', 1)
+    await expect(avatar).toHaveCSS('object-fit', 'cover')
+    if (width === 390) {
+      await expect(dockAvatar).toHaveAttribute('src', first)
+      await expect(dockAvatar).toHaveJSProperty('naturalWidth', 1)
+      await expect(dockAvatar).toHaveCSS('object-fit', 'cover')
+    }
+    expect(profileReads).toBe(1)
+    expect(firstImageReads).toBe(1)
+
+    await (width === 390 ? dock : header).click()
+    await page.getByRole('link', { name: 'My profile', exact: true }).click()
+    const portrait = page.locator('.skybridge-portrait img')
+    await expect(portrait).toHaveAttribute('src', first)
+    await page.getByRole('button', { name: 'Academic & photographs' }).click()
+    await page.locator('#upload-profile-photo').setInputFiles({
+      name: 'replacement.png', mimeType: 'image/png', buffer: ONE_BY_ONE_PNG,
+    })
+    await expect(portrait).toHaveAttribute('src', updated)
+    await expect(avatar).toHaveAttribute('src', updated)
+    await expect(avatar).toHaveJSProperty('naturalWidth', 1)
+    if (width === 390) await expect(dockAvatar).toHaveAttribute('src', updated)
+    expect(profileReads).toBe(2)
+
+    await page.reload()
+    await expect(portrait).toHaveAttribute('src', updated)
+    await expect(avatar).toHaveAttribute('src', updated)
+    if (width === 390) await expect(dockAvatar).toHaveAttribute('src', updated)
+    expect(profileReads).toBe(3)
+
+    await header.click()
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+    await expect(page).toHaveURL(/\/welcome\/signin$/)
+    await page.locator('#signin-email').fill('kasun@campus.invalid')
+    await page.locator('#signin-password').fill('synthetic-password')
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(page).toHaveURL(/\/welcome\/dashboard$/)
+    await expect(avatar).toHaveAttribute('src', updated)
+    if (width === 390) await expect(dockAvatar).toHaveAttribute('src', updated)
+    expect(profileReads).toBe(4)
+  })
+}
+
+test('mobile navigation uses initials when the authenticated profile has no portrait', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 })
+  await setupMockBackend(page, { authenticated: true, accountPicture: null })
+  await page.goto('/welcome/dashboard')
+  for (const name of ['Account menu', 'You']) {
+    const avatar = page.getByRole('button', { name, exact: true }).locator('.avatar')
+    await expect(avatar).toBeVisible()
+    await expect(avatar).toHaveText('KP')
+    await expect(avatar.locator('img')).toHaveCount(0)
+  }
+})
+
 for (const previous of ['failed', 'pending'] as const) {
   test(`UNI-QA-01-F002 account avatar accepts a new source after a ${previous} image`, async ({ page }) => {
     const oldUrl = '/uploads/profiles/11/profile-10.png'
@@ -519,7 +586,7 @@ for (const previous of ['failed', 'pending'] as const) {
       await page.locator('#upload-profile-photo').setInputFiles({
         name: 'replacement.png', mimeType: 'image/png', buffer: ONE_BY_ONE_PNG,
       })
-      const replacement = avatar.getByRole('img', { name: 'Kasun Perera avatar' })
+      const replacement = avatar.locator('img')
       await expect(replacement).toHaveJSProperty('naturalWidth', 1)
       release.resolve()
       await settled.promise
@@ -737,7 +804,7 @@ test.describe('F02 compact availability feedback', () => {
 
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [390, 1440]) {
-    test(`navbar keeps icon controls aligned with accessible labels at ${width}px in ${theme} mode`, async ({ page }) => {
+    test(`navbar keeps icon controls aligned with accessible labels at ${width}px in ${theme} mode`, async ({ page, browserName }) => {
       await page.setViewportSize({ width, height: 900 })
       await page.emulateMedia({ reducedMotion: 'reduce' })
       await page.addInitScript(value => localStorage.setItem('unimatelk-theme', value), theme)
@@ -766,10 +833,12 @@ for (const theme of ['light', 'dark'] as const) {
       expect(Math.abs(centerY(accountBox) - centerY(bellBox))).toBeLessThan(1)
       await expect(account.locator('.avatar')).toBeVisible()
 
+      // macOS WebKit uses Option-Tab for full keyboard navigation by default.
+      const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
       await bell.focus()
-      await page.keyboard.press('Tab')
+      await page.keyboard.press(tab)
       await expect(toggle).toBeFocused()
-      await page.keyboard.press('Tab')
+      await page.keyboard.press(tab)
       await expect(account).toBeFocused()
       expect(await account.evaluate(button => button.matches(':focus-visible'))).toBe(true)
       const trigger = width === 390 ? header.getByRole('button', { name: 'You' }) : account
@@ -809,7 +878,7 @@ test('Living preferences keyboard choices preserve unset, saved values and reset
   const reset = page.getByRole('button', { name: 'Reset changes' })
   await expect(count).toContainText('5/7')
   await expect(reset).toBeDisabled()
-  await expect(page.getByRole('radiogroup', { name: 'Sleep schedule' }).getByRole('radio', { name: 'Not set' })).toHaveCount(0)
+  await expect(page.getByRole('radiogroup', { name: 'Sleep schedule' }).getByRole('radio', { name: 'Not set' })).not.toBeChecked()
   await unset.focus()
   await unset.press('ArrowRight')
   await expect(noise.getByRole('radio', { name: 'Silent' })).toBeFocused()
@@ -829,10 +898,41 @@ test('Living preferences keyboard choices preserve unset, saved values and reset
   await expect(page.getByText('Roommate preferences saved.')).toBeVisible()
   await page.reload()
   await expect(alcohol.getByRole('radio', { name: 'No drinking' })).toBeChecked()
-  await expect(alcohol.getByRole('radio', { name: 'Not set' })).toHaveCount(0)
+  await expect(alcohol.getByRole('radio', { name: 'Not set' })).not.toBeChecked()
   await expect(unset).toBeChecked()
   await page.getByRole('link', { name: 'View matches' }).click()
   await expect(page).toHaveURL(/\/welcome\/discover$/)
+})
+
+test('Living preferences sends only edited fields and explicitly clears a saved answer', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const writes: unknown[] = []
+  await page.route('**/api/my/prefs', async (route) => {
+    if (route.request().method() === 'PUT') writes.push(route.request().postDataJSON())
+    await route.fallback()
+  })
+  await page.goto('/welcome/preferences')
+  const sleep = page.getByRole('radiogroup', { name: 'Sleep schedule' })
+  const save = page.getByRole('button', { name: 'Save preferences' })
+  await expect(sleep.getByRole('radio', { name: 'Balanced' })).toBeChecked()
+  await expect(save).toBeDisabled()
+
+  await sleep.getByText('Not set', { exact: true }).click()
+  await expect(sleep.getByRole('radio', { name: 'Not set' })).toBeChecked()
+  await page.getByRole('button', { name: 'Reset changes' }).click()
+  await expect(sleep.getByRole('radio', { name: 'Balanced' })).toBeChecked()
+  await expect(save).toBeDisabled()
+  expect(writes).toEqual([])
+
+  await sleep.getByText('Not set', { exact: true }).click()
+  await save.click()
+  await expect(page.getByText('Roommate preferences saved.')).toBeVisible()
+  expect(writes).toEqual([{ sleepSchedule: null }])
+  await page.reload()
+  await expect(sleep.getByRole('radio', { name: 'Not set' })).toBeChecked()
+  await expect(page.getByRole('radio', { name: 'Very tidy' })).toBeChecked()
+  await expect(page.getByRole('radio', { name: 'No smoking' })).toBeChecked()
+  await expect(save).toBeDisabled()
 })
 
 test('Living preferences exposes loading, saving and errors accessibly', async ({ page }) => {
@@ -992,7 +1092,7 @@ for (const failedSources of [['friends'], ['incoming'], ['outgoing'], ['friends'
     const retry = page.getByRole('button', { name: 'Retry relationship check' })
     await expect(retry).toBeVisible()
     await expect(tile(4).getByText('Relationship unavailable')).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Send roommate request' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Send request to be roommates' })).toHaveCount(0)
     if (!failedSources.includes('friends')) await expect(tile(1).getByRole('link', { name: 'Open chat' })).toBeVisible()
     if (failedSources.length === 1 && failedSources[0] === 'outgoing') {
       await expect(tile(2).getByRole('link', { name: 'Respond' })).toBeVisible()
@@ -1005,7 +1105,7 @@ for (const failedSources of [['friends'], ['incoming'], ['outgoing'], ['friends'
     await expect(tile(1).getByRole('link', { name: 'Open chat' })).toBeVisible()
     await expect(tile(2).getByRole('link', { name: 'Respond' })).toBeVisible()
     await expect(tile(3).getByText('Requested', { exact: true })).toBeVisible()
-    await expect(tile(4).getByRole('button', { name: 'Send roommate request' })).toBeVisible()
+    await expect(tile(4).getByRole('button', { name: 'Send request to be roommates' })).toBeVisible()
     await expect(retry).toHaveCount(0)
   })
 }
@@ -1029,10 +1129,10 @@ test('UNI-QA-01-F010 an earlier pending read cannot overwrite a retry', async ({
     await expect(tile.getByText('Relationship unavailable')).toBeVisible()
     failFriends = false
     await page.getByRole('button', { name: 'Retry relationship check' }).click()
-    await expect(tile.getByRole('button', { name: 'Send roommate request' })).toBeVisible()
+    await expect(tile.getByRole('button', { name: 'Send request to be roommates' })).toBeVisible()
     release.resolve()
     await settled.promise
-    await expect(tile.getByRole('button', { name: 'Send roommate request' })).toBeVisible()
+    await expect(tile.getByRole('button', { name: 'Send request to be roommates' })).toBeVisible()
     await expect(tile.getByText('Requested', { exact: true })).toHaveCount(0)
   } finally { release.resolve() }
 })
@@ -1049,7 +1149,7 @@ test('UNI-QA-01-F010 an earlier session cannot publish a delayed relationship re
   try {
     await page.goto('/welcome/discover')
     await expect(page.getByText('Checking relationship…').first()).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Send roommate request' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Send request to be roommates' })).toHaveCount(0)
     await page.getByRole('button', { name: 'Account menu' }).click()
     await page.getByRole('button', { name: 'Sign out', exact: true }).click()
     await expect(page).toHaveURL(/\/welcome\/signin/)
@@ -1059,7 +1159,7 @@ test('UNI-QA-01-F010 an earlier session cannot publish a delayed relationship re
     await expect(page).toHaveURL(/\/welcome\/dashboard/)
     await page.getByRole('link', { name: 'Discover roommates' }).click()
     const tile = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Student Match 1', exact: true }) })
-    await expect(tile.getByRole('button', { name: 'Send roommate request' })).toBeVisible()
+    await expect(tile.getByRole('button', { name: 'Send request to be roommates' })).toBeVisible()
     release.resolve()
     await settled.promise
     await expect(tile.getByRole('link', { name: 'Open chat' })).toHaveCount(0)
@@ -1092,7 +1192,7 @@ test('F08 discovery filters, Why matched modal, send request, pagination, and F0
   await dialog.getByRole('button', { name: /Close/ }).click()
 
   const roommateRequest = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/requests/24'))
-  await page.getByRole('button', { name: 'Send roommate request' }).click()
+  await page.getByRole('button', { name: 'Send request to be roommates' }).click()
   expect((await roommateRequest).postDataJSON()).toEqual({ purpose: 'ROOMMATE' })
   await expect(page.getByText('Requested', { exact: true })).toBeVisible()
 
@@ -1169,7 +1269,7 @@ test('Social Circle shows supported friend data, chat access, and navigable requ
   const friend = page.getByRole('article', { name: 'Connected Student' })
   await expect(friend).toHaveAccessibleDescription(/Connection/)
   await expect(friend.getByRole('link', { name: 'Connected Student', exact: true })).toHaveAttribute('href', '/welcome/people/24')
-  await expect(friend.getByRole('link', { name: 'Open chat with Connected Student' })).toHaveAttribute('href', '/welcome/messages/41')
+  await expect(friend.getByRole('link', { name: 'Message Connected Student' })).toHaveAttribute('href', '/welcome/messages/41')
   await expect(friend).toHaveCSS('aspect-ratio', '4 / 5')
   await nav.getByRole('link', { name: 'Incoming' }).click()
   await expect(page.getByText('Older request', { exact: true })).toBeVisible()
@@ -1266,7 +1366,7 @@ test('Social Circle keeps stale reads out of the active view and retries list er
   try {
     await page.goto('/welcome/requests')
     await before.promise
-    await expect(page.getByRole('status')).toHaveText('Loading connections…')
+    await expect(page.getByRole('main').getByRole('status')).toHaveText('Loading connections…')
     await page.getByRole('link', { name: 'Sent', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Couldn’t load your connections.' })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'No pending requests.' })).toHaveCount(0)
@@ -2205,7 +2305,7 @@ test('UXR-03 keeps available dashboard activity visible when recommendations fai
 
 test('Skybridge keeps a single draft across sections, theme, navigation and public preview', async ({ page }) => {
   await setupMockBackend(page, { authenticated: true })
-  await page.route('**/api/profiles/11', route => route.fulfill({
+  await page.route('**/api/profiles/11?view=peer', route => route.fulfill({
     json: { userId: 11, name: 'Confirmed profile', gender: 'MALE', bio: 'Previously saved bio' },
   }))
   await page.goto('/welcome/profile')
@@ -2860,7 +2960,7 @@ for (const scene of [
       await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     } else if (scene.path === 'discover') {
       const card = privateContent.locator('xpath=ancestor::article')
-      await card.getByRole('button', { name: 'Send roommate request', exact: true }).evaluate(button => (button as HTMLButtonElement).click())
+      await card.getByRole('button', { name: 'Send request to be roommates', exact: true }).evaluate(button => (button as HTMLButtonElement).click())
     } else {
       await page.getByRole('button', { name: 'Accept', exact: true }).evaluate(button => (button as HTMLButtonElement).click())
     }
@@ -3209,3 +3309,64 @@ test('Sunrise Bloom keeps its icon fallback without eligible decorative artwork'
   expect(await page.locator('html').getAttribute('data-test-snapshot-started')).toBeNull()
   await expect(page.locator(temporaryThemeLayers)).toHaveCount(0)
 })
+
+test('My Profile displays and copies the permanent UniMateLK ID', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const id = 'ULK-AB12-CD34-EF56-7890-1234'
+  await page.route('**/api/users/me/public-id', route => route.fulfill({ json: { publicId: id } }))
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => {
+      document.documentElement.dataset.copiedStudentId = text
+    } } })
+  })
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.goto('/welcome/profile')
+    const studentId = page.getByRole('region', { name: 'UniMateLK ID' })
+    await expect(studentId.getByText(id)).toBeVisible()
+    await studentId.getByRole('button', { name: 'Copy ID' }).click()
+    await expect(studentId.getByRole('status')).toHaveText('UniMateLK ID copied.')
+    await expect(page.locator('html')).toHaveAttribute('data-copied-student-id', id)
+  }
+})
+
+for (const theme of ['light', 'dark']) {
+  test(`FU02 shared capsule and Connections terrace in ${theme}`, async ({ page }) => {
+    await setupMockBackend(page, { authenticated: true })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.addInitScript(value => localStorage.setItem('unimatelk-theme', value), theme)
+    for (const path of ['friends', 'requests']) {
+      await page.goto('/welcome/' + path)
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+      await page.locator('.circle-art img').evaluate((img: HTMLImageElement) => img.decode())
+      const trigger = page.locator('.flow-account')
+      const menu = page.locator('.flow-menu')
+      for (const width of [320, 390, 430, 672, 960, 1440]) {
+        await page.setViewportSize({ width, height: 800 })
+        await trigger.press('Enter')
+        await expect(menu).toBeVisible()
+        await expect(menu.locator('a').first()).toBeFocused()
+        const geometry = await page.locator('.flow-header').evaluate(header => {
+          const bounds = header.getBoundingClientRect()
+          const edge = getComputedStyle(header, '::before')
+          const menu = header.querySelector('.flow-menu')!.getBoundingClientRect()
+          return {
+            art: document.querySelector('.circle-art')!.getBoundingClientRect().top + scrollY,
+            border: edge.borderTopWidth, radius: edge.borderRadius, shadow: edge.boxShadow,
+            aligned: Math.abs(bounds.right - menu.right) < 1,
+            inside: menu.left >= 0 && menu.right <= innerWidth && menu.bottom <= innerHeight,
+            inset: bounds.left > 0 && bounds.right < innerWidth,
+          }
+        })
+        expect(geometry).toMatchObject({ art: 0, border: '1px', radius: '999px', aligned: true, inside: true, inset: true })
+        expect(geometry.shadow).not.toContain('inset')
+        await page.keyboard.press('Escape')
+        await expect(trigger).toBeFocused()
+        await expect(menu).toBeHidden()
+      }
+      await page.setViewportSize({ width: 320, height: 700 })
+      await page.evaluate(() => { document.documentElement.style.fontSize = '125%' })
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+    }
+  })
+}

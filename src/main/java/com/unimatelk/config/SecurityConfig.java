@@ -2,15 +2,20 @@ package com.unimatelk.config;
 
 import com.unimatelk.audit.PrivilegedAudit;
 import com.unimatelk.audit.PrivilegedAuditFilter;
-import com.unimatelk.identity.IdentityRollout;
-import com.unimatelk.service.AdminAuthorization;
 import com.unimatelk.identity.IdentityRegistrationLock;
+import com.unimatelk.identity.IdentityRollout;
+import com.unimatelk.security.GoogleAccountPrincipal;
+import com.unimatelk.security.StudentSessions;
+import com.unimatelk.service.AdminAuthorization;
 import com.unimatelk.service.CurrentUserService;
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.env.Environment;
 import org.springframework.context.annotation.Bean;
+import org.springframework.security.oauth2.client.endpoint.OAuth2AccessTokenResponseClient;
+import org.springframework.security.oauth2.client.endpoint.OAuth2AuthorizationCodeGrantRequest;
+import org.springframework.security.oauth2.client.endpoint.RestClientAuthorizationCodeTokenResponseClient;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.context.annotation.Configuration;
@@ -40,6 +45,9 @@ import org.springframework.web.server.ResponseStatusException;
 public class SecurityConfig {
 
     @Bean
+    StudentSessions studentSessions() { return new StudentSessions(); }
+
+    @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, ObjectProvider<ClientRegistrationRepository> registrations,
                                                     ObjectProvider<GoogleOidcUserService> googleUsers,
                                                     ObjectProvider<CurrentUserService> accounts,
@@ -47,6 +55,9 @@ public class SecurityConfig {
                                                     ObjectProvider<IdentityRegistrationLock> registrationLock,
                                                     ObjectProvider<PrivilegedAudit> audit,
                                                     ObjectProvider<AdminAuthorization> staff,
+                                                    ObjectProvider<OAuth2AccessTokenResponseClient<OAuth2AuthorizationCodeGrantRequest>> tokenExchange,
+                                                    ObjectProvider<GoogleTokenRevocation> googleTokenRevocation,
+                                                    StudentSessions studentSessions,
                                                     Environment environment) throws Exception {
 
         boolean recoveryEnabled = environment.getProperty("app.recovery.enabled", Boolean.class, false);
@@ -156,6 +167,7 @@ public class SecurityConfig {
                 new StaticHeadersWriter("Referrer-Policy", "no-referrer"))));
 
         // Force CSRF cookie generation (optional)
+        if (enforcing) http.addFilterBefore(studentSessions.expiryFilter(), SecurityContextHolderFilter.class);
         http.addFilterAfter(new PrivilegedAuditFilter(audit, staff), SecurityContextHolderFilter.class);
         http.addFilterAfter(new CsrfCookieFilter(), CsrfFilter.class);
         if (enforcing || recoveryEnabled) http.addFilterAfter(new IdentityBodyLimit(enforcing), CsrfFilter.class);
@@ -169,9 +181,17 @@ public class SecurityConfig {
                 oauth.userInfoEndpoint(userInfo -> userInfo.oidcUserService(googleUsers.getObject())
                         .userService(new CustomOAuth2UserService()));
                 if (enforcing) {
+                    var googleTokens = new GoogleSignInTokens(
+                            tokenExchange.getIfAvailable(RestClientAuthorizationCodeTokenResponseClient::new),
+                            googleTokenRevocation.getObject());
+                    oauth.tokenEndpoint(endpoint -> endpoint.accessTokenResponseClient(googleTokens));
+                    oauth.authorizedClientRepository(googleTokens);
                     oauth.redirectionEndpoint(endpoint -> endpoint.baseUri(GoogleOidcFlow.CALLBACK));
-                    oauth.successHandler((request, response, authentication) ->
-                            GoogleOidcFlow.redirect(request, response, "success"));
+                    oauth.successHandler((request, response, authentication) -> {
+                        if (authentication.getPrincipal() instanceof GoogleAccountPrincipal principal
+                                && principal.hasCurrentFormat()) studentSessions.persist(request, response);
+                        GoogleOidcFlow.redirect(request, response, "success");
+                    });
                     oauth.failureHandler((request, response, failure) -> {
                         String outcome = failure instanceof OAuth2AuthenticationException providerFailure
                                 ? switch (providerFailure.getError().getErrorCode()) {

@@ -326,10 +326,49 @@
   .message-empty { margin-block: clamp(1.25rem, 9svh, 4rem); }
   .open-conversation .chat-room-list { overflow: visible; }
   .open-conversation .chat-thread { padding: .5rem; }
-  .open-conversation .chat-workspace--mobile-thread {
-    height: max(15rem, calc(var(--message-viewport, 100dvh) - 4.1rem - env(safe-area-inset-top) - var(--flow-dock-reserve)));
+  /* Only an open mobile thread owns the visible viewport. The inbox remains a page. */
+  :root:has(.chat-workspace--mobile-thread) { overflow: hidden; }
+  .flow-shell:has(.chat-workspace--mobile-thread) {
+    position: fixed;
+    inset: var(--message-offset, 0px) 0 auto;
+    height: var(--message-viewport, 100dvh);
+    min-height: 0;
   }
-  .open-conversation .chat-workspace--mobile-thread .chat-thread { height: 100%; }
+  .flow-shell:has(.chat-workspace--mobile-thread) > .flow-header { flex: none; }
+  .app-main--mobile-thread,
+  .app-main--mobile-thread .open-conversation {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1 1 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .open-conversation .chat-workspace--mobile-thread,
+  .open-conversation .chat-workspace--mobile-thread .chat-thread { flex: 1 1 0; min-height: 0; }
+  .chat-workspace--mobile-thread :is(.chat-thread-head, .chat-composer) { flex: none; }
+  .open-conversation .chat-composer { padding-block-end: .35rem; }
+  .flow-shell[data-chat-keyboard] {
+    padding-block: max(0px, calc(env(safe-area-inset-top) - var(--message-offset, 0px))) 0;
+  }
+  .flow-shell[data-chat-keyboard] > .flow-header { display: none; }
+  .flow-shell[data-chat-compact] .chat-thread-head { display: flex; padding-block: 0; }
+  .flow-shell[data-chat-compact] .chat-thread-head .btn-row { display: none; }
+  .flow-shell[data-chat-compact] .chat-thread-peer .app-caption { display: none; }
+  .flow-shell[data-chat-keyboard] .chat-thread { padding-block: .15rem; }
+  .flow-shell[data-chat-keyboard] .chat-composer {
+    max-height: max(4.5rem, calc(var(--message-viewport) * .48));
+    overflow-y: auto;
+    padding-block: .15rem;
+  }
+  .chat-workspace--mobile-thread .chat-bubble-row { flex: none; }
+  .flow-shell[data-chat-keyboard] .chat-composer > * { flex: none; }
+  .flow-shell[data-chat-keyboard] .chat-composer-row {
+    position: sticky;
+    bottom: 0;
+    background-color: var(--message-field);
+  }
+  .flow-shell[data-chat-keyboard] .chat-scroll-area { padding-block: .3rem; }
   .open-conversation .chat-thread-head { gap: .35rem; padding: .3rem .35rem; }
   .open-conversation .chat-thread-head .btn-row button { min-height: 44px; padding-inline: .58rem; }
   .open-conversation .chat-scroll-area { gap: .55rem; }
@@ -344,22 +383,94 @@
   }
   .message-submission-details { max-block-size: none; overflow: visible; }
 }
+@media (min-width: 36rem) and (max-width: 60rem) {
+  /* A landscape keyboard leaves little room for a second row of reply context. */
+  .flow-shell[data-chat-compact] .chat-composer:has(.chat-draft-quote):has(> :nth-child(2):last-child) {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    align-items: center;
+  }
+  .flow-shell[data-chat-compact] .chat-draft-quote { padding-inline-start: .35rem; background: var(--message-field); }
+  .flow-shell[data-chat-compact] .chat-draft-quote .chat-quote { min-width: 0; margin: 0; font-size: .79rem; }
+  .flow-shell[data-chat-compact] .chat-draft-quote :is(strong, span) {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
 @media (max-width: 27rem) {
   /* Keep transport label changes from wrapping the safety actions into another row. */
   .open-conversation .chat-thread-head {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
   }
-  .open-conversation .chat-thread-peer { grid-area: 1 / 1 / 2 / 4; }
+  .open-conversation .chat-thread-peer { grid-area: 1 / 1 / 2 / 8; }
   .open-conversation .chat-thread-peer .app-caption {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .open-conversation .chat-thread-head .btn-row { display: contents; }
-  .open-conversation .chat-thread-head .badge { grid-area: 1 / 4; justify-self: end; white-space: nowrap; }
-  .open-conversation .chat-thread-head .btn-row button { grid-row: 2; padding-inline: .28rem; font-size: .8rem; white-space: nowrap; }
+  .open-conversation .chat-thread-head .badge { grid-area: 1 / 8 / 2 / -1; justify-self: end; white-space: nowrap; }
+  .open-conversation .chat-thread-head .btn-row button { grid-column: span 3; min-width: 0; padding-inline: .18rem; font-size: .8rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .open-conversation .chat-room-item { transition: none; }
+}
+
+.chat-bubble-row[data-chat-message-id] { position: relative; }
+.chat-message-action {
+  align-self: center;
+  display: grid;
+  place-items: center;
+  inline-size: 2rem;
+  min-block-size: 2rem;
+  flex: none;
+  margin-inline: .25rem;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.chat-message-action:hover,
+.chat-message-action:focus-visible {
+  border-color: currentColor;
+}
+.chat-quote {
+  display: grid;
+  gap: .15rem;
+  max-inline-size: 100%;
+  margin-block: .2rem .4rem;
+  padding: .25rem .5rem;
+  border: 0;
+  border-inline-start: .15rem solid currentColor;
+  color: inherit;
+  background: transparent;
+  text-align: start;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+button.chat-quote { cursor: pointer; }
+.chat-quote:focus-visible, .chat-message-action:focus-visible, [data-chat-message-id]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.chat-quote--unavailable, .chat-message-deleted { font-style: italic; }
+[data-action-hold] .chat-bubble { outline: 2px solid currentColor; outline-offset: 2px; }
+.chat-draft-quote { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.chat-message-dialog-buttons { display: flex; gap: .5rem; flex-wrap: wrap; margin-block-start: .6rem; }
+@media (pointer: coarse) {
+  .chat-message-action { min-inline-size: 2.75rem; min-block-size: 2.75rem; }
+}
+@media (max-width: 60rem) {
+  .chat-message-dialog {
+    position: fixed;
+    inset: auto .5rem max(.5rem, env(safe-area-inset-bottom));
+    margin: 0 auto;
+    inline-size: min(calc(100% - 1rem), 34rem);
+    max-block-size: min(78dvh, calc(var(--message-viewport, 100dvh) - 1rem));
+    overflow: auto;
+  }
 }

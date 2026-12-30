@@ -5,7 +5,7 @@ export class UnreadActivity {
   private seen = new Map<number, Set<number>>()
   private pending = new Map<number, Set<number>>()
 
-  receive(message: ChatMessageDto) {
+  receive(message: Pick<ChatMessageDto, 'roomId' | 'id'>) {
     const room = this.rooms.get(message.roomId)
     const id = message.id
     if (!room?.recentUnreadMessageIds || !Number.isSafeInteger(id) || id <= 0) return
