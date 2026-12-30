@@ -1,0 +1,43 @@
+name: Core MySQL integration
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-mysql-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core-mysql:
+    name: Disposable MySQL 8.4 integration (43 methods)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # The pull_request checkout controls host-side code and Docker. Use only
+    # disposable GitHub-hosted runners without secrets or privileged credentials.
+    env:
+      CORE_MYSQL_RUN: gha-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check core fixtures, migrations and Surefire results
+        run: python3 -I -B -u scripts/ci/mysql-core.py
+      - name: Remove any remaining containers for this attempt
+        if: always()
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="label=org.unimatelk.core-mysql=${CORE_MYSQL_RUN:?}"
+          ids=$(timeout 15s docker ps -aq --filter "$label")
+          if [[ -n "$ids" ]]; then
+            printf '%s\n' "$ids" | timeout 45s xargs docker rm --force --volumes
+          fi
+          remaining=$(timeout 15s docker ps -aq --filter "$label")
+          [[ -z "$remaining" ]]
