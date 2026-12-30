@@ -255,6 +255,16 @@ def run_fixture(jar, mysql_bin, jdk, openssl, *, containment_only=False):
                 db.data_checks(policies.preconditions(rank))
                 secret = secrets.token_urlsafe(45) + "Aa1_"
                 (root / "credential").write_text(secret)
+                if rank == 23:
+                    db.raw(f"GRANT SELECT ON {SCHEMA}.messages TO 'i02fixture'@'127.0.0.1'")
+                    try:
+                        db.issue(rank - 1, rank, secret)
+                    except Refusal as refusal:
+                        assert str(refusal) == "INVALID_GRANTS"
+                    else:
+                        raise AssertionError("Drift in the locked definer grant set was accepted")
+                    db.raw(f"REVOKE SELECT ON {SCHEMA}.messages FROM 'i02fixture'@'127.0.0.1'")
+                    print("ACTUAL unexpected migration grant refused before issuance", flush=True)
                 db.issue(rank - 1, rank, secret)
                 db.fence(CUSTODIANS, migration_login=False)
                 db.activate()
@@ -267,8 +277,8 @@ def run_fixture(jar, mysql_bin, jdk, openssl, *, containment_only=False):
                 db.fence(CUSTODIANS, migration_login=False)
                 db.revoke(rank - 1, rank, rank)
                 if rank >= 19:
-                    expected = runtime_grants([(repo / file).read_text() for file in runtime_files[:rank - 17]],
-                                              SCHEMA, RUNTIME)
+                    expected = authority.checkpoint_runtime([(repo / file).read_text() for file in runtime_files[:rank - 17]],
+                                              SCHEMA, RUNTIME, rank)
                     db.raw(";\n".join(grant_sql("GRANT", expected - last_runtime, RUNTIME)))
                     assert db.direct_grants(locked=True, name=RUNTIME) == expected
                     last_runtime = expected
@@ -288,7 +298,7 @@ def run_fixture(jar, mysql_bin, jdk, openssl, *, containment_only=False):
                            "INSERT INTO messages (room_id,sender_user_id,type,content) VALUES (1,1,'TEXT','synthetic')")
             secret = secrets.token_urlsafe(45) + "Aa1_"
             (root / "credential").write_text(secret)
-            db.issue(22, 22, secret)
+            db.issue(27, 27, secret)
             configuration = root / "fixture-client.cnf"
             configuration.write_text(f"[client]\npassword={secret}\n")
             tcp = [db.client, f"--defaults-file={configuration}", "--no-login-paths", "--protocol=TCP",
@@ -299,7 +309,7 @@ def run_fixture(jar, mysql_bin, jdk, openssl, *, containment_only=False):
             assert denied.returncode != 0 and b"Account is locked" in denied.stderr
             db.activate()
             invoke(policies.VERSIONS[-1], 0)
-            assert db.checkpoint(22, scripts)[1] == prior
+            assert db.checkpoint(27, scripts)[1] == prior
             worker = subprocess.Popen([*tcp, "--execute=SELECT SLEEP(15)"], cwd=root, env=ENV,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
@@ -334,21 +344,21 @@ def run_fixture(jar, mysql_bin, jdk, openssl, *, containment_only=False):
                 if worker.poll() is None:
                     worker.kill()
                     worker.wait(timeout=5)
-            db.revoke(22, 22, 22)
+            db.revoke(27, 27, 27)
             refused = subprocess.run(login, cwd=root, env=ENV, timeout=5, capture_output=True)
             assert refused.returncode != 0 and (b"Account is locked" in refused.stderr or b"Access denied" in refused.stderr)
             print("ACTUAL unexpected session refusal, verified termination, revoked login denial", flush=True)
 
             db.raw("CREATE TABLE unrelated_drift (id INT) ENGINE=InnoDB")
             try:
-                db.checkpoint(22, scripts)
+                db.checkpoint(27, scripts)
             except Refusal as refusal:
                 assert str(refusal) == "INVALID_SCHEMA"
             else:
                 raise AssertionError("Schema drift was accepted")
             db.raw("DROP TABLE unrelated_drift; UPDATE flyway_schema_history SET success=0 WHERE installed_rank=22")
             try:
-                db.checkpoint(22, scripts)
+                db.checkpoint(27, scripts)
             except Refusal as refusal:
                 assert str(refusal) == "INVALID_HISTORY"
             else:
@@ -361,7 +371,7 @@ def run_fixture(jar, mysql_bin, jdk, openssl, *, containment_only=False):
             print("ACTUAL staged login locked; a late unlock could not restore the rotated credential", flush=True)
             lease_secret = secrets.token_urlsafe(45) + "Aa1_"
             configuration.write_text(f"[client]\npassword={lease_secret}\n")
-            db.issue(22, 22, lease_secret)
+            db.issue(27, 27, lease_secret)
             db.activate()
             alive = subprocess.run(login, cwd=root, env=ENV, timeout=5, capture_output=True)
             assert alive.returncode == 0
@@ -390,7 +400,7 @@ def run_fixture(jar, mysql_bin, jdk, openssl, *, containment_only=False):
             attempt_id = str(uuid.uuid4())
             frozen = {"identity": {"attemptId": attempt_id, "claimId": str(uuid.uuid4()), "generation": "1",
                                    "authoritySha256": "a" * 64}, "database": {}, "target": db.target,
-                      "custodians": CUSTODIANS, "current": "20261213.04", "next": "20261213.04"}
+                      "custodians": CUSTODIANS, "current": "20261227.05", "next": "20261227.05"}
             (root / "containment").mkdir()
             (root / "invalidated").mkdir()
             (root / "containment" / (attempt_id + ".cleanup")).touch()
@@ -405,12 +415,12 @@ def run_fixture(jar, mysql_bin, jdk, openssl, *, containment_only=False):
                 os.close(reader)
                 os.close(writer)
             denied = subprocess.run(login, cwd=root, env=ENV, timeout=5, capture_output=True)
-            assert denied.returncode != 0 and db.direct_grants(locked=True) == policies.grants(SCHEMA, 22)
+            assert denied.returncode != 0 and db.direct_grants(locked=True) == policies.grants(SCHEMA, 27)
             state = db.retired_state()
             assert state and (root / "containment" / f"{attempt_id}.retired-{state}").is_file()
-            assert (root / "containment" / f"{attempt_id}.contained-20261213.04-{state}").is_file()
+            assert (root / "containment" / f"{attempt_id}.contained-20261227.05-{state}").is_file()
             print("ACTUAL MySQL lock, credential rotation, and privilege closure after simulated lease expiry", flush=True)
-            print("ACTUAL all 22 steps, final no-op, exact grants and closure, schema drift and failed history", flush=True)
+            print("ACTUAL all 27 steps, final no-op, exact grants and closure, schema drift and failed history", flush=True)
         finally:
             if sock.is_socket() and pid_file.exists() and int(pid_file.read_text()) == daemon.pid:
                 result = subprocess.run([mysql_bin / "mysqladmin", "--no-defaults", "--no-login-paths",

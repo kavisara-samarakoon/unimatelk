@@ -20,7 +20,7 @@ import uuid
 from zipfile import ZipFile
 
 import launch as gate
-from checkpoints import (CHECKPOINTS, HISTORY_DDL, VERSIONS, artifact, grants, preconditions, ranks,
+from checkpoints import (restricted_runtime, CHECKPOINTS, HISTORY_DDL, VERSIONS, artifact, grants, preconditions, ranks,
                          transition_postconditions)
 from database import Database, principal, runtime_grants
 
@@ -57,7 +57,19 @@ def verify_runtime(db, rank, target_evidence):
     require(name not in {db.admin, db.migrator} and name not in target_evidence["custodians"], "INVALID_GRANTS")
     with ZipFile(sys.argv[0]) as bundle:
         references = [bundle.read(path).decode("utf-8") for path in RUNTIME_FILES[:rank - 17]]
-    require(db.direct_grants(locked=True, name=name) == runtime_grants(references, db.schema, name), "INVALID_GRANTS")
+    require(db.direct_grants(locked=True, name=name) == checkpoint_runtime(references, db.schema, name, rank),
+            "INVALID_GRANTS")
+
+
+def checkpoint_runtime(references, schema, name, rank):
+    expected = runtime_grants(references, schema, name)
+    # The existing, deployed membership grants are part of the locked starting inventory.
+    if rank >= 22:
+        expected.update({(f"`{schema}`.`auth_staff_approval`", "INSERT", "account_id"),
+                         (f"`{schema}`.`auth_staff_approval`", "DELETE", None)})
+    if rank == 27:
+        expected.update(restricted_runtime(schema))
+    return expected
 
 
 def token(value):
@@ -473,6 +485,7 @@ def bootstrap(attempt):
 def issue(attempt):
     db, records = open_database(attempt)
     attempt.checkpoint(db, records["checkpointVerification"], attempt.before)
+    verify_runtime(db, attempt.before, records["targetReference"])
     if attempt.after != attempt.before:
         db.data_checks(preconditions(attempt.after))
     secret = secrets.token_urlsafe(45) + "Aa1_"
@@ -951,7 +964,7 @@ def validate_seal(intent, base, seal):
     reservation_raw = proposal["reservation"].encode("utf-8")
     enrollment_raw = proposal["enrollment"].encode("utf-8")
     require(sha(reservation_raw) == receipt["authoritySha256"], "CLOSURE_PENDING")
-    record = gate.reservation(reservation_raw)
+    record = gate.reservation(reservation_raw, historical_seal=True)
     require(all(record[key] == receipt[key] for key in ("attemptId", "generation", "targetReference",
                                                        "targetEpoch", "recoveryPoint"))
             and record["previousClosure"] == previous_closure

@@ -64,9 +64,25 @@ CHECKPOINTS = (
                ("security_notice_outbox",), "prove-runtime-outbox-boundaries"),
     Checkpoint("V20261213_04__essential_notifications.sql", "Notification recipient and peer FKs, dedupe and paging indexes",
                ("user_notification",), "prove-runtime-notification-boundaries"),
+    Checkpoint("V20261227_01__permanent_public_student_ids.sql", "Permanent public IDs and issuance triggers",
+               ("user_public_ids",), "prove-public-id-backfill"),
+    Checkpoint("V20261227_02__chat_message_replies.sql", "Nullable self-referencing reply",
+               prospective="prove-no-retroactive-replies"),
+    Checkpoint("V20261227_03__chat_message_deletion.sql", "Private hides, revision and retention",
+               ("chat_message_hides", "chat_message_retention"), "prove-empty-deletion-state"),
+    Checkpoint("V20261227_04__chat_evidence_governance.sql", "Restricted evidence governance",
+               ("chat_evidence_case_grant", "chat_evidence_case_item", "chat_evidence_hold", "chat_evidence_audit"),
+               "prove-empty-governance"),
+    Checkpoint("V20261227_05__chat_conversation_mute.sql", "Default unmuted", prospective="prove-unmuted"),
 )
 VERSIONS = ("empty",) + tuple(p.script.split("__")[0][1:].replace("_", ".") for p in CHECKPOINTS)
-RESOURCE = "BOOT-INF/classes/db/migration/"
+RESOURCE = "BOOT-INF/classes/db/"
+
+
+def relative(script):
+    return ("upgrade/" if script.startswith("V20261227_") else "migration/") + script
+
+
 HISTORY = "flyway_schema_history"
 HISTORY_DDL = """CREATE TABLE `flyway_schema_history` (
   `installed_rank` int NOT NULL,
@@ -93,6 +109,8 @@ TRIGGERS = (
     ("auth_legacy_baseline_immutable", "auth_migration_baseline", "BEFORE", "UPDATE"),
     ("auth_identity_cutover_keep_marker", "auth_identity_cutover", "BEFORE", "DELETE"),
     ("auth_users_terminal_update", "users", "BEFORE", "UPDATE"),
+    ("user_public_id_immutable", "user_public_ids", "BEFORE", "UPDATE"),
+    ("issue_user_public_id", "users", "AFTER", "INSERT"),
 )
 TRIGGER_COUNTS = {13: 1, 14: 4, 15: 8, 16: 8}
 DEF_UPDATE = "credential_version account_row_version reset_token reset_token_expires_at reset_token_digest reset_digest_expires_at"
@@ -120,11 +138,11 @@ def tables(rank):
 def artifact(path):
     with ZipFile(path) as jar:
         entries = [entry for entry in jar.infolist() if entry.filename.startswith(RESOURCE)
-                   and entry.filename != RESOURCE]
-        require(sorted(entry.filename for entry in entries) == sorted(RESOURCE + p.script for p in CHECKPOINTS)
+                   and entry.filename not in {RESOURCE, RESOURCE + "migration/", RESOURCE + "upgrade/"}]
+        require(sorted(entry.filename for entry in entries) == sorted(RESOURCE + relative(p.script) for p in CHECKPOINTS)
                 and all(entry.file_size <= 65536 for entry in entries), "ARTIFACT_OR_TRUST_MISMATCH")
-        scripts = [jar.read(RESOURCE + p.script) for p in CHECKPOINTS]
-    manifest = "".join(f"{sha(raw)}  src/main/resources/db/migration/{policy.script}\n"
+        scripts = [jar.read(RESOURCE + relative(p.script)) for p in CHECKPOINTS]
+    manifest = "".join(f"{sha(raw)}  src/main/resources/db/{relative(policy.script)}\n"
                        for raw, policy in zip(scripts, CHECKPOINTS))
     require(sha(manifest.encode()) == MIGRATIONS, "ARTIFACT_OR_TRUST_MISMATCH")
     return scripts
@@ -159,7 +177,7 @@ def trigger_bodies(scripts):
 
 
 def verify_triggers(rows, rank, scripts, principal, mode, collation):
-    count = 9 if rank >= 17 else TRIGGER_COUNTS.get(rank, 0)
+    count = 11 if rank >= 23 else 9 if rank >= 17 else TRIGGER_COUNTS.get(rank, 0)
     bodies = trigger_bodies(scripts)
     require(len(rows) == count and {row[0] for row in rows} == {t[0] for t in TRIGGERS[:count]}, "INVALID_SCHEMA")
     for row in rows:
@@ -190,6 +208,9 @@ def grants(schema, before, after=None):
             add(table, "SELECT", columns)
     if before >= 14:
         add("users", "UPDATE", DEF_UPDATE)
+    if before >= 23:
+        add("user_public_ids", "TRIGGER")
+        add("user_public_ids", "INSERT SELECT", "user_id public_id")
     if after is None:
         return result
     add(HISTORY, "SELECT")
@@ -225,6 +246,48 @@ def grants(schema, before, after=None):
     if after == 22:
         add("user_notification", "CREATE")
         add("users", "REFERENCES")
+    if after == 23:
+        add("*.*", "SUPER")
+        add("users", "REFERENCES")
+        add("user_public_ids", "CREATE INSERT SELECT TRIGGER")
+    if after == 24:
+        add("messages", "CREATE ALTER INSERT REFERENCES")
+    if after == 25:
+        for table in ("users", "messages"):
+            add(table, "REFERENCES")
+        for table in CHECKPOINTS[24].tables:
+            add(table, "CREATE")
+    if after == 26:
+        for table in ("users", "moderation_cases", "chat_evidence_case_item"):
+            add(table, "REFERENCES")
+        for table in CHECKPOINTS[25].tables:
+            add(table, "CREATE")
+    if after in (25, 27):
+        add("chat_members", "CREATE ALTER INSERT")
+    return result
+
+
+def restricted_runtime(schema):
+    """Exact P08 increment. No disclosure, audit reads or hold approval rights."""
+    result = set()
+
+    def add(table, privilege, columns=""):
+        result.update((f"`{schema}`.`{table}`", privilege, c) for c in columns.split() or [None])
+
+    add("user_public_ids", "SELECT")
+    add("messages", "INSERT", "reply_to_message_id")
+    add("messages", "UPDATE", "type content attachment_url reply_to_message_id")
+    add("chat_members", "UPDATE", "message_revision muted")
+    add("chat_message_hides", "SELECT")
+    add("chat_message_hides", "INSERT", "message_id user_id hidden_at")
+    add("chat_message_retention", "SELECT", "message_id room_id attachment_url expires_at retry_after")
+    add("chat_message_retention", "INSERT", "message_id room_id original_type original_content attachment_url expires_at retry_after")
+    add("chat_message_retention", "UPDATE", "original_content retry_after")
+    add("chat_message_retention", "DELETE")
+    add("chat_evidence_case_item", "SELECT", "case_id evidence_ref message_id")
+    add("chat_evidence_hold", "SELECT", "hold_id evidence_ref state review_due_at proposal_deadline")
+    add("chat_evidence_hold", "UPDATE", "state")
+    add("chat_evidence_audit", "INSERT", "actor_account_id case_id evidence_ref hold_id action outcome")
     return result
 
 
@@ -241,6 +304,9 @@ def invariant_queries(rank):
     if rank >= 18:
         predicates.append("NOT EXISTS (SELECT 1 FROM users WHERE roommate_seeking NOT IN (0,1) "
                           "OR (CAST(status AS BINARY)='DELETED' AND roommate_seeking<>0))")
+    if rank >= 23:
+        predicates.append("NOT EXISTS (SELECT 1 FROM users u LEFT JOIN user_public_ids p ON p.user_id=u.id "
+                          "WHERE u.status <> 'DELETED' AND p.user_id IS NULL)")
     return predicates
 
 
@@ -258,6 +324,17 @@ def preconditions(after):
 
 
 def transition_postconditions(after):
+    if after == 23:
+        return ["NOT EXISTS (SELECT 1 FROM user_public_ids p JOIN users u ON u.id=p.user_id WHERE u.status='DELETED')"]
+    if after == 24:
+        return ["NOT EXISTS (SELECT 1 FROM messages WHERE reply_to_message_id IS NOT NULL)"]
+    if after in (25, 26):
+        empty = [f"NOT EXISTS (SELECT 1 FROM {table})" for table in CHECKPOINTS[after - 1].tables]
+        if after == 25:
+            empty.append("NOT EXISTS (SELECT 1 FROM chat_members WHERE message_revision<>0)")
+        return empty
+    if after == 27:
+        return ["NOT EXISTS (SELECT 1 FROM chat_members WHERE muted<>0)"]
     if after == 8:
         return ["NOT EXISTS (SELECT 1 FROM users WHERE reset_token IS NOT NULL OR reset_token_expires_at IS NOT NULL)"]
     if after == 11:

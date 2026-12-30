@@ -175,7 +175,7 @@ public final class ReleaseMigrationRunner {
 
     private static Flyway flyway(DataSource dataSource, ReleaseMigrationTarget target, MigrationVersion version,
                                  Callback... callbacks) {
-        return Flyway.configure(ReleaseMigrationRunner.class.getClassLoader()).dataSource(dataSource).locations(LOCATION)
+        return Flyway.configure(ReleaseMigrationRunner.class.getClassLoader()).dataSource(dataSource).locations(LOCATION, "classpath:db/upgrade")
                 .schemas(target.schema()).defaultSchema(target.schema()).table(TABLE).target(version)
                 .createSchemas(false).baselineOnMigrate(false).cleanDisabled(true).outOfOrder(false).group(false)
                 .skipDefaultCallbacks(true).validateMigrationNaming(true).validateOnMigrate(true)

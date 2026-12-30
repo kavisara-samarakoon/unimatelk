@@ -28,8 +28,8 @@ record ReleaseManifest(UUID attemptId, String ownerAuthorization, String indepen
                        Instant expiresAt, String environment, String targetReference, String schema, String principal,
                        String artifactSha256, String migrationsSha256, String trustSha256, String current, String target,
                        String phasePolicy, String recoveryPoint) {
-    static final String MIGRATIONS_SHA256 = "bf9718ac5796f2450aab562ba46dc8d471de55b0bdf99dd003d976e08295e72c";
-    private static final String RESOURCE = "db/migration/";
+    static final String MIGRATIONS_SHA256 = "7eb71ae6b0c4c02d476e6819dac4c3c10d910856a5be8171c4b1bc53226fc0a4";
+    private static final String RESOURCE = "db/";
     private static final String PACKAGED = "BOOT-INF/classes/" + RESOURCE;
     private static final Pattern MIGRATION = Pattern.compile("V([0-9]+(?:_[0-9]+)*)__[a-z0-9_]+\\.sql");
     private static final JsonFactory JSON = JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build();
@@ -85,10 +85,15 @@ record ReleaseManifest(UUID attemptId, String ownerAuthorization, String indepen
         MessageDigest manifest = hasher();
         try (var jar = new JarFile(path.toFile())) {
             var entries = jar.stream().filter(entry -> entry.getName().startsWith(PACKAGED))
-                    .filter(entry -> !entry.getName().equals(PACKAGED)).toList();
+                    .filter(entry -> !List.of(PACKAGED, PACKAGED + "migration/", PACKAGED + "upgrade/")
+                            .contains(entry.getName())).toList();
             var files = new java.util.TreeMap<MigrationVersion, String>();
             for (var entry : entries) {
-                String file = entry.getName().substring(PACKAGED.length());
+                String relative = entry.getName().substring(PACKAGED.length());
+                String file = relative.substring(relative.lastIndexOf('/') + 1);
+                if (!relative.equals(resource(file)) || entry.getSize() > 65536) {
+                    throw new Rejected("Unexpected packaged resource path or size.");
+                }
                 var name = MIGRATION.matcher(file);
                 if (!name.matches() || entry.isDirectory()) {
                     throw new Rejected("Unexpected entry in the packaged migration directory.");
@@ -98,16 +103,16 @@ record ReleaseManifest(UUID attemptId, String ownerAuthorization, String indepen
                     throw new Rejected("Duplicate packaged migration version.");
                 }
             }
-            if (files.size() != 22 || !"20261213.04".equals(scriptVersion(files.lastEntry().getValue()))) {
+            if (files.size() != 27 || !"20261227.05".equals(scriptVersion(files.lastEntry().getValue()))) {
                 throw new Rejected("Unexpected packaged migration count or final checkpoint.");
             }
             for (String file : files.values()) {
                 byte[] raw;
-                try (var input = jar.getInputStream(jar.getJarEntry(PACKAGED + file))) {
+                try (var input = jar.getInputStream(jar.getJarEntry(PACKAGED + resource(file)))) {
                     raw = input.readAllBytes();
                 }
-                manifest.update((sha256(raw) + "  src/main/resources/" + RESOURCE + file + "\n").getBytes(UTF_8));
-                var resources = loader.getResources(RESOURCE + file);
+                manifest.update((sha256(raw) + "  src/main/resources/" + RESOURCE + resource(file) + "\n").getBytes(UTF_8));
+                var resources = loader.getResources(RESOURCE + resource(file));
                 if (!resources.hasMoreElements()) {
                     throw new Rejected("A packaged migration is unavailable on the release classpath.");
                 }
@@ -122,6 +127,10 @@ record ReleaseManifest(UUID attemptId, String ownerAuthorization, String indepen
             }
             return List.copyOf(files.values());
         }
+    }
+
+    private static String resource(String file) {
+        return (file.startsWith("V20261227_") ? "upgrade/" : "migration/") + file;
     }
 
     private static String scriptVersion(String file) {

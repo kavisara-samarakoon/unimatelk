@@ -39,7 +39,8 @@ MAX_VERIFIER_EXECUTABLE = 2 * 1024 * 1024
 SUPERVISION_TICK = 0.25
 PR_SET_PDEATHSIG = 1
 PR_SET_NO_NEW_PRIVS = 38
-MIGRATIONS = "bf9718ac5796f2450aab562ba46dc8d471de55b0bdf99dd003d976e08295e72c"
+HISTORICAL_22 = "bf9718ac5796f2450aab562ba46dc8d471de55b0bdf99dd003d976e08295e72c"
+MIGRATIONS = "7eb71ae6b0c4c02d476e6819dac4c3c10d910856a5be8171c4b1bc53226fc0a4"
 
 
 class Refusal(Exception):
@@ -182,12 +183,14 @@ class Deadline:
         return remaining
 
 
-def reservation(raw):
+def reservation(raw, *, historical_seal=False):
     record = fields(raw, "state " + " ".join(BINDINGS + EVIDENCE))
     require(record["state"] == "RESERVED" and is_uuid(record["attemptId"]) and is_sequence(record["generation"])
             and all(is_reference(record[name]) for name in EVIDENCE)
             and all(is_digest(record[name]) for name in BINDINGS if name.endswith("Sha256"))
-            and record["migrationsSha256"] == MIGRATIONS)
+            and (record["migrationsSha256"] == MIGRATIONS
+                 or (historical_seal and record["migrationsSha256"] == HISTORICAL_22
+                     and record["target"] == "20261213.04")))
     version = r"[1-9][0-9]{0,7}(?:\.[0-9]{2})?"
     require(re.fullmatch(version, record["target"])
             and (record["current"] == "empty" or re.fullmatch(version, record["current"])))
