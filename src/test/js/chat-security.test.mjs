@@ -178,11 +178,19 @@ test('room loading, reversed history, switching and incoming STOMP rendering rem
     assert.equal(byId('roomsList').children.length, 2);
     assert.equal(byId('chatBox').children[0].children[1].textContent, 'Oldest');
     assert.equal(byId('chatBox').children[1].children[1].textContent, 'Newest');
-    assert.equal(state.subscriptions[0].destination, '/topic/rooms/1');
+    const activeDestinations = () => state.subscriptions
+        .filter(subscription => !subscription.unsubscribed)
+        .map(subscription => subscription.destination)
+        .sort();
+    assert.deepEqual(activeDestinations(), ['/topic/chat-inbox/11', '/topic/rooms/1']);
+    const firstRoom = state.subscriptions.find(subscription => subscription.destination === '/topic/rooms/1');
     await byId('roomsList').children[1].listeners.click();
-    assert.equal(state.subscriptions[0].unsubscribed, true);
-    assert.equal(state.subscriptions[1].destination, '/topic/rooms/2');
-    state.subscriptions[1].callback({ body: JSON.stringify(message({ type: 'IMAGE', attachmentUrl: attachment })) });
+    assert.equal(firstRoom.unsubscribed, true);
+    assert.deepEqual(activeDestinations(), ['/topic/chat-inbox/11', '/topic/rooms/2']);
+    const secondRoom = state.subscriptions.find(subscription => subscription.destination === '/topic/rooms/2');
+    secondRoom.callback({ body: JSON.stringify(message({
+        type: 'IMAGE', attachmentUrl: '/uploads/chat/2/u11-123.png'
+    })) });
     assert.equal(images(byId('chatBox')).length, 1);
 });
 
