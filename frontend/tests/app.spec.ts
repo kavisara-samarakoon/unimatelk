@@ -3329,3 +3329,44 @@ test('My Profile displays and copies the permanent UniMateLK ID', async ({ page 
     await expect(page.locator('html')).toHaveAttribute('data-copied-student-id', id)
   }
 })
+
+for (const theme of ['light', 'dark']) {
+  test(`FU02 shared capsule and Connections terrace in ${theme}`, async ({ page }) => {
+    await setupMockBackend(page, { authenticated: true })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.addInitScript(value => localStorage.setItem('unimatelk-theme', value), theme)
+    for (const path of ['friends', 'requests']) {
+      await page.goto('/welcome/' + path)
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+      await page.locator('.circle-art img').evaluate((img: HTMLImageElement) => img.decode())
+      const trigger = page.locator('.flow-account')
+      const menu = page.locator('.flow-menu')
+      for (const width of [320, 390, 430, 672, 960, 1440]) {
+        await page.setViewportSize({ width, height: 800 })
+        await trigger.press('Enter')
+        await expect(menu).toBeVisible()
+        await expect(menu.locator('a').first()).toBeFocused()
+        const geometry = await page.locator('.flow-header').evaluate(header => {
+          const bounds = header.getBoundingClientRect()
+          const edge = getComputedStyle(header, '::before')
+          const menu = header.querySelector('.flow-menu')!.getBoundingClientRect()
+          return {
+            art: document.querySelector('.circle-art')!.getBoundingClientRect().top + scrollY,
+            border: edge.borderTopWidth, radius: edge.borderRadius, shadow: edge.boxShadow,
+            aligned: Math.abs(bounds.right - menu.right) < 1,
+            inside: menu.left >= 0 && menu.right <= innerWidth && menu.bottom <= innerHeight,
+            inset: bounds.left > 0 && bounds.right < innerWidth,
+          }
+        })
+        expect(geometry).toMatchObject({ art: 0, border: '1px', radius: '999px', aligned: true, inside: true, inset: true })
+        expect(geometry.shadow).not.toContain('inset')
+        await page.keyboard.press('Escape')
+        await expect(trigger).toBeFocused()
+        await expect(menu).toBeHidden()
+      }
+      await page.setViewportSize({ width: 320, height: 700 })
+      await page.evaluate(() => { document.documentElement.style.fontSize = '125%' })
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+    }
+  })
+}

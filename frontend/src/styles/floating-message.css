@@ -71,7 +71,7 @@
 .floating-message[data-compact-viewport="true"] { visibility: hidden; }
 .floating-message[data-closing="true"] { animation: floating-message-out .15s ease-in forwards; }
 @media (max-width: 60rem) {
-  .floating-message { inset-block-start: calc(4rem + env(safe-area-inset-top)); }
+  .floating-message { inset-block-start: var(--flow-header-clearance); }
 }
 @media (max-width: 28rem) {
   .floating-message {

@@ -125,3 +125,59 @@ for (const mode of ['light', 'dark']) {
     expect(stack.writes).toEqual([])
   })
 }
+
+test('FU02 scaled mobile preview and focus scrolling clear the measured capsule', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const inbox = await fixture(page)
+  await page.goto('/welcome/notifications')
+  await inbox.ready()
+  await page.addStyleTag({ content: ':root { font-size: 125%; --flow-header-top: 30px }' })
+  inbox.publish(121, 'Incoming message')
+  const toast = page.locator('.floating-message')
+  await expect(toast).toBeVisible()
+  for (const height of ['auto', '90px']) {
+    await page.locator('.flow-header').evaluate((header, size) => { header.style.height = size }, height)
+    await expect.poll(() => toast.evaluate(element => {
+      const header = document.querySelector('.flow-header')!.getBoundingClientRect()
+      const preview = element.getBoundingClientRect()
+      const start = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBlockStart)
+      return preview.top >= header.bottom + 8 && Math.abs(preview.top - start) < 1
+    })).toBe(true)
+  }
+  for (const width of [320, 355, 390, 430]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect.poll(() => toast.evaluate(element => {
+      const bounds = element.getBoundingClientRect()
+      const tools = document.querySelector('.flow-tools')!.getBoundingClientRect()
+      const header = document.querySelector('.flow-header')!.getBoundingClientRect()
+      const last = document.querySelector('.flow-you')!.getBoundingClientRect()
+      return {
+        dock: last.right <= document.querySelector('.flow-nav')!.getBoundingClientRect().right,
+        fits: bounds.left >= 0 && bounds.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth,
+        controls: tools.right <= header.right - 4 && document.querySelector('.flow-brand')!.getBoundingClientRect().right <= tools.left,
+      }
+    })).toEqual({ dock: true, fits: true, controls: true })
+  }
+})
+
+test('FU02 mobile keyboard hides the shared capsule and dock until viewport recovery', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await fixture(page)
+  await page.route('**/api/chat/rooms/71/messages*', route => route.fulfill({ json: { items: [], page: 0, size: 30, total: 0, throughId: 0, newerCount: 0, messageRevision: 0 } }))
+  await page.goto('/welcome/messages/71')
+  const header = page.locator('.flow-header')
+  const dock = page.locator('.flow-nav')
+  await expect(dock).toBeVisible()
+  await expect(page.locator('#chat-message-input')).toBeEnabled()
+  await page.locator('#chat-message-input').focus()
+  await expect(page.locator('#chat-message-input')).toBeFocused()
+  await page.setViewportSize({ width: 390, height: 510 })
+  await expect(header).toBeHidden()
+  await expect(dock).toBeHidden()
+  await expect(page.locator('.chat-thread-head')).toBeVisible()
+  await expect(page.locator('html')).toHaveCSS('scroll-padding-block-start', '0px')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(header).toBeVisible()
+  await expect(dock).toBeVisible()
+})

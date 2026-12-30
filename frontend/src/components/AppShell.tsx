@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { AuroraReflection } from './PremiumMotion'
 import { InterfaceMotionSwitch } from './InterfaceMotionSwitch'
 import { Link, NavLink, useLocation } from 'react-router'
@@ -57,6 +57,24 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
     if (!next) stopMenuItems.current?.()
     setMenuState(previous => previous.key === key && previous.open === next ? previous : { key, open: next })
   }, [key])
+  // Scroll padding and incoming notices live outside the shell. Measure the
+  // capsule itself so text scaling and minimum touch targets can grow it.
+  const header = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const element = header.current
+    if (!element) return
+    const root = document.documentElement.style
+    const observer = new ResizeObserver(() => {
+      const height = element.getBoundingClientRect().height
+      if (height > 0) root.setProperty('--flow-header-height', Math.ceil(height) + 'px')
+      else root.removeProperty('--flow-header-height')
+    })
+    observer.observe(element, { box: 'border-box' })
+    return () => {
+      observer.disconnect()
+      root.removeProperty('--flow-header-height')
+    }
+  }, [])
   const menu = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const you = useRef<HTMLButtonElement>(null)
@@ -152,7 +170,7 @@ export function AppShell({ title, eyebrow, subtitle, actions, compactHeader = fa
   return (
     <div className={`app-shell flow-shell${dashboard ? ' flow-shell--home' : ''}`}>
       <a className="app-skip" href="#main-content">Skip to main content</a>
-      <header className="flow-header">
+      <header ref={header} className="flow-header">
         <AuroraReflection menuOpen={open} />
         <Link to="/" className="app-brand flow-brand" aria-label="UniMateLK home"><BrandWordmark /></Link>
         <nav className="flow-nav" aria-label="Application navigation" data-account-current={index === 4}

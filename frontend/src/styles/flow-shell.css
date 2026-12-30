@@ -234,12 +234,19 @@
     --flow-dock-reserve: calc(5rem + env(safe-area-inset-bottom));
     padding-bottom: var(--flow-dock-reserve);
   }
+  :root {
+    /* A fixed edge gap keeps root scroll padding and the overlay aligned
+       even when WebKit resolves root rem units against its initial font. */
+    --flow-header-top: calc(8px + env(safe-area-inset-top));
+    --flow-header-min: 3.5rem;
+    --flow-header-clearance: calc(var(--flow-header-top) + var(--flow-header-height, var(--flow-header-min)) + 8px);
+  }
   .flow-header {
     --capsule-inset: max(clamp(.4rem, 3vw, 1.5rem), env(safe-area-inset-left), env(safe-area-inset-right));
-    top: calc(.5rem + env(safe-area-inset-top));
-    margin: calc(.5rem + env(safe-area-inset-top)) auto 0;
+    top: var(--flow-header-top);
+    margin: var(--flow-header-top) auto 0;
     width: calc(100% - 2 * var(--capsule-inset));
-    min-height: 3.5rem;
+    min-height: var(--flow-header-min);
     padding: .3rem clamp(.5rem, 2.6vw, 1rem);
   }
   .flow-tools { border-inline-start: 0; }
@@ -263,8 +270,8 @@
   }
   .flow-shell .flow-nav :is(a, button) {
     min-width: 44px;
-    padding-inline: .3rem;
-    font-size: clamp(.65rem, 2.85vw, .78rem);
+    padding-inline: min(.3rem, 1.5vw);
+    font-size: min(clamp(.65rem, 2.85vw, .78rem), 3.4vw);
   }
   .flow-shell .flow-nav-indicator {
     grid-column: calc(var(--nav-index) + 1) / span 1;
@@ -275,9 +282,24 @@
   }
   .flow-nav .flow-you { display: flex; }
   .flow-you .avatar { display: flex; width: 1.28rem; height: 1.28rem; font-size: .59rem; }
-  .flow-menu { inset-inline-end: var(--flow-gutter); }
+  @media (22rem < width <= 26.5rem) {
+    /* Reduce decorative spacing first when enlarged type leaves little room. */
+    .flow-shell .flow-tools { gap: clamp(.15rem, 16vw - 3rem, .52rem); padding-inline-start: 0; }
+    .flow-shell .flow-account { padding-inline: 0; gap: clamp(.16rem, 16vw - 3rem, .42rem); }
+    .flow-shell .flow-brand { font-size: min(1.14rem, 5.2vw); }
+  }
+  @media (max-width: 26.5rem) {
+    .flow-shell .flow-account .avatar { width: min(2.52rem, 12.6vw); height: min(2.52rem, 12.6vw); }
+    .flow-shell .flow-account > svg { width: min(.92rem, 4.6vw); }
+  }
+  .flow-shell .flow-menu {
+    top: calc(100% + 8px);
+    min-width: min(14.5rem, 100%);
+    max-width: 100%;
+    max-height: calc(100dvh - var(--flow-header-clearance) - env(safe-area-inset-bottom));
+    overflow-wrap: anywhere;
+  }
   @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-    .flow-header::before { box-shadow: inset 0 0 0 1px var(--flow-glass-edge), var(--flow-glass-shadow); }
     :where(.coast) .flow-nav { background: var(--flow-nav-fill); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
     :where(.flow-shell) .flow-nav {
       background: var(--flow-glass-tint);
@@ -297,8 +319,11 @@
 :root:has(.flow-shell) { scroll-padding-block-start: 5.25rem; }
 @media (max-width: 60rem) {
   :root:has(.flow-shell) {
-    scroll-padding-block-start: calc(4rem + env(safe-area-inset-top));
+    scroll-padding-block-start: var(--flow-header-clearance);
     scroll-padding-block-end: calc(5rem + env(safe-area-inset-bottom));
+  }
+  :root:has(.flow-shell[data-chat-keyboard]) {
+    scroll-padding-block: 0;
   }
 }
 
@@ -357,6 +382,7 @@
   .flow-tools { gap: .15rem; padding-inline-start: 0; }
   .flow-account { padding-inline: 0; gap: .16rem; }
   .flow-brand { font-size: 1.03rem; }
+  .flow-shell .flow-brand { font-size: min(1.03rem, 5.2vw); }
 }
 
 .notification-list { list-style: none; margin: 0; padding: 0; }

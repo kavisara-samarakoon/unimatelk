@@ -296,14 +296,17 @@
 
 @media (max-width: 42rem) {
   .social-circle { --circle-hero-height: clamp(14rem, 30svh, 17rem); }
-  .circle-art { inset-block-start: 3.75rem; width: 100%; height: calc(var(--circle-hero-height) + 5rem); }
+  .circle-art { width: 100%; height: calc(var(--circle-hero-height) + 5rem); }
   .circle-art img { object-position: right 36%; }
   .circle-art::after {
     background: linear-gradient(90deg, color-mix(in srgb, var(--circle-ground) 40%, transparent), transparent 66%),
       linear-gradient(180deg, transparent 72%, var(--circle-ground) 100%);
   }
   .circle-hero { padding: 2.75rem .12rem 2.4rem; }
-  .circle-hero > div::before { inset-inline: -4rem -3.15rem; }
+  .circle-hero > div::before {
+    /* Keep the reading gradient inside the viewport at enlarged text sizes. */
+    inset-inline: -4rem max(-3.15rem, 100% + var(--flow-gutter) + .12rem - 100vw);
+  }
   .circle-hero h1 { font-size: clamp(2.25rem, 9.2vw, 3rem); margin-block: .32rem .62rem; }
   .circle-hero p { font-size: .85rem; }
   .circle-hero h1 + div { max-width: 13rem; font-size: .89rem; }
