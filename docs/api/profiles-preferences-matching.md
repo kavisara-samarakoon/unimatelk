@@ -38,7 +38,7 @@ This document defines the verified backend contract for the React + TypeScript f
 
 #### `PUT /api/my/prefs`
 - **Auth + CSRF**: Required.
-- **Semantics**: Partial-safe update (`null`/omitted fields keep existing values). All validation runs before any database write (zero partial persistence on error).
+- **Semantics**: Omitted fields keep their existing values. Explicit `null` clears an optional preference. A supplied non-null value is validated and saved. All validation runs before any database write (zero partial persistence on error).
 - **Validation Rules**:
   - `sleepSchedule`, `cleanliness`, `noiseTolerance`, `guests`, `introvert`: optional (`Integer | null`); if non-null, must be `1..5` (`@Min(1) @Max(5)`).
   - `smokingOk`, `drinkingOk`: optional (`Boolean | null`).
@@ -130,7 +130,7 @@ The authenticated account receives `{ "publicId": "ULK-1A2B-3C4D-5E6F-7890-ABCD"
 
 Keyword queries require 3–100 characters, use literal wildcard characters and return up to 12 cards per page. The zero-based `page` range is 0–19. Results sort by name and account ID, with `hasNext` indicating whether a further page is available. Both search modes share a per-account and global request budget and can return `429`. Only the account owner receives their UniMateLK ID from the owner endpoint. Search cards contain the existing profile link target and public profile summary fields.
 
-Social discovery uses peer visibility, including active status, both directions of blocking and the current identity eligibility policy. It applies across genders, campuses and roommate availability. It does not disclose contact information. Open a result to send a `SOCIAL` request through the existing connection workflow. Roommate discovery continues to enforce same-gender and seeking eligibility.
+Social discovery uses peer visibility, including active status, both directions of blocking and the current identity eligibility policy. Keyword search returns profiles with the same supported declared gender (MALE or FEMALE). A missing or unsupported viewer gender produces an empty keyword result. Exact ID lookup can return an otherwise eligible profile across genders and does not require a supported gender. Both search modes work across campuses and roommate availability. It does not disclose contact information. Open a result to send a `SOCIAL` request through the existing connection workflow. Roommate discovery continues to enforce same-gender and seeking eligibility.
 
 #### `GET /api/profiles/{userId}` (Canonical for full profile + gated contact info)
 - **Auth**: Authenticated `ACTIVE` user.

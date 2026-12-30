@@ -83,8 +83,12 @@ async function load() {
 
 async function save() {
     setMsg("Saving...", "info");
-    const payload = collectPayload();
-    await apiFetch("/api/my/prefs", { method: "PUT", body: payload });
+    const payload = Object.fromEntries(
+        Object.entries(collectPayload()).filter(([key, value]) => value !== lastLoaded?.[key])
+    );
+    if (Object.keys(payload).length > 0) {
+        await apiFetch("/api/my/prefs", { method: "PUT", body: payload });
+    }
     await load(); // reload from server for truth
     setMsg("Saved.", "success");
 }

@@ -1,6 +1,5 @@
 package com.unimatelk.api;
 
-import com.unimatelk.domain.AppUser;
 import com.unimatelk.service.CurrentUserService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
@@ -11,7 +10,9 @@ import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/api/my/prefs")
@@ -59,23 +60,61 @@ public class MyPreferencesController {
             Integer introvert
     ) {}
 
-    public record PrefsReq(
-            @Min(1) @Max(5) Integer sleepSchedule,
-            @Min(1) @Max(5) Integer cleanliness,
-            @Min(1) @Max(5) Integer noiseTolerance,
-            @Min(1) @Max(5) Integer guests,
-            Boolean smokingOk,
-            Boolean drinkingOk,
-            @Min(1) @Max(5) Integer introvert
-    ) {}
+    public static final class PrefsReq {
+        // Jackson calls a setter for a supplied JSON property, including an explicit null.
+        private final Set<String> supplied = new HashSet<>();
+
+        @Min(1) @Max(5) private Integer sleepSchedule;
+        @Min(1) @Max(5) private Integer cleanliness;
+        @Min(1) @Max(5) private Integer noiseTolerance;
+        @Min(1) @Max(5) private Integer guests;
+        private Boolean smokingOk;
+        private Boolean drinkingOk;
+        @Min(1) @Max(5) private Integer introvert;
+
+        public void setSleepSchedule(Integer value) {
+            supplied.add("sleep_schedule");
+            sleepSchedule = value;
+        }
+
+        public void setCleanliness(Integer value) {
+            supplied.add("cleanliness");
+            cleanliness = value;
+        }
+
+        public void setNoiseTolerance(Integer value) {
+            supplied.add("noise_tolerance");
+            noiseTolerance = value;
+        }
+
+        public void setGuests(Integer value) {
+            supplied.add("guests");
+            guests = value;
+        }
+
+        public void setSmokingOk(Boolean value) {
+            supplied.add("smoking_ok");
+            smokingOk = value;
+        }
+
+        public void setDrinkingOk(Boolean value) {
+            supplied.add("drinking_ok");
+            drinkingOk = value;
+        }
+
+        public void setIntrovert(Integer value) {
+            supplied.add("introvert");
+            introvert = value;
+        }
+    }
 
     @GetMapping
     @Transactional
     public PrefsDto get(Authentication auth) {
-        AppUser me = current.requireWriter(auth);
+        return read(current.requireWriter(auth).getId());
+    }
 
-        ensureRow(me.getId());
-
+    private PrefsDto read(Long userId) {
         List<?> rows = em.createNativeQuery("""
                 SELECT sleep_schedule, cleanliness, noise_tolerance, guests,
                        CASE WHEN smoking_ok IN (0, 1) THEN smoking_ok END,
@@ -84,7 +123,7 @@ public class MyPreferencesController {
                 WHERE user_id = ?
                 LIMIT 1
                 """)
-                .setParameter(1, me.getId())
+                .setParameter(1, userId)
                 .getResultList();
 
         if (rows.isEmpty()) return new PrefsDto(null, null, null, null, null, null, null);
@@ -100,53 +139,33 @@ public class MyPreferencesController {
     @PutMapping
     @Transactional
     public PrefsDto save(Authentication auth, @Valid @RequestBody PrefsReq req) {
-        AppUser me = current.requireWriter(auth);
-
-        ensureRow(me.getId());
-
-        if (req.sleepSchedule != null) {
-            em.createNativeQuery("UPDATE preferences SET sleep_schedule=? WHERE user_id=?")
-                    .setParameter(1, req.sleepSchedule)
-                    .setParameter(2, me.getId())
-                    .executeUpdate();
-        }
-        if (req.cleanliness != null) {
-            em.createNativeQuery("UPDATE preferences SET cleanliness=? WHERE user_id=?")
-                    .setParameter(1, req.cleanliness)
-                    .setParameter(2, me.getId())
-                    .executeUpdate();
-        }
-        if (req.noiseTolerance != null) {
-            em.createNativeQuery("UPDATE preferences SET noise_tolerance=? WHERE user_id=?")
-                    .setParameter(1, req.noiseTolerance)
-                    .setParameter(2, me.getId())
-                    .executeUpdate();
-        }
-        if (req.guests != null) {
-            em.createNativeQuery("UPDATE preferences SET guests=? WHERE user_id=?")
-                    .setParameter(1, req.guests)
-                    .setParameter(2, me.getId())
-                    .executeUpdate();
-        }
-        if (req.smokingOk != null) {
-            em.createNativeQuery("UPDATE preferences SET smoking_ok=? WHERE user_id=?")
-                    .setParameter(1, req.smokingOk)
-                    .setParameter(2, me.getId())
-                    .executeUpdate();
-        }
-        if (req.drinkingOk != null) {
-            em.createNativeQuery("UPDATE preferences SET drinking_ok=? WHERE user_id=?")
-                    .setParameter(1, req.drinkingOk)
-                    .setParameter(2, me.getId())
-                    .executeUpdate();
-        }
-        if (req.introvert != null) {
-            em.createNativeQuery("UPDATE preferences SET introvert=? WHERE user_id=?")
-                    .setParameter(1, req.introvert)
-                    .setParameter(2, me.getId())
-                    .executeUpdate();
+        Long userId = current.requireWriter(auth).getId();
+        if (req.sleepSchedule != null || req.cleanliness != null || req.noiseTolerance != null
+                || req.guests != null || req.smokingOk != null || req.drinkingOk != null
+                || req.introvert != null) {
+            ensureRow(userId);
         }
 
-        return get(auth);
+        updateIfSupplied(req, userId, "sleep_schedule", req.sleepSchedule);
+        updateIfSupplied(req, userId, "cleanliness", req.cleanliness);
+        updateIfSupplied(req, userId, "noise_tolerance", req.noiseTolerance);
+        updateIfSupplied(req, userId, "guests", req.guests);
+        updateIfSupplied(req, userId, "smoking_ok", req.smokingOk);
+        updateIfSupplied(req, userId, "drinking_ok", req.drinkingOk);
+        updateIfSupplied(req, userId, "introvert", req.introvert);
+
+        return read(userId);
+    }
+
+    private void updateIfSupplied(PrefsReq req, Long userId, String column, Object value) {
+        if (!req.supplied.contains(column)) return;
+
+        // Column names come from the fixed calls above. Bind values and skip unchanged rows.
+        em.createNativeQuery("""
+                UPDATE preferences SET %1$s=?1 WHERE user_id=?2 AND NOT (%1$s <=> ?1)
+                """.formatted(column))
+                .setParameter(1, value)
+                .setParameter(2, userId)
+                .executeUpdate();
     }
 }

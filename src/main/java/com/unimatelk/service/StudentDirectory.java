@@ -19,6 +19,8 @@ public class StudentDirectory {
     private static final int PAGE_SIZE = 12;
     private static final int LAST_PAGE = 19;
     private static final Pattern PUBLIC_ID = Pattern.compile("ULK(?:-[0-9A-F]{4}){5}|ULK[0-9A-F]{20}", Pattern.CASE_INSENSITIVE);
+    // The database-side target check trims the same ASCII control and space range as String.trim().
+    private static final String GENDER_PADDING = "^[\\x{0000}-\\x{0020}]+|[\\x{0000}-\\x{0020}]+$";
     private static final String VISIBLE_PEERS = """
             SELECT u.id, u.name, p.campus, p.degree, p.profile_photo_path
             FROM user_public_ids i JOIN users u ON u.id = i.user_id
@@ -59,12 +61,19 @@ public class StudentDirectory {
         if (term.length() < 3 || term.length() > 100 || page < 0 || page > LAST_PAGE) {
             throw badRequest("Enter 3 to 100 characters and use the available search pages.");
         }
+        String gender = jdbc.sql("SELECT gender FROM profiles WHERE user_id = :viewer")
+                .param("viewer", viewer.getId()).query(String.class).optional()
+                .map(RoommateEligibility::declaredGender).orElse(null);
+        if (gender == null) return new SearchResult(List.of(), page, false);
+
         String pattern = "%" + term.toLowerCase(Locale.ROOT).replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
         var rows = cards(peers(viewer, """
+                 AND CAST(UPPER(REGEXP_REPLACE(p.gender, :padding, '')) AS BINARY) = CAST(:gender AS BINARY)
                  AND (LOWER(u.name) LIKE :pattern ESCAPE '!' OR LOWER(p.campus) LIKE :pattern ESCAPE '!'
                       OR LOWER(p.degree) LIKE :pattern ESCAPE '!' OR LOWER(p.bio) LIKE :pattern ESCAPE '!')
                  ORDER BY u.name, u.id LIMIT :limit OFFSET :offset
-                """).param("pattern", pattern).param("limit", PAGE_SIZE + 1).param("offset", page * PAGE_SIZE)).list();
+                """).param("padding", GENDER_PADDING).param("gender", gender)
+                .param("pattern", pattern).param("limit", PAGE_SIZE + 1).param("offset", page * PAGE_SIZE)).list();
         return new SearchResult(rows.subList(0, Math.min(rows.size(), PAGE_SIZE)), page,
                 page < LAST_PAGE && rows.size() > PAGE_SIZE);
     }
