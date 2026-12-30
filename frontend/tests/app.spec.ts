@@ -255,15 +255,7 @@ async function setupMockBackend(page: Page, opts: MockOptions = {}) {
       }
       if (req.method() === 'PUT') {
         const body = req.postDataJSON() as Partial<typeof prefs>
-        prefs = {
-          sleepSchedule: body.sleepSchedule ?? prefs.sleepSchedule,
-          cleanliness: body.cleanliness ?? prefs.cleanliness,
-          noiseTolerance: body.noiseTolerance ?? prefs.noiseTolerance,
-          guests: body.guests ?? prefs.guests,
-          smokingOk: body.smokingOk ?? prefs.smokingOk,
-          drinkingOk: body.drinkingOk ?? prefs.drinkingOk,
-          introvert: body.introvert ?? prefs.introvert,
-        }
+        prefs = { ...prefs, ...body }
         await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(prefs) })
         return
       }
@@ -812,7 +804,7 @@ test.describe('F02 compact availability feedback', () => {
 
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [390, 1440]) {
-    test(`navbar keeps icon controls aligned with accessible labels at ${width}px in ${theme} mode`, async ({ page }) => {
+    test(`navbar keeps icon controls aligned with accessible labels at ${width}px in ${theme} mode`, async ({ page, browserName }) => {
       await page.setViewportSize({ width, height: 900 })
       await page.emulateMedia({ reducedMotion: 'reduce' })
       await page.addInitScript(value => localStorage.setItem('unimatelk-theme', value), theme)
@@ -841,10 +833,12 @@ for (const theme of ['light', 'dark'] as const) {
       expect(Math.abs(centerY(accountBox) - centerY(bellBox))).toBeLessThan(1)
       await expect(account.locator('.avatar')).toBeVisible()
 
+      // macOS WebKit uses Option-Tab for full keyboard navigation by default.
+      const tab = browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
       await bell.focus()
-      await page.keyboard.press('Tab')
+      await page.keyboard.press(tab)
       await expect(toggle).toBeFocused()
-      await page.keyboard.press('Tab')
+      await page.keyboard.press(tab)
       await expect(account).toBeFocused()
       expect(await account.evaluate(button => button.matches(':focus-visible'))).toBe(true)
       const trigger = width === 390 ? header.getByRole('button', { name: 'You' }) : account
@@ -884,7 +878,7 @@ test('Living preferences keyboard choices preserve unset, saved values and reset
   const reset = page.getByRole('button', { name: 'Reset changes' })
   await expect(count).toContainText('5/7')
   await expect(reset).toBeDisabled()
-  await expect(page.getByRole('radiogroup', { name: 'Sleep schedule' }).getByRole('radio', { name: 'Not set' })).toHaveCount(0)
+  await expect(page.getByRole('radiogroup', { name: 'Sleep schedule' }).getByRole('radio', { name: 'Not set' })).not.toBeChecked()
   await unset.focus()
   await unset.press('ArrowRight')
   await expect(noise.getByRole('radio', { name: 'Silent' })).toBeFocused()
@@ -904,10 +898,41 @@ test('Living preferences keyboard choices preserve unset, saved values and reset
   await expect(page.getByText('Roommate preferences saved.')).toBeVisible()
   await page.reload()
   await expect(alcohol.getByRole('radio', { name: 'No drinking' })).toBeChecked()
-  await expect(alcohol.getByRole('radio', { name: 'Not set' })).toHaveCount(0)
+  await expect(alcohol.getByRole('radio', { name: 'Not set' })).not.toBeChecked()
   await expect(unset).toBeChecked()
   await page.getByRole('link', { name: 'View matches' }).click()
   await expect(page).toHaveURL(/\/welcome\/discover$/)
+})
+
+test('Living preferences sends only edited fields and explicitly clears a saved answer', async ({ page }) => {
+  await setupMockBackend(page, { authenticated: true })
+  const writes: unknown[] = []
+  await page.route('**/api/my/prefs', async (route) => {
+    if (route.request().method() === 'PUT') writes.push(route.request().postDataJSON())
+    await route.fallback()
+  })
+  await page.goto('/welcome/preferences')
+  const sleep = page.getByRole('radiogroup', { name: 'Sleep schedule' })
+  const save = page.getByRole('button', { name: 'Save preferences' })
+  await expect(sleep.getByRole('radio', { name: 'Balanced' })).toBeChecked()
+  await expect(save).toBeDisabled()
+
+  await sleep.getByText('Not set', { exact: true }).click()
+  await expect(sleep.getByRole('radio', { name: 'Not set' })).toBeChecked()
+  await page.getByRole('button', { name: 'Reset changes' }).click()
+  await expect(sleep.getByRole('radio', { name: 'Balanced' })).toBeChecked()
+  await expect(save).toBeDisabled()
+  expect(writes).toEqual([])
+
+  await sleep.getByText('Not set', { exact: true }).click()
+  await save.click()
+  await expect(page.getByText('Roommate preferences saved.')).toBeVisible()
+  expect(writes).toEqual([{ sleepSchedule: null }])
+  await page.reload()
+  await expect(sleep.getByRole('radio', { name: 'Not set' })).toBeChecked()
+  await expect(page.getByRole('radio', { name: 'Very tidy' })).toBeChecked()
+  await expect(page.getByRole('radio', { name: 'No smoking' })).toBeChecked()
+  await expect(save).toBeDisabled()
 })
 
 test('Living preferences exposes loading, saving and errors accessibly', async ({ page }) => {
@@ -1067,7 +1092,7 @@ for (const failedSources of [['friends'], ['incoming'], ['outgoing'], ['friends'
     const retry = page.getByRole('button', { name: 'Retry relationship check' })
     await expect(retry).toBeVisible()
     await expect(tile(4).getByText('Relationship unavailable')).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Send roommate request' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Send request to be roommates' })).toHaveCount(0)
     if (!failedSources.includes('friends')) await expect(tile(1).getByRole('link', { name: 'Open chat' })).toBeVisible()
     if (failedSources.length === 1 && failedSources[0] === 'outgoing') {
       await expect(tile(2).getByRole('link', { name: 'Respond' })).toBeVisible()
@@ -1080,7 +1105,7 @@ for (const failedSources of [['friends'], ['incoming'], ['outgoing'], ['friends'
     await expect(tile(1).getByRole('link', { name: 'Open chat' })).toBeVisible()
     await expect(tile(2).getByRole('link', { name: 'Respond' })).toBeVisible()
     await expect(tile(3).getByText('Requested', { exact: true })).toBeVisible()
-    await expect(tile(4).getByRole('button', { name: 'Send roommate request' })).toBeVisible()
+    await expect(tile(4).getByRole('button', { name: 'Send request to be roommates' })).toBeVisible()
     await expect(retry).toHaveCount(0)
   })
 }
@@ -1104,10 +1129,10 @@ test('UNI-QA-01-F010 an earlier pending read cannot overwrite a retry', async ({
     await expect(tile.getByText('Relationship unavailable')).toBeVisible()
     failFriends = false
     await page.getByRole('button', { name: 'Retry relationship check' }).click()
-    await expect(tile.getByRole('button', { name: 'Send roommate request' })).toBeVisible()
+    await expect(tile.getByRole('button', { name: 'Send request to be roommates' })).toBeVisible()
     release.resolve()
     await settled.promise
-    await expect(tile.getByRole('button', { name: 'Send roommate request' })).toBeVisible()
+    await expect(tile.getByRole('button', { name: 'Send request to be roommates' })).toBeVisible()
     await expect(tile.getByText('Requested', { exact: true })).toHaveCount(0)
   } finally { release.resolve() }
 })
@@ -1124,7 +1149,7 @@ test('UNI-QA-01-F010 an earlier session cannot publish a delayed relationship re
   try {
     await page.goto('/welcome/discover')
     await expect(page.getByText('Checking relationship…').first()).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Send roommate request' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Send request to be roommates' })).toHaveCount(0)
     await page.getByRole('button', { name: 'Account menu' }).click()
     await page.getByRole('button', { name: 'Sign out', exact: true }).click()
     await expect(page).toHaveURL(/\/welcome\/signin/)
@@ -1134,7 +1159,7 @@ test('UNI-QA-01-F010 an earlier session cannot publish a delayed relationship re
     await expect(page).toHaveURL(/\/welcome\/dashboard/)
     await page.getByRole('link', { name: 'Discover roommates' }).click()
     const tile = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Student Match 1', exact: true }) })
-    await expect(tile.getByRole('button', { name: 'Send roommate request' })).toBeVisible()
+    await expect(tile.getByRole('button', { name: 'Send request to be roommates' })).toBeVisible()
     release.resolve()
     await settled.promise
     await expect(tile.getByRole('link', { name: 'Open chat' })).toHaveCount(0)
@@ -1167,7 +1192,7 @@ test('F08 discovery filters, Why matched modal, send request, pagination, and F0
   await dialog.getByRole('button', { name: /Close/ }).click()
 
   const roommateRequest = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/requests/24'))
-  await page.getByRole('button', { name: 'Send roommate request' }).click()
+  await page.getByRole('button', { name: 'Send request to be roommates' }).click()
   expect((await roommateRequest).postDataJSON()).toEqual({ purpose: 'ROOMMATE' })
   await expect(page.getByText('Requested', { exact: true })).toBeVisible()
 
@@ -1244,7 +1269,7 @@ test('Social Circle shows supported friend data, chat access, and navigable requ
   const friend = page.getByRole('article', { name: 'Connected Student' })
   await expect(friend).toHaveAccessibleDescription(/Connection/)
   await expect(friend.getByRole('link', { name: 'Connected Student', exact: true })).toHaveAttribute('href', '/welcome/people/24')
-  await expect(friend.getByRole('link', { name: 'Open chat with Connected Student' })).toHaveAttribute('href', '/welcome/messages/41')
+  await expect(friend.getByRole('link', { name: 'Message Connected Student' })).toHaveAttribute('href', '/welcome/messages/41')
   await expect(friend).toHaveCSS('aspect-ratio', '4 / 5')
   await nav.getByRole('link', { name: 'Incoming' }).click()
   await expect(page.getByText('Older request', { exact: true })).toBeVisible()
@@ -1341,7 +1366,7 @@ test('Social Circle keeps stale reads out of the active view and retries list er
   try {
     await page.goto('/welcome/requests')
     await before.promise
-    await expect(page.getByRole('status')).toHaveText('Loading connections…')
+    await expect(page.getByRole('main').getByRole('status')).toHaveText('Loading connections…')
     await page.getByRole('link', { name: 'Sent', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Couldn’t load your connections.' })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'No pending requests.' })).toHaveCount(0)
@@ -2935,7 +2960,7 @@ for (const scene of [
       await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     } else if (scene.path === 'discover') {
       const card = privateContent.locator('xpath=ancestor::article')
-      await card.getByRole('button', { name: 'Send roommate request', exact: true }).evaluate(button => (button as HTMLButtonElement).click())
+      await card.getByRole('button', { name: 'Send request to be roommates', exact: true }).evaluate(button => (button as HTMLButtonElement).click())
     } else {
       await page.getByRole('button', { name: 'Accept', exact: true }).evaluate(button => (button as HTMLButtonElement).click())
     }

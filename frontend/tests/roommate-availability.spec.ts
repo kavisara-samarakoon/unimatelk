@@ -34,7 +34,7 @@ test.describe('roommate availability against the enforcing preview', () => {
       await expect(page.getByRole('radio', { name: 'Seeking roommate' })).toBeChecked()
       await signIn(peer, peerAccount)
       await peer.goto('/welcome/discover')
-      await peer.getByRole('article', { name: 'Synthetic Browser Student' }).getByRole('button', { name: 'Send roommate request' }).click()
+      await peer.getByRole('article', { name: 'Synthetic Browser Student' }).getByRole('button', { name: 'Send request to be roommates' }).click()
       await expect(peer.getByText('Roommate request sent to Synthetic Browser Student.')).toBeVisible()
 
       await page.goto(settings)

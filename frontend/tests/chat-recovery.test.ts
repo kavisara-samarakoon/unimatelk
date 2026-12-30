@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { ChatMessagePage } from '../src/lib/api.ts'
+import type { ChatMessageDto, ChatMessagePage } from '../src/lib/api.ts'
+import { mergeChatMessages } from '../src/lib/chatStomp.ts'
 import {
   ChatRecovery, emptyHistoryProgress, hasOlderHistory, historyBoundary, PAGE_SIZE, recordHistoryPage, recordLiveRows,
 } from '../src/lib/chatRecovery.ts'
@@ -137,4 +138,14 @@ test('frozen history leaves concurrently observed rows beyond its ceiling pendin
   const result = recordHistoryPage(progress, windowPage(newest, 0, 0), read, 0)
   assert.deepEqual([...result.pending], [999])
   assert.equal(result.total, 31)
+})
+
+test('duplicate tombstones and delayed original messages cannot restore deleted content', () => {
+  const original: ChatMessageDto = {
+    id: 20, roomId: 1, senderUserId: 7, senderName: 'Peer',
+    createdAt: '2026-12-12T00:00:00Z', type: 'IMAGE', attachmentUrl: '/uploads/chat/1/u7-20.png',
+  }
+  const tombstone: ChatMessageDto = { ...original, type: 'DELETED', attachmentUrl: null, content: null }
+  assert.deepEqual(mergeChatMessages([original], [tombstone, tombstone, original]), [tombstone])
+  assert.deepEqual(mergeChatMessages([tombstone], [original]), [tombstone])
 })

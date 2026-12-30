@@ -181,12 +181,14 @@ export type ChatRoomCard = {
   roomId: number
   otherUserId: number | null
   archived?: boolean
+  muted?: boolean
   otherName: string
   otherPicture?: string | null
   lastMessage?: string | null
   lastAt?: string | null
   unreadCount?: number
   recentUnreadMessageIds?: number[]
+  messageRevision?: number
 }
 
 export type ChatMessageDto = {
@@ -198,6 +200,8 @@ export type ChatMessageDto = {
   content?: string | null
   attachmentUrl?: string | null
   createdAt: string
+  replyToMessageId?: number
+  quote?: { senderName: string; excerpt: string }
 }
 
 export type ChatMessagePage = {
@@ -207,6 +211,7 @@ export type ChatMessagePage = {
   total: number
   throughId?: number
   newerCount?: number
+  messageRevision?: number
 }
 
 export type ChatHistoryWindow = { afterId: number; throughId?: number }
@@ -666,17 +671,25 @@ export function createApiClient(
       mutate<MatchRequestDto>(`/api/requests/${encodeURIComponent(String(requestId))}`, 'DELETE', undefined, signal),
     friends: (signal?: AbortSignal) => read<FriendDto[]>('/api/friends', signal),
     chatRooms: (signal?: AbortSignal) => read<ChatRoomCard[]>('/api/chat/rooms', signal),
+    setConversationMute: (roomId: number, muted: boolean) =>
+      mutate<void>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/mute`, 'PUT', { muted }),
     chatMessages: (roomId: number, page = 0, size = 30, signal?: AbortSignal, window?: ChatHistoryWindow) => {
       const query = buildQuery({ page, size, ...window })
       return read<ChatMessagePage>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/messages${query}`, signal)
     },
-    sendChatText: (roomId: number, content: string, signal?: AbortSignal) =>
-      mutate<ChatMessageDto>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/messages`, 'POST', { content }, signal),
+    sendChatText: (roomId: number, content: string, signal?: AbortSignal, replyToMessageId?: number) =>
+      mutate<ChatMessageDto>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/messages`, 'POST', { content, replyToMessageId }, signal),
+    chatOriginal: (roomId: number, id: number, signal?: AbortSignal) =>
+      read<ChatMessageDto>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/messages/${encodeURIComponent(String(id))}`, signal),
+    deleteChatMessage: (roomId: number, id: number, everyone: boolean, signal?: AbortSignal) =>
+      mutate<void>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/messages/${encodeURIComponent(String(id))}?everyone=${everyone}`,
+        'DELETE', undefined, signal),
     acknowledgeChatRead: (roomId: number, messageIds: number[], signal?: AbortSignal) =>
       mutate<void>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/read`, 'POST', { messageIds }, signal),
-    uploadChatImage: (roomId: number, file: File, signal?: AbortSignal) => {
+    uploadChatImage: (roomId: number, file: File, signal?: AbortSignal, replyToMessageId?: number) => {
       const form = new FormData()
       form.append('file', file)
+      if (replyToMessageId !== undefined) form.append('replyToMessageId', String(replyToMessageId))
       return mutate<ChatMessageDto>(`/api/chat/rooms/${encodeURIComponent(String(roomId))}/image`, 'POST', form, signal)
     },
     blockedUsers: (signal?: AbortSignal) => read<BlockedUserCard[]>('/api/safety/blocks', signal),

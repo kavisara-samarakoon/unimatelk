@@ -1,0 +1,89 @@
+.floating-message {
+  position: fixed;
+  z-index: 19;
+  inset-block-start: max(6.25rem, calc(env(safe-area-inset-top) + 5.5rem));
+  inset-inline-end: max(1.25rem, env(safe-area-inset-right));
+  inline-size: min(25rem, calc(100% - 2.5rem - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  padding: .25rem;
+  color: var(--app-ink);
+  background: var(--app-surface);
+  border: 1px solid var(--app-border);
+  border-radius: 1.05rem;
+  box-shadow: 0 10px 28px rgb(8 17 30 / 25%);
+  animation: floating-message-in var(--interaction-duration) var(--ease-out) both,
+    floating-message-out .15s 5.85s ease-in forwards;
+}
+.floating-message-link {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  min-inline-size: 0;
+  gap: .55rem;
+  padding: .45rem;
+  border-radius: .8rem;
+  color: inherit;
+  text-decoration: none;
+}
+.floating-message .message-avatar {
+  inline-size: 2.35rem;
+  block-size: 2.35rem;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--app-button-social);
+  color: var(--app-button-light-ink);
+  font-size: .8rem;
+  font-weight: 700;
+}
+.floating-message .message-avatar img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.floating-message-copy { display: grid; gap: .1rem; min-inline-size: 0; font-size: .9rem; }
+.floating-message-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.floating-message-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.floating-message time { color: var(--app-muted); font-size: .72rem; white-space: nowrap; }
+.floating-message-dismiss {
+  align-self: center;
+  display: grid;
+  place-items: center;
+  min-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  border-radius: .8rem;
+  border: 1px solid transparent;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font-size: 1.35rem;
+}
+.floating-message-link:hover, .floating-message-dismiss:hover { background: var(--app-surface-alt); }
+.floating-message-link:focus-visible, .floating-message-dismiss:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+.floating-message[data-compact-viewport="true"] { visibility: hidden; }
+.floating-message[data-closing="true"] { animation: floating-message-out .15s ease-in forwards; }
+@media (max-width: 60rem) {
+  .floating-message { inset-block-start: calc(4rem + env(safe-area-inset-top)); }
+}
+@media (max-width: 28rem) {
+  .floating-message {
+    inset-inline-end: max(.6rem, env(safe-area-inset-right));
+    inline-size: calc(100% - max(.6rem, env(safe-area-inset-left)) - max(.6rem, env(safe-area-inset-right)));
+  }
+}
+@keyframes floating-message-in {
+  from { opacity: 0; transform: translateY(-.35rem); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes floating-message-out { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .floating-message, .floating-message[data-closing="true"] { animation: none; }
+}

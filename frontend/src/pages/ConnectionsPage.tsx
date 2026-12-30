@@ -395,7 +395,7 @@ export function ConnectionsPage() {
                 {current.view === 'friends' ? current.friends.map(friend => {
                   const roomId = current.rooms.find(room => room.otherUserId === friend.id)?.roomId
                   return <CircleCard key={friend.id} id={friend.id} name={friend.name} picture={friend.picture} context="Connection">
-                    <Link className="circle-chat circle-button" to={roomId ? `/messages/${roomId}` : '/messages'} aria-label={`Open chat with ${friend.name}`}>
+                    <Link className="circle-chat circle-button" to={roomId ? `/messages/${roomId}` : '/messages'} aria-label={`Message ${friend.name}`}>
                       <FlowIcon name="chat" />Message
                     </Link>
                   </CircleCard>

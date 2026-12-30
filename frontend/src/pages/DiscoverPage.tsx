@@ -509,7 +509,7 @@ function RoommateDiscovery() {
                               : relation === 'INCOMING_PENDING' ? <Link className="gallery-quiet" to="/requests">Respond</Link>
                                 : relation === 'OUTGOING_PENDING' ? <span>Requested</span>
                                   : <button type="button" className="gallery-quiet gallery-request" disabled={sending}
-                                    aria-label={sending ? 'Sending roommate request' : 'Send roommate request'}
+                                    aria-label={sending ? 'Sending… Roommate request' : 'Send request to be roommates'}
                                     onClick={() => void handleSendRequest(candidate)}>{sending ? 'Sending…' : 'Send request'}</button>}
                       </div>
                     </div>

@@ -33,6 +33,8 @@ export function mergeChatMessages(
   }
   for (const msg of incoming) {
     if (typeof msg.id === 'number' && Number.isFinite(msg.id)) {
+      const previous = byId.get(msg.id)
+      if (previous?.type === 'DELETED' && msg.type !== 'DELETED') continue
       byId.set(msg.id, msg)
     }
   }
@@ -49,6 +51,11 @@ export function computeReconnectDelay(attempt: number): number {
   return BASE_RETRY_MS * Math.pow(2, Math.max(0, attempt - 1))
 }
 
+export type ChatInboxSignal =
+  | { event: 'INBOX_CHANGED' }
+  | { event: 'INBOX_REFRESH' }
+  | { event: 'INBOX_MESSAGE'; roomId: number; messageId: number }
+
 export type RoomSubscription = { roomId: number; id: string }
 
 export type ChatTransportCallbacks = {
@@ -56,13 +63,15 @@ export type ChatTransportCallbacks = {
   onRoomReady: (subscription: RoomSubscription | null) => void
   onStateChange: (state: StompConnectionState, detail?: string) => void
   onMessage: (message: ChatMessageDto) => void
+  onHistoryChanged?: (roomId: number) => void
+  onInboxReady?: (ready: boolean) => void
+  onInboxSignal?: (signal: ChatInboxSignal) => void
   verifySession: () => Promise<200 | 401 | 403 | null>
   webSocketFactory?: () => WebSocket
 }
 
 export type ChatTransportHandle = {
   setRoom: (roomId: number | null) => void
-  setInboxRooms: (roomIds: readonly number[]) => void
   reconnect: () => void
   disconnect: () => Promise<void>
 }
@@ -70,7 +79,8 @@ export type ChatTransportHandle = {
 export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTransportHandle {
   let disposed = false
   let activeRoomId: number | null = null
-  let inboxRoomIds: readonly number[] = []
+  let inbox: StompSubscription | null = null
+  let inboxConfirmed = false
   const subscriptions = new Map<number, StompSubscription>()
   const confirmed = new Map<number, RoomSubscription>()
   let subscriptionSequence = 0
@@ -98,7 +108,32 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
   }
 
   function clearSubscriptions() {
+    const prior = inbox
+    inbox = null
+    inboxConfirmed = false
+    if (prior) {
+      callbacks.onInboxReady?.(false)
+      try { prior.unsubscribe() } catch { /* The old transport may already be closed. */ }
+    }
     subscriptions.forEach((subscription, roomId) => unsubscribe(roomId, subscription))
+  }
+
+  function bindInbox(stompClient: Client) {
+    const id = `inbox-${callbacks.userId}-${++subscriptionSequence}`
+    const subscription = stompClient.subscribe(`/topic/chat-inbox/${callbacks.userId}`, frame => {
+      if (disposed || client !== stompClient || interruptedClient === stompClient || inbox !== subscription) return
+      try {
+        const parsed = JSON.parse(frame.body) as ChatInboxSignal
+        if (parsed?.event === 'INBOX_CHANGED' || parsed?.event === 'INBOX_REFRESH') {
+          callbacks.onInboxSignal?.({ event: parsed.event })
+        }
+        if (parsed?.event === 'INBOX_MESSAGE' && Number.isSafeInteger(parsed.roomId) && parsed.roomId > 0
+            && Number.isSafeInteger(parsed.messageId) && parsed.messageId > 0) callbacks.onInboxSignal?.(parsed)
+      } catch {
+        // An invalid signal cannot add a notification or change the active chat.
+      }
+    }, { id, receipt: id })
+    inbox = subscription
   }
 
   function bindSubscription(stompClient: Client, roomId: number) {
@@ -107,7 +142,11 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
     const subscription = stompClient.subscribe(`/topic/rooms/${roomId}`, (frame: IMessage) => {
       if (disposed || client !== stompClient || subscriptions.get(roomId) !== subscription) return
       try {
-        const parsed = JSON.parse(frame.body) as ChatMessageDto
+        const parsed = JSON.parse(frame.body) as ChatMessageDto & { event?: string }
+        if (parsed?.roomId === roomId && parsed.event === 'HISTORY_CHANGED') {
+          callbacks.onHistoryChanged?.(roomId)
+          return
+        }
         if (parsed && typeof parsed.id === 'number' && parsed.roomId === roomId) {
           callbacks.onMessage(parsed)
         }
@@ -120,7 +159,7 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
 
   function syncSubscriptions() {
     if (!client?.connected || interruptedClient === client) return
-    const desired = new Set(inboxRoomIds)
+    const desired = new Set<number>()
     if (activeRoomId !== null) desired.add(activeRoomId)
     subscriptions.forEach((subscription, roomId) => {
       if (!desired.has(roomId)) unsubscribe(roomId, subscription)
@@ -143,12 +182,20 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
       onConnect: () => {
         if (disposed || client !== nextClient) return
         reconnectAttempts = 0
+        if (callbacks.onInboxSignal) bindInbox(nextClient)
         syncSubscriptions()
         callbacks.onStateChange('connected')
       },
       onUnhandledReceipt: frame => {
         if (disposed || client !== nextClient || interruptedClient === nextClient) return
         const id = frame.headers['receipt-id']
+        if (id && inbox?.id === id) {
+          if (!inboxConfirmed) {
+            inboxConfirmed = true
+            callbacks.onInboxReady?.(true)
+          }
+          return
+        }
         const roomId = Number(id?.split('-')[1])
         if (!id || subscriptions.get(roomId)?.id !== id || confirmed.has(roomId)) return
         const ready = { roomId, id }
@@ -216,11 +263,6 @@ export function createChatTransport(callbacks: ChatTransportCallbacks): ChatTran
       activeRoomId = roomId
       syncSubscriptions()
       callbacks.onRoomReady(roomId === null ? null : confirmed.get(roomId) ?? null)
-    },
-    setInboxRooms(roomIds: readonly number[]) {
-      if (disposed) return
-      inboxRoomIds = roomIds
-      syncSubscriptions()
     },
     reconnect() {
       if (disposed) return
