@@ -101,6 +101,7 @@ class B04B05MySqlIntegrationTest {
         createdRoomIds.forEach(id -> jdbc.update("delete from chat_rooms where id = ?", id));
         createdRoomIds.clear();
         createdUserIds.forEach(id -> jdbc.update("DELETE FROM user_notification WHERE recipient_id=? OR peer_id=?", id, id));
+        createdUserIds.forEach(id -> jdbc.update("DELETE FROM user_public_ids WHERE user_id=?", id));
         createdUserIds.forEach(id -> jdbc.update("delete from users where id = ?", id));
         createdUserIds.clear();
     }
@@ -215,7 +216,12 @@ class B04B05MySqlIntegrationTest {
                 .andExpect(jsonPath("$.eligibleForAdminAccess").value(true));
         mvc.perform(patch("/api/admin/users/{id}/role", userId(carolEmail)).session(adminSession).with(csrf())
                         .contentType(APPLICATION_JSON).content("{\"role\":\"ADMIN\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.eligibleForAdminAccess").value(false));
+                .andExpect(status().isForbidden());
+        // An ordinary admin cannot grant membership. Seed an unapproved role independently.
+        var unapprovedCarol = users.findByEmail(carolEmail).orElseThrow();
+        assertEquals("STUDENT", unapprovedCarol.getRole());
+        unapprovedCarol.changeRole("ADMIN");
+        users.saveAndFlush(unapprovedCarol);
         mvc.perform(get("/api/admin/users").session(carol)).andExpect(status().isUnauthorized());
         var freshCarol = login(mvc, carolEmail);
         mvc.perform(get("/api/admin/users").session(freshCarol)).andExpect(status().isForbidden());
@@ -325,7 +331,9 @@ class B04B05MySqlIntegrationTest {
         String targetEmail = "rollback-target-" + System.nanoTime() + "@example.invalid";
         String otherEmail = "independent-target-" + System.nanoTime() + "@example.invalid";
         MockHttpSession reporter = signup(mvc, reporterEmail, "Rollback reporter");
-        MockHttpSession unapproved = signup(mvc, targetEmail, "Rollback target");
+        signup(mvc, targetEmail, "Rollback target");
+        String unapprovedEmail = "unapproved-" + System.nanoTime() + "@example.invalid";
+        MockHttpSession unapproved = signup(mvc, unapprovedEmail, "Unapproved staff");
         signup(mvc, otherEmail, "Independent target");
         long target = userId(targetEmail);
         long other = userId(otherEmail);
@@ -333,7 +341,7 @@ class B04B05MySqlIntegrationTest {
         long independentId = report(mvc, reporter, other);
 
         assertEquals(403, resolve(mvc, reporter, reportId, "BAN", "student attempt"));
-        jdbc.update("UPDATE users SET role='ADMIN' WHERE id=?", target);
+        jdbc.update("UPDATE users SET role='ADMIN' WHERE id=?", userId(unapprovedEmail));
         assertEquals(403, resolve(mvc, unapproved, reportId, "BAN", "unapproved role attempt"));
         probe.caseSaveFailure.set(() -> {
             entityManager.flush();
