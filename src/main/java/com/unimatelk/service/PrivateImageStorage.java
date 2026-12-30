@@ -24,6 +24,14 @@ public class PrivateImageStorage {
 
     public record Image(byte[] bytes, MediaType contentType) {}
 
+    /** Used only after the evidence service has authorized a retained attachment. */
+    public Image readRetainedChatImage(long roomId, String url) {
+        String prefix = "/uploads/chat/" + roomId + "/";
+        if (roomId <= 0 || !url.startsWith(prefix)
+                || !UploadedMediaService.isChatFilename(url.substring(prefix.length()))) throw notFound();
+        return read(url.substring("/uploads/".length()));
+    }
+
     public Image read(String relative) {
         Path path = Path.of(relative);
         if (path.isAbsolute() || relative.contains("\\") || path.getNameCount() == 0) throw notFound();

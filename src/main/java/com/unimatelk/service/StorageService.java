@@ -99,6 +99,24 @@ public class StorageService {
         return openDirectory(relative, true);
     }
 
+    void removeChatImage(long roomId, String url) throws IOException {
+        requireId(roomId);
+        String directoryName = "chat/" + roomId;
+        String prefix = "/uploads/" + directoryName + "/";
+        if (!url.startsWith(prefix)) throw new IOException("Invalid retained chat attachment");
+        String filename = url.substring(prefix.length());
+        if (!UploadedMediaService.isChatFilename(filename)) throw new IOException("Invalid retained chat attachment");
+        try (var directory = openDirectory(directoryName, false)) {
+            var name = Path.of(filename);
+            var attributes = directory.getFileAttributeView(name, BasicFileAttributeView.class,
+                    LinkOption.NOFOLLOW_LINKS).readAttributes();
+            if (!attributes.isRegularFile()) throw new IOException("Unsafe retained chat attachment");
+            directory.deleteFile(name);
+        } catch (NoSuchFileException alreadyRemoved) {
+            // A prior filesystem deletion can succeed even when its database transaction rolls back.
+        }
+    }
+
     /** The deleted account cannot create new files in its immutable owner namespace. */
     boolean removeProfileImages(long accountId, Predicate<String> referenced) throws IOException {
         requireId(accountId);

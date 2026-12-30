@@ -105,15 +105,12 @@ public class ChatOutboundAuthorization implements ExecutorChannelInterceptor, We
             if (type == null) return null;
             if (type != SimpMessageType.MESSAGE) return message; // CONNECTED, receipts, heartbeats, cleanup.
             String destination = SimpMessageHeaderAccessor.getDestination(headers);
-            if (destination == null) return null;
-            var room = ROOM.matcher(destination);
-            if (!room.matches()) return null;
-            long roomId = Long.parseLong(room.group(1));
+            if (destination == null || (ChatInboxChannel.account(destination) == null && roomId(destination) == null)) return null;
             String sessionId = SimpMessageHeaderAccessor.getSessionId(headers);
             var session = sessionId == null ? null : sessions.get(sessionId);
             if (session == null || !session.isOpen()) return null;
             if (!ChatHttpSessionBinding.active(session.getAttributes(), session.getPrincipal())) return null;
-            if (!eligible(roomId, session)) return null;
+            if (!eligible(destination, message.getPayload(), session)) return null;
             return sessions.get(sessionId) == session && !retired(session) && session.isOpen()
                     && ChatHttpSessionBinding.active(session.getAttributes(), session.getPrincipal()) ? message : null;
         } catch (RuntimeException denied) {
@@ -122,14 +119,31 @@ public class ChatOutboundAuthorization implements ExecutorChannelInterceptor, We
         }
     }
 
-    private boolean eligible(long roomId, WebSocketSession session) {
+    private boolean eligible(String destination, Object payload, WebSocketSession session) {
         if (!admit(session)) return false;
         try {
             var user = current.requireExistingActiveSessionUser(session.getPrincipal());
-            return chat.canAccessRoom(roomId, user.getId());
+            return allowed(destination, payload, user.getId());
         } finally {
             if (admission != null) admission.release();
         }
+    }
+
+    private boolean allowed(String destination, Object payload, long userId) {
+        Long account = ChatInboxChannel.account(destination);
+        if (account != null) {
+            if (account != userId || !(payload instanceof byte[] bytes)) return false;
+            var signal = ChatInboxChannel.signal(bytes);
+            return signal.roomId() == null || (chat.canAccessRoom(signal.roomId(), userId)
+                    && chat.canDeliverMessage(signal.roomId(), userId, signal.messageId()));
+        }
+        Long room = roomId(destination);
+        return room != null && chat.canAccessRoom(room, userId);
+    }
+
+    private static Long roomId(String destination) {
+        var room = ROOM.matcher(destination);
+        return room.matches() ? Long.parseLong(room.group(1)) : null;
     }
 
     private boolean admit(WebSocketSession session) {
@@ -287,8 +301,7 @@ public class ChatOutboundAuthorization implements ExecutorChannelInterceptor, We
             if (StompHeaderAccessor.getCommand(frame.getHeaders()) == StompCommand.MESSAGE) {
                 String destination = SimpMessageHeaderAccessor.getDestination(frame.getHeaders());
                 if (destination == null) return false;
-                var route = ROOM.matcher(destination);
-                if (!route.matches() || !chat.canAccessRoom(Long.parseLong(route.group(1)), userId)) return false;
+                if (!allowed(destination, frame.getPayload(), userId)) return false;
             }
         }
         return true;

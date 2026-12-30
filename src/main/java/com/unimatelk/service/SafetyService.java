@@ -47,6 +47,8 @@ public class SafetyService {
         this.audit = audit;
     }
 
+    public record ChatVisibilityChanged(long actorId, long peerId) {}
+
     @Transactional
     public Block block(AppUser blocker, Long blockedUserId) {
         if (blockedUserId == null) throw new IllegalArgumentException("User id is required");
@@ -62,14 +64,19 @@ public class SafetyService {
         b.setBlocker(pair.first().user());
         b.setBlocked(blocked);
         b.setCreatedAt(Instant.now());
-        return blockRepo.save(b);
+        Block saved = blockRepo.save(b);
+        events.publishEvent(new ChatVisibilityChanged(blocker.getId(), blockedUserId));
+        return saved;
     }
 
     @Transactional
     public void unblock(AppUser blocker, Long blockedUserId) {
         if (blockedUserId == null) throw new IllegalArgumentException("User id is required");
         lockActors(blocker, blockedUserId);
-        blockRepo.lockDirected(blocker.getId(), blockedUserId).ifPresent(blockRepo::delete);
+        blockRepo.lockDirected(blocker.getId(), blockedUserId).ifPresent(block -> {
+            blockRepo.delete(block);
+            events.publishEvent(new ChatVisibilityChanged(blocker.getId(), blockedUserId));
+        });
     }
 
     private UserPairLocks.Pair lockActors(AppUser actor, Long targetUserId) {

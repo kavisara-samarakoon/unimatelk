@@ -54,6 +54,9 @@ final class ChatDeliveryFence {
     private final CurrentUserService current;
     private final ChatService chat;
     private final StompDecoder decoder = new StompDecoder();
+    private final tools.jackson.databind.json.JsonMapper json = new tools.jackson.databind.json.JsonMapper();
+
+    record Delivery(Long roomId, Long messageId, Long inboxAccountId) {}
     private final JacksonJsonSockJsMessageCodec codec = new JacksonJsonSockJsMessageCodec();
 
     ChatDeliveryFence(PlatformTransactionManager manager, AppUserRepository users, CurrentUserService current,
@@ -79,34 +82,49 @@ final class ChatDeliveryFence {
     long stallTimeoutMs() { return Math.max(10, deadlineMs / 4); }
     int writerLimit() { return writers; }
 
-    List<Long> rooms(SockJsFrame frame) throws IOException {
+    List<Delivery> deliveries(SockJsFrame frame) throws IOException {
         if (frame == null || frame.getType() != SockJsFrameType.MESSAGE) return List.of();
         var frames = codec.decode(frame.getFrameData());
         if (frames == null || frames.length > CACHE_FRAMES) throw denied();
-        var rooms = new ArrayList<Long>();
-        for (String text : frames) rooms.addAll(rooms(ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8))));
-        return rooms.stream().distinct().toList();
+        var deliveries = new ArrayList<Delivery>();
+        for (String text : frames) deliveries.addAll(deliveries(ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8))));
+        return deliveries.stream().distinct().toList();
     }
 
-    List<Long> rooms(ByteBuffer bytes) throws IOException {
+    List<Delivery> deliveries(ByteBuffer bytes) throws IOException {
         if (bytes.remaining() > MAX_STOMP_BYTES) throw denied();
         var frames = decoder.decode(bytes);
         if (bytes.hasRemaining() || frames.isEmpty()) throw denied();
-        var rooms = new ArrayList<Long>();
+        var deliveries = new ArrayList<Delivery>();
         for (var frame : frames) {
             if (StompHeaderAccessor.getCommand(frame.getHeaders()) != StompCommand.MESSAGE) continue;
             var destination = SimpMessageHeaderAccessor.getDestination(frame.getHeaders());
             if (destination == null) throw denied();
+            Long inboxAccount = ChatInboxChannel.account(destination);
+            if (inboxAccount != null) {
+                var signal = ChatInboxChannel.signal(frame.getPayload());
+                deliveries.add(new Delivery(signal.roomId(), signal.messageId(), inboxAccount));
+                continue;
+            }
             var route = ROOM.matcher(destination);
             if (!route.matches()) throw denied();
-            rooms.add(Long.parseLong(route.group(1)));
+            long roomId = Long.parseLong(route.group(1));
+            var data = json.readTree(frame.getPayload());
+            if (data.path("roomId").asLong(-1) != roomId) throw denied();
+            if ("HISTORY_CHANGED".equals(data.path("event").asString())) {
+                deliveries.add(new Delivery(roomId, null, null));
+            } else {
+                var id = data.path("id");
+                if (!id.isIntegralNumber() || id.asLong() <= 0) throw denied();
+                deliveries.add(new Delivery(roomId, id.asLong(), null));
+            }
         }
-        return rooms.stream().distinct().toList();
+        return deliveries.stream().distinct().toList();
     }
 
     /** A successful return means one bounded write and flush completed while the shared row lock was held. */
     void write(ChatHttpSessionBinding binding, Authentication auth, ChatHttpProtocol.Connection socket,
-               List<Long> rooms, Handoff handoff) throws IOException {
+               List<Delivery> deliveries, Handoff handoff) throws IOException {
         if (socket == null || !socket.channel().isOpen() || binding == null || !binding.active(auth) || !permits.tryAcquire()) {
             throw denied();
         }
@@ -114,10 +132,19 @@ final class ChatDeliveryFence {
         try {
             var evidence = current.evidence(auth);
             transaction.executeWithoutResult(status -> {
+                var rooms = deliveries.stream().map(Delivery::roomId).filter(java.util.Objects::nonNull).distinct().sorted().toList();
                 var state = users.shareAccountState(evidence.accountId()).orElseThrow();
                 evidence.checkLocked(state);
-                if (!binding.active(auth) || !chat.lockLiveRooms(rooms)
+                if (!binding.active(auth)
+                        || deliveries.stream().anyMatch(delivery -> delivery.inboxAccountId() != null
+                                && delivery.inboxAccountId() != evidence.accountId())
+                        || !chat.lockLiveRooms(rooms)
                         || rooms.stream().anyMatch(room -> !chat.canAccessRoom(room, evidence.accountId()))) {
+                    throw new UncheckedIOException(denied());
+                }
+                if (deliveries.stream().anyMatch(delivery -> delivery.messageId() != null
+                        && !chat.canDeliverMessage(delivery.roomId(), evidence.accountId(), delivery.messageId()))) {
+                    // A deletion may commit while a payload is queued. Drop it before handing off bytes.
                     throw new UncheckedIOException(denied());
                 }
                 writeWithDeadline(socket, handoff);

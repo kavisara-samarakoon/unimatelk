@@ -25,6 +25,7 @@ import org.springframework.messaging.simp.SimpMessageHeaderAccessor;
 import org.springframework.messaging.simp.SimpMessageType;
 import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.stomp.StompDecoder;
+import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.AbstractSubscribableChannel;
 import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.mock.web.MockServletContext;
@@ -521,6 +522,69 @@ class ChatBrokerSecurityTest {
         assertEquals(1, delivered().size());
         assertEquals("authorized", delivered().getFirst().getHeaders().get("simpSessionId"));
         assertTrue(new String((byte[]) delivered().getFirst().getPayload(), StandardCharsets.UTF_8).contains(image.attachmentUrl()));
+    }
+
+    @Test
+    void inboxRouteIsExactAndBoundToTheHttpAccountAndSendsOnlySignals() {
+        var principal = ChatChannelInterceptorTest.session("local");
+        connect("inbox-owner", principal);
+        inbound.send(wire("SUBSCRIBE", "inbox-owner", principal,
+                "id:inbox-11-1\nreceipt:inbox-11-1\ndestination:/topic/chat-inbox/11", ""));
+        assertTrue(outbound.stream().anyMatch(message ->
+                "inbox-11-1".equals(StompHeaderAccessor.wrap(message).getReceiptId())));
+        var other = ChatChannelInterceptorTest.session("google");
+        connect("other-inbox", other);
+        inbound.send(subscribe("other-inbox", other, "/topic/chat-inbox/13"));
+        rejected(subscribe("other-inbox", other, "/topic/chat-inbox/11"));
+        rejected(subscribe("inbox-owner", principal, "/topic/chat-inbox/*"));
+        rejected(send("inbox-owner", principal, "/topic/chat-inbox/11"));
+
+        when(messages.countVisibleOriginal(1L, 11L, 123L)).thenReturn(1L);
+        var broker = context.getBean(SimpMessagingTemplate.class);
+        var signal = new ChatDtos.InboxSignal("INBOX_MESSAGE", 1L, 123L);
+        broker.convertAndSend("/topic/chat-inbox/11", signal);
+        assertEquals(1, delivered().size());
+        assertEquals("inbox-owner", delivered().getFirst().getHeaders().get("simpSessionId"));
+        String payload = new String((byte[]) delivered().getFirst().getPayload(), StandardCharsets.UTF_8);
+        assertTrue(payload.contains("INBOX_MESSAGE"));
+        assertFalse(payload.contains("content"));
+        assertFalse(payload.contains("sender"));
+
+        outbound.clear();
+        broker.convertAndSend("/topic/chat-inbox/11", (Object) Map.of(
+                "event", "INBOX_MESSAGE", "roomId", 1L, "messageId", 123L, "content", "Synthetic private body"));
+        assertTrue(delivered().isEmpty());
+        when(members.countAccessiblePeers(1L, 11L)).thenReturn(0L);
+        broker.convertAndSend("/topic/chat-inbox/11", signal);
+        assertTrue(delivered().isEmpty());
+        broker.convertAndSend("/topic/chat-inbox/11", new ChatDtos.InboxSignal("INBOX_REFRESH", 1L, null));
+        assertTrue(delivered().isEmpty());
+        broker.convertAndSend("/topic/chat-inbox/11", new ChatDtos.InboxSignal("INBOX_REFRESH", null, null));
+        assertEquals(1, delivered().size());
+        assertEquals("inbox-owner", delivered().getFirst().getHeaders().get("simpSessionId"));
+        outbound.clear();
+        broker.convertAndSend("/topic/chat-inbox/11", new ChatDtos.InboxSignal("INBOX_CHANGED", null, null));
+        assertEquals(1, delivered().size());
+    }
+
+    @Test
+    void inboxSignalQueuedBeforeLogoutCannotReachTheRevokedSession() throws Exception {
+        var principal = ChatChannelInterceptorTest.session("local");
+        var http = httpSession(principal);
+        connect("old-inbox", principal, http);
+        connect("live-inbox", principal);
+        inbound.send(subscribe("old-inbox", principal, "/topic/chat-inbox/11"));
+        inbound.send(subscribe("live-inbox", principal, "/topic/chat-inbox/11"));
+        when(messages.countVisibleOriginal(1L, 11L, 123L)).thenReturn(1L);
+        var executor = context.getBean(Fixture.class).outboundExecutor;
+        executor.hold = true;
+        context.getBean(SimpMessagingTemplate.class).convertAndSend("/topic/chat-inbox/11",
+                new ChatDtos.InboxSignal("INBOX_MESSAGE", 1L, 123L));
+        httpClient().perform(post("/logout").session(http).with(csrf())).andExpect(status().is3xxRedirection());
+        executor.drain();
+        executor.hold = false;
+        assertEquals(List.of("live-inbox"), delivered().stream()
+                .map(message -> (String) message.getHeaders().get("simpSessionId")).toList());
     }
 
     @Test

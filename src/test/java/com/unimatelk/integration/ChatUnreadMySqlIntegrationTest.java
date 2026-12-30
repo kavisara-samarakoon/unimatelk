@@ -4,6 +4,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.unimatelk.domain.Message;
 import com.unimatelk.repo.AppUserRepository;
 import com.unimatelk.service.ChatService;
+import com.unimatelk.support.UploadTestSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -57,6 +59,129 @@ class ChatUnreadMySqlIntegrationTest {
         userIds.forEach(id -> jdbc.update("DELETE FROM user_notification WHERE recipient_id=? OR peer_id=?", id, id));
         userIds.forEach(id -> jdbc.update("DELETE FROM user_public_ids WHERE user_id=?", id));
         userIds.forEach(id -> jdbc.update("DELETE FROM users WHERE id=?", id));
+    }
+
+    @Test
+    void roomCardsUseBothCurrentUploadedPortraitsWithoutChangingMediaAccess() throws Exception {
+        Participant isha = signup(), noah = signup(), kavya = signup();
+        long room = connect(isha, noah);
+        String rooms = "/api/chat/rooms";
+
+        mvc.perform(get(rooms).session(noah.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].otherUserId").value(isha.id()))
+                .andExpect(jsonPath("$[0].otherPicture").doesNotExist());
+        String ishaPortrait = uploadPortrait(isha, "png", "image/png");
+        String noahPortrait = uploadPortrait(noah, "jpeg", "image/jpeg");
+        // Google/legacy account data can differ from the currently uploaded portrait.
+        String providerPicture = "https://example.invalid/stale-provider-picture.png";
+        jdbc.update("UPDATE users SET picture_url=? WHERE id=?", providerPicture, isha.id());
+        mvc.perform(get("/api/me").session(isha.session())).andExpect(jsonPath("$.picture").value(providerPicture));
+        mvc.perform(get(rooms).session(noah.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].otherUserId").value(isha.id()))
+                .andExpect(jsonPath("$[0].otherPicture").value(ishaPortrait));
+        mvc.perform(get(rooms).session(isha.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].otherUserId").value(noah.id()))
+                .andExpect(jsonPath("$[0].otherPicture").value(noahPortrait));
+        mvc.perform(get(rooms).session(kavya.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+        mvc.perform(get(ishaPortrait)).andExpect(status().isUnauthorized());
+        mvc.perform(get(ishaPortrait).session(noah.session())).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"));
+
+        String replacement = uploadPortrait(isha, "png", "image/png");
+        assertNotEquals(ishaPortrait, replacement);
+        mvc.perform(get(rooms).session(noah.session())).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].otherPicture").value(replacement));
+        mvc.perform(get(rooms).session(signIn(noah.email()))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].otherPicture").value(replacement));
+        mvc.perform(get(ishaPortrait).session(noah.session())).andExpect(status().isNotFound());
+        long message = send(isha, room, "History stays available").getId();
+        mvc.perform(get("/api/chat/rooms/{room}/messages", room).session(noah.session()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].id").value(message));
+
+        mvc.perform(post("/api/safety/block/{id}", isha.id()).with(csrf()).session(noah.session()))
+                .andExpect(status().isOk());
+        for (Participant viewer : List.of(isha, noah)) {
+            mvc.perform(get(rooms).session(viewer.session())).andExpect(status().isOk())
+                    .andExpect(jsonPath("$").isEmpty());
+            mvc.perform(get("/api/chat/rooms/{room}/messages", room).session(viewer.session()))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(get(replacement).session(noah.session())).andExpect(status().isNotFound());
+        mvc.perform(get(noahPortrait).session(isha.session())).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void conversationMutePersistsIndependentlyWithoutChangingDeliveryUnreadOrConnections() throws Exception {
+        Participant isha = signup(), noah = signup(), kavya = signup();
+        long room = connect(isha, noah);
+        long otherRoom = connect(isha, kavya);
+        String endpoint = "/api/chat/rooms/{room}/mute";
+        assertFalse(muted(isha.session(), room));
+        assertFalse(muted(noah.session(), room));
+        mvc.perform(put(endpoint, room).session(isha.session()).contentType(APPLICATION_JSON)
+                .content("{\"muted\":true}")).andExpect(status().isForbidden());
+        mvc.perform(put(endpoint, room).with(csrf()).contentType(APPLICATION_JSON)
+                .content("{\"muted\":true}")).andExpect(status().isUnauthorized());
+        mvc.perform(put(endpoint, room).session(isha.session()).with(csrf()).contentType(APPLICATION_JSON)
+                .content("{}")).andExpect(status().isBadRequest());
+        assertEquals(403, updateMute(kavya.session(), room, true));
+        assertEquals(403, updateMute(isha.session(), Long.MAX_VALUE, true));
+
+        assertEquals(204, updateMute(isha.session(), room, true));
+        assertEquals(204, updateMute(isha.session(), room, true));
+        MockHttpSession anotherSession = signIn(isha.email());
+        assertTrue(muted(anotherSession, room));
+        assertFalse(muted(anotherSession, otherRoom));
+        assertFalse(muted(noah.session(), room));
+
+        assertEquals(204, updateMute(noah.session(), room, true));
+        var incoming = send(noah, room, "Still delivered while muted");
+        assertEquals(List.of(incoming.getId()), unreadIds(anotherSession, room));
+        mvc.perform(get("/api/chat/rooms/{room}/messages", room).session(anotherSession))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].content").value(incoming.getContent()));
+        assertEquals(204, ack(anotherSession, room, "[%d]".formatted(incoming.getId())));
+        assertEquals(0, unread(signIn(isha.email()), room));
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM match_requests WHERE status='ACCEPTED' "
+                + "AND from_user_id=? AND to_user_id IN (?,?)", Integer.class, isha.id(), noah.id(), kavya.id()));
+
+        mvc.perform(post("/api/safety/block/{id}", noah.id()).with(csrf()).session(isha.session()))
+                .andExpect(status().isOk());
+        assertEquals(403, updateMute(isha.session(), room, false));
+        assertEquals(403, updateMute(noah.session(), room, false));
+        mvc.perform(delete("/api/safety/block/{id}", noah.id()).with(csrf()).session(isha.session()))
+                .andExpect(status().isOk());
+        assertTrue(muted(anotherSession, room));
+        jdbc.update("UPDATE users SET status='TEMP_BLOCKED' WHERE id=?", noah.id());
+        assertEquals(403, updateMute(isha.session(), room, false));
+        jdbc.update("UPDATE users SET status='ACTIVE' WHERE id=?", noah.id());
+        assertEquals(204, updateMute(anotherSession, room, false));
+        assertFalse(muted(isha.session(), room));
+        assertTrue(muted(noah.session(), room));
+        jdbc.update("UPDATE chat_rooms SET archived_at = UTC_TIMESTAMP(3) WHERE id=?", room);
+        assertEquals(403, updateMute(isha.session(), room, true));
+        assertEquals(403, updateMute(noah.session(), room, false));
+    }
+
+    private int updateMute(MockHttpSession session, long room, boolean muted) throws Exception {
+        return mvc.perform(put("/api/chat/rooms/{room}/mute", room).session(session).with(csrf())
+                .contentType(APPLICATION_JSON).content("{\"muted\":%s}".formatted(muted)))
+                .andReturn().getResponse().getStatus();
+    }
+
+    private boolean muted(MockHttpSession session, long room) throws Exception {
+        var result = mvc.perform(get("/api/chat/rooms").session(session))
+                .andExpect(status().isOk()).andReturn();
+        List<Boolean> values = JsonPath.read(result.getResponse().getContentAsString(),
+                "$[?(@.roomId == %d)].muted".formatted(room));
+        return values.getFirst();
+    }
+
+    private String uploadPortrait(Participant owner, String format, String mime) throws Exception {
+        var file = new MockMultipartFile("file", "synthetic." + format, mime, UploadTestSupport.image(format));
+        var response = mvc.perform(multipart("/api/profile/me/profile-photo").file(file).session(owner.session()).with(csrf()))
+                .andExpect(status().isOk()).andReturn();
+        return JsonPath.read(response.getResponse().getContentAsString(), "$.url");
     }
 
     @Test

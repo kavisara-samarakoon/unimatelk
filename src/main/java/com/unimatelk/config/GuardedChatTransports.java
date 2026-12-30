@@ -182,7 +182,7 @@ final class GuardedChatTransports {
                 var current = frame;
                 frame = null;
                 if (length > ChatDeliveryFence.MAX_BATCH_BYTES) throw ChatDeliveryFence.denied();
-                fence.write(binding, auth, socket, fence.rooms(current), () -> {
+                fence.write(binding, auth, socket, fence.deliveries(current), () -> {
                     delegate.getBody().write(bytes, offset, length);
                     delegate.flush();
                 });
@@ -247,13 +247,13 @@ final class GuardedChatTransports {
 
                         @Override public void sendMessage(WebSocketMessage<?> message) throws IOException {
                             if (message.getPayloadLength() > ChatDeliveryFence.MAX_BATCH_BYTES) throw ChatDeliveryFence.denied();
-                            List<Long> rooms = switch (message) {
-                                case TextMessage text when sockJs -> fence.rooms(new SockJsFrame(text.getPayload()));
-                                case TextMessage text -> fence.rooms(ByteBuffer.wrap(text.asBytes()));
-                                case BinaryMessage binary -> fence.rooms(binary.getPayload().asReadOnlyBuffer());
+                            List<ChatDeliveryFence.Delivery> deliveries = switch (message) {
+                                case TextMessage text when sockJs -> fence.deliveries(new SockJsFrame(text.getPayload()));
+                                case TextMessage text -> fence.deliveries(ByteBuffer.wrap(text.asBytes()));
+                                case BinaryMessage binary -> fence.deliveries(binary.getPayload().asReadOnlyBuffer());
                                 default -> List.of();
                             };
-                            fence.write(binding, auth, socket, rooms, () -> super.sendMessage(message));
+                            fence.write(binding, auth, socket, deliveries, () -> super.sendMessage(message));
                         }
                     };
                     super.afterConnectionEstablished(guarded);

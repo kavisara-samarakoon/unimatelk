@@ -125,6 +125,13 @@ public class AdminAuthorization {
                         staffCredentials.verifiedCredentialIds(user.getId()));
     }
 
+    /** Separate case authorities still require the existing sensitive staff assertion. */
+    public boolean hasFreshSensitiveAuthority(Authentication authentication, AppUser user) {
+        return isStaffIdentity(authentication, user) && staffSession != null
+                && staffSession.authorizedSensitive(user.getId(), user.getCredentialVersion(),
+                        staffCredentials.verifiedCredentialIds(user.getId()));
+    }
+
     public boolean inspectApprovedAdmin(Authentication authentication, AppUser user) {
         return isStaffIdentity(authentication, user) && staffSession != null
                 && staffSession.inspectAuthority(user.getId(), user.getCredentialVersion(),
