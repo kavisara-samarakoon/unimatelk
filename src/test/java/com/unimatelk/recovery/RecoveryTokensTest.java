@@ -31,13 +31,16 @@ class RecoveryTokensTest {
     private static final BCryptPasswordEncoder ENCODER = new BCryptPasswordEncoder(4);
     private static final String HASH = ENCODER.encode(OLD_PASSWORD);
     private final AppUserRepository users = mock(AppUserRepository.class);
-    private final AdminAuthorization admin = new AdminAuthorization(new CurrentUserService(users), "42");
+    private final AdminAuthorization admin = new AdminAuthorization(new CurrentUserService(users), "5");
     private final MutableClock clock = new MutableClock();
     private final RecoveryTokens tokens = new RecoveryTokens(users, admin, clock, Duration.ofMinutes(20));
     private AppUser account;
 
     @BeforeEach
     void setup() {
+        var approvals = mock(com.unimatelk.identity.StaffApprovals.class);
+        when(approvals.contains(42L)).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(admin, "approvals", approvals);
         account = account(41L);
         when(users.lockForRecoveryByEmail(EMAIL)).thenReturn(Optional.of(account));
         when(users.lockForResetByDigest(anyString())).thenAnswer(call ->
@@ -93,13 +96,14 @@ class RecoveryTokensTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"missing", "GOOGLE", "BANNED", "TEMP_BLOCKED", "UNKNOWN", "null-status", "ADMIN", "approved", "invalid-hash"})
+    @ValueSource(strings = {"missing", "GOOGLE", "BANNED", "TEMP_BLOCKED", "UNKNOWN", "null-status", "ADMIN", "approved", "owner", "invalid-hash"})
     void onlyEligibleStudentsCanObtainRecoveryTokens(String scenario) {
         switch (scenario) {
             case "missing" -> when(users.lockForRecoveryByEmail(EMAIL)).thenReturn(Optional.empty());
             case "GOOGLE" -> account.setAuthProvider(scenario);
             case "ADMIN" -> account.setRole(scenario);
             case "approved" -> account.setId(42L);
+            case "owner" -> account.setId(5L);
             case "null-status" -> account.setStatus(null);
             case "invalid-hash" -> account.setPasswordHash("synthetic-invalid");
             default -> account.setStatus(scenario);
@@ -109,7 +113,7 @@ class RecoveryTokensTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"GOOGLE", "BANNED", "ADMIN", "approved"})
+    @ValueSource(strings = {"GOOGLE", "BANNED", "ADMIN", "approved", "owner"})
     void eligibilityIsRecheckedAtConsumption(String scenario) {
         String token = issue();
         switch (scenario) {
@@ -117,6 +121,7 @@ class RecoveryTokensTest {
             case "BANNED" -> account.setStatus(scenario);
             case "ADMIN" -> account.setRole(scenario);
             case "approved" -> account.setId(42L);
+            case "owner" -> account.setId(5L);
         }
         assertThrows(ResponseStatusException.class, () -> tokens.consume(token, NEW_PASSWORD));
         assertEquals(HASH, account.getPasswordHash());
